@@ -237,25 +237,6 @@
   text-decoration: underline;
 }
 
-.login-card__contact {
-  margin: 14px 0 0;
-  font-size: 13px;
-  color: var(--login-text-muted);
-  text-align: center;
-}
-
-.login-card__contact a {
-  font-weight: 600;
-  color: var(--login-orange);
-  text-decoration: none;
-  transition: color 200ms ease;
-}
-
-.login-card__contact a:hover {
-  color: var(--login-orange-dark);
-  text-decoration: underline;
-}
-
 /* ---------- Metade direita ---------- */
 .login-page__right {
   position: relative;

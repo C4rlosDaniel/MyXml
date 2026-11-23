@@ -160,13 +160,6 @@ export function LoginPage() {
           <a className="login-card__forgot" href="#" onClick={soPlaceholder}>
             Esqueci minha senha
           </a>
-
-          <p className="login-card__contact">
-            Precisa de ajuda?{' '}
-            <a href={WHATSAPP_URL} target="_blank" rel="noopener noreferrer">
-              {TELEFONE}
-            </a>
-          </p>
         </div>
       </section>
 
