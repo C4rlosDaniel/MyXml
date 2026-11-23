@@ -1,5 +1,6 @@
 import { Download, FileText, Info, Play, RefreshCw } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
   Button,
   Card,
@@ -21,6 +22,7 @@ import {
 } from '@/services/nfe.service'
 
 export function NfePage() {
+  const navigate = useNavigate()
   const { success, error: showError, info } = useToast()
   const { companies, selectedCompanyId, selectCompany } = useCompany()
   const { beginDownload, endDownload } = useDownloadGuard()
@@ -272,11 +274,16 @@ export function NfePage() {
 
   return (
     <div>
-      <header className="mb-6">
-        <h1 className="text-2xl font-semibold tracking-tight text-txt-primary">NF-e recebida</h1>
-        <p className="mt-1 text-sm text-txt-secondary">
-          Download das NF-e de terceiros pelo Ambiente Nacional, sem manifestação nem emissão de eventos.
-        </p>
+      <header className="mb-6 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-txt-primary">NF-e recebida</h1>
+          <p className="mt-1 text-sm text-txt-secondary">
+            Download das NF-e de terceiros pelo Ambiente Nacional, sem manifestação nem emissão de eventos.
+          </p>
+        </div>
+        <Button variant="secondary" size="sm" onClick={() => navigate('/nfe/emitidas')}>
+          NF-e emitida →
+        </Button>
       </header>
 
       {!habilitado && (

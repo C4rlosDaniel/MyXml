@@ -93,7 +93,7 @@ def test_dist_nsu_usa_cnpj_uf_ambiente_e_descompacta(monkeypatch):
 
     resultado = cliente.consultar(6)
 
-    assert "hom1.nfe.fazenda.gov.br" in cliente.url
+    assert "hom.nfe.fazenda.gov.br" in cliente.url
     assert resultado.cstat == "138"
     assert resultado.ultimo_nsu == 7
     assert resultado.max_nsu == 9
@@ -177,7 +177,7 @@ def test_interpretar_documento_extrai_campos():
 
 def test_ambientes(monkeypatch):
     monkeypatch.setattr(settings, "nfe_env", "homologacao")
-    assert "hom1.nfe.fazenda.gov.br" in dist.base_url()
+    assert "hom.nfe.fazenda.gov.br" in dist.base_url()
     assert dist.ambiente() == 2
     monkeypatch.setattr(settings, "nfe_env", "producao")
     assert "www1.nfe.fazenda.gov.br" in dist.base_url()

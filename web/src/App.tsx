@@ -14,6 +14,7 @@ import { DownloadPage } from '@/features/download/DownloadPage'
 import { CompanyProvider } from '@/features/empresas/CompanyProvider'
 import { HistoryPage } from '@/features/historico/HistoryPage'
 import { AppShell } from '@/features/layout/AppShell'
+import { NfeEmitidasPage } from '@/features/nfe/NfeEmitidasPage'
 import { NfePage } from '@/features/nfe/NfePage'
 import { NfsePage } from '@/features/nfse/NfsePage'
 import { NoteDetailPage } from '@/features/notas/NoteDetailPage'
@@ -59,6 +60,7 @@ export default function App() {
             <Route path="empresas" element={<CompaniesPage />} />
             <Route path="historico" element={<HistoryPage />} />
             <Route path="nfe" element={<NfePage />} />
+            <Route path="nfe/emitidas" element={<NfeEmitidasPage />} />
             <Route path="nfse" element={<NfsePage />} />
             <Route path="configuracoes" element={<SettingsPage />} />
             <Route

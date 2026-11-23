@@ -24,6 +24,13 @@ class Settings(BaseSettings):
     nfe_enabled: bool = False
     nfe_env: str = "homologacao"  # homologacao | producao
     nfe_cuf_autor: str = "35"  # UF do autor (35 = SP)
+    # Consulta de NF-e emitida (autorizador da UF) — por chave de acesso.
+    nfe_consulta_url_homologacao: str = (
+        "https://homologacao.nfe.fazenda.sp.gov.br/ws/nfeconsultaprotocolo4.asmx"
+    )
+    nfe_consulta_url_producao: str = (
+        "https://nfe.fazenda.sp.gov.br/ws/nfeconsultaprotocolo4.asmx"
+    )
 
     model_config = SettingsConfigDict(
         env_file=".env",

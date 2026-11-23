@@ -1,0 +1,100 @@
+/* NF-e emitida pelo CNPJ — consulta por chave, somente leitura. */
+
+import { apiDownload, apiRequest } from './api.client'
+import { isApiConfigured } from './config'
+import { formatarChaveNfe, formatarDataNfe } from './nfe.service'
+
+export interface NfeEmitidaNote {
+  id: string
+  companyId: string
+  chave: string
+  numero: string
+  serie: string
+  emitidaEm: string | null
+  valor: number
+  situacao: 'autorizada' | 'cancelada'
+  emitenteCnpj: string
+  destinatarioCnpj: string
+  storagePath: string | null
+}
+
+export interface NfeEmitidaJob {
+  id: string
+  status: 'executando' | 'concluido' | 'com_erros' | 'falhou' | 'interrompido'
+  progresso: number
+  consultadas: number
+  ja_existiam: number
+  erros: number
+  mensagem: string | null
+  log: string | null
+  total: number
+  indice: number
+}
+
+type NfeRow = Record<string, unknown>
+
+function mapNote(row: NfeRow): NfeEmitidaNote {
+  return {
+    id: String(row.id),
+    companyId: String(row.company_id),
+    chave: String(row.chave ?? ''),
+    numero: String(row.numero ?? ''),
+    serie: String(row.serie ?? ''),
+    emitidaEm: row.emitida_em ? String(row.emitida_em) : null,
+    valor: Number(row.valor ?? 0),
+    situacao: String(row.situacao ?? 'autorizada') as NfeEmitidaNote['situacao'],
+    emitenteCnpj: String(row.emitente_cnpj ?? ''),
+    destinatarioCnpj: String(row.destinatario_cnpj ?? ''),
+    storagePath: row.storage_path ? String(row.storage_path) : null,
+  }
+}
+
+function mapJob(resposta: NfeRow): NfeEmitidaJob {
+  return {
+    id: String(resposta.id),
+    status: String(resposta.status ?? 'executando') as NfeEmitidaJob['status'],
+    progresso: Number(resposta.progresso ?? 0),
+    consultadas: Number(resposta.consultadas ?? 0),
+    ja_existiam: Number(resposta.ja_existiam ?? 0),
+    erros: Number(resposta.erros ?? 0),
+    mensagem: resposta.mensagem ? String(resposta.mensagem) : null,
+    log: resposta.log ? String(resposta.log) : null,
+    total: Number(resposta.total ?? 0),
+    indice: Number(resposta.indice ?? 0),
+  }
+}
+
+export const nfeEmitidasService = {
+  async list(companyId?: string): Promise<NfeEmitidaNote[]> {
+    if (!isApiConfigured) return []
+    const sufixo = companyId ? `?company_id=${encodeURIComponent(companyId)}` : ''
+    const resposta = await apiRequest<{ items: NfeRow[] }>(`/nfe/emitidas/notes${sufixo}`)
+    return (resposta.items ?? []).map(mapNote)
+  },
+
+  async start(companyId: string, chaves: string[]): Promise<NfeEmitidaJob> {
+    const resposta = await apiRequest<NfeRow>('/nfe/emitidas/consultas', {
+      method: 'POST',
+      body: JSON.stringify({ company_id: companyId, chaves }),
+    })
+    return mapJob(resposta)
+  },
+
+  async getJob(jobId: string): Promise<NfeEmitidaJob> {
+    return mapJob(await apiRequest<NfeRow>(`/nfe/emitidas/consultas/${jobId}`))
+  },
+
+  async cancelJob(jobId: string): Promise<void> {
+    await apiRequest(`/nfe/emitidas/consultas/${jobId}/cancel`, { method: 'POST' })
+  },
+
+  async resumeJob(jobId: string): Promise<void> {
+    await apiRequest(`/nfe/emitidas/consultas/${jobId}/run`, { method: 'POST' })
+  },
+
+  async downloadXml(noteId: string): Promise<void> {
+    await apiDownload(`/nfe/emitidas/notes/${noteId}/xml`, `NF-e-emitida-${noteId}.xml`)
+  },
+}
+
+export { formatarChaveNfe, formatarDataNfe }

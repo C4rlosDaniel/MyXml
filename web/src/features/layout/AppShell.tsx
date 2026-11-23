@@ -63,6 +63,9 @@ function getBreadcrumbs(pathname: string): string[] {
   const segments = pathname.split('/').filter(Boolean)
   if (segments.length === 0) return ['Visão geral']
   if (segments[0] === 'notas' && segments[1]) return ['Notas fiscais', 'Detalhe da nota']
+  if (segments[0] === 'nfe' && segments[1]) {
+    return ['NF-e', segments[1] === 'emitidas' ? 'Emitida' : 'Detalhe']
+  }
   return [routeLabels[`/${segments[0]}`] ?? 'Página']
 }
 
@@ -116,7 +119,8 @@ export function AppShell() {
             icon: Download,
             children: [
               { to: '/baixar', label: 'NFC-e', icon: Download, end: true },
-              { to: '/nfe', label: 'NF-e', icon: FileText },
+              { to: '/nfe', label: 'NF-e recebida', icon: FileText, end: true },
+              { to: '/nfe/emitidas', label: 'NF-e emitida', icon: FileText },
               { to: '/nfse', label: 'NFS-e', icon: Receipt },
             ],
           },

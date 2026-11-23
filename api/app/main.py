@@ -17,7 +17,17 @@ from app.services.sefaz_ssl import configure as configurar_ssl_sefaz
 
 configurar_ssl_sefaz()
 
-from app.routers import auth, download, empresas, health, licenses, notes, nfe, nfse
+from app.routers import (
+    auth,
+    download,
+    empresas,
+    health,
+    licenses,
+    notes,
+    nfe,
+    nfe_emitidas,
+    nfse,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -70,6 +80,7 @@ app.include_router(notes.router)
 app.include_router(download.router)
 app.include_router(empresas.router)
 app.include_router(nfe.router)
+app.include_router(nfe_emitidas.router)
 app.include_router(nfse.router)
 
 
