@@ -53,7 +53,7 @@ body {
   flex-wrap: wrap;
   align-items: stretch;
   min-height: 100dvh;
-  background: linear-gradient(135deg, var(--laranja-claro) 0%, var(--laranja) 48%, var(--laranja-escuro) 100%);
+  background: linear-gradient(135deg, var(--laranja-claro) 0%, var(--laranja) 42%, var(--laranja) 58%, var(--laranja-escuro) 100%);
 }
 
 .login__form,
@@ -84,26 +84,26 @@ body {
   position: absolute;
   z-index: 0;
   border-radius: 50%;
-  filter: blur(75px);
+  filter: blur(90px);
   pointer-events: none;
 }
 
 .login__mancha--superior {
-  top: -140px;
-  right: -120px;
-  width: 420px;
-  height: 420px;
+  top: -120px;
+  right: -90px;
+  width: 360px;
+  height: 360px;
   background: #ffd9b8;
-  opacity: .8;
+  opacity: .45;
 }
 
 .login__mancha--inferior {
-  bottom: -180px;
-  left: -160px;
-  width: 460px;
-  height: 460px;
+  bottom: -140px;
+  left: -120px;
+  width: 380px;
+  height: 380px;
   background: #b8300f;
-  opacity: .7;
+  opacity: .3;
 }
 
 /* ==========================================================================
@@ -121,7 +121,7 @@ body {
   background: #ffffff;
   border: 1px solid var(--borda);
   border-radius: 12px;
-  box-shadow: 0 1px 2px rgba(120, 30, 0, .06), 0 14px 36px -14px rgba(90, 20, 0, .22);
+  box-shadow: 0 1px 2px rgba(120, 30, 0, .04), 0 8px 24px -16px rgba(90, 20, 0, .10);
 }
 
 /* 5.1 Logo */
@@ -375,8 +375,8 @@ body {
   height: 100%;
   object-fit: cover;
   object-position: center;
-  -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, .55) 6%, #000 14%);
-  mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, .55) 6%, #000 14%);
+  -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, .22) 6%, rgba(0, 0, 0, .68) 14%, #000 22%);
+  mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, .22) 6%, rgba(0, 0, 0, .68) 14%, #000 22%);
   -webkit-mask-repeat: no-repeat;
   mask-repeat: no-repeat;
   -webkit-mask-size: 100% 100%;
@@ -397,8 +397,8 @@ body {
   }
 
   .arte {
-    -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, .55) 6%, #000 14%);
-    mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, .55) 6%, #000 14%);
+    -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, .22) 6%, rgba(0, 0, 0, .68) 14%, #000 22%);
+    mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, .22) 6%, rgba(0, 0, 0, .68) 14%, #000 22%);
   }
 }
 
