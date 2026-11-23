@@ -4,7 +4,7 @@ import { useState, type MouseEvent } from 'react'
 import { useForm } from 'react-hook-form'
 import { useNavigate } from 'react-router-dom'
 import { z } from 'zod'
-import { useToast } from '@/design-system'
+import { Button, Modal, useToast } from '@/design-system'
 import { useAuth } from './AuthProvider'
 import './login-split.css'
 
@@ -16,6 +16,9 @@ const schema = z.object({
 type FormData = z.infer<typeof schema>
 
 const COOKIE_KEY = 'myxml-cookies-accepted'
+const SITE_URL = 'https://myfly.vercel.app'
+const WHATSAPP_URL = 'https://wa.me/5519981828630'
+const TELEFONE = '(19) 98182-8630'
 
 function leuCookies(): boolean {
   try {
@@ -32,6 +35,7 @@ export function LoginPage() {
   const [showPassword, setShowPassword] = useState(false)
   const [formError, setFormError] = useState('')
   const [cookiesAccepted, setCookiesAccepted] = useState(leuCookies)
+  const [faqOpen, setFaqOpen] = useState(false)
 
   const {
     register,
@@ -156,14 +160,27 @@ export function LoginPage() {
           <a className="login-card__forgot" href="#" onClick={soPlaceholder}>
             Esqueci minha senha
           </a>
+
+          <p className="login-card__contact">
+            Precisa de ajuda?{' '}
+            <a href={WHATSAPP_URL} target="_blank" rel="noopener noreferrer">
+              {TELEFONE}
+            </a>
+          </p>
         </div>
       </section>
 
       <section className="login-page__right" aria-label="Boas-vindas ao MyXml">
         <nav className="login-welcome__links" aria-label="Atalhos">
-          <a href="#" onClick={soPlaceholder}>Site</a>
-          <a href="#" onClick={soPlaceholder}>Painel do contador</a>
-          <a href="#" onClick={soPlaceholder}>Suporte</a>
+          <a href={SITE_URL} target="_blank" rel="noopener noreferrer">
+            Site
+          </a>
+          <button className="login-welcome__link" type="button" onClick={() => setFaqOpen(true)}>
+            Painel do contador
+          </button>
+          <a href={WHATSAPP_URL} target="_blank" rel="noopener noreferrer">
+            Suporte
+          </a>
         </nav>
 
         <div className="login-welcome">
@@ -203,6 +220,51 @@ export function LoginPage() {
           </button>
         </aside>
       )}
+
+      <Modal
+        open={faqOpen}
+        onOpenChange={setFaqOpen}
+        title="Como baixar uma nota fiscal"
+        description="Guia rápido para contadores no Painel MyXml."
+        size="md"
+        footer={
+          <Button variant="secondary" onClick={() => setFaqOpen(false)}>
+            Fechar
+          </Button>
+        }
+      >
+        <ol className="list-decimal space-y-3 pl-5 text-sm leading-relaxed text-txt-secondary">
+          <li>Entre no Painel do contador com o seu e-mail e senha.</li>
+          <li>
+            No menu lateral, acesse <strong>Notas</strong> para ver as notas da empresa selecionada.
+          </li>
+          <li>Use os filtros de empresa, período ou busca para localizar a nota desejada.</li>
+          <li>
+            Para baixar uma nota específica, clique em <strong>Baixar XML</strong> na linha da nota.
+          </li>
+          <li>
+            Para baixar várias notas, acesse <strong>Baixar</strong>, escolha a empresa e o período,
+            clique em <strong>Baixar agora</strong> e, ao concluir, em <strong>Baixar XMLs</strong>.
+          </li>
+        </ol>
+
+        <p className="mt-4 rounded-lg bg-slate-50 p-3 text-sm text-txt-secondary">
+          O arquivo será enviado para a pasta <strong>Downloads</strong> do navegador.
+        </p>
+
+        <p className="mt-3 text-sm text-txt-secondary">
+          Precisa de ajuda? Fale com o suporte:{' '}
+          <a
+            className="font-semibold text-primary-fg underline"
+            href={WHATSAPP_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {TELEFONE}
+          </a>
+          .
+        </p>
+      </Modal>
     </main>
   )
 }

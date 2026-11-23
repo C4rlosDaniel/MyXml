@@ -237,6 +237,25 @@
   text-decoration: underline;
 }
 
+.login-card__contact {
+  margin: 14px 0 0;
+  font-size: 13px;
+  color: var(--login-text-muted);
+  text-align: center;
+}
+
+.login-card__contact a {
+  font-weight: 600;
+  color: var(--login-orange);
+  text-decoration: none;
+  transition: color 200ms ease;
+}
+
+.login-card__contact a:hover {
+  color: var(--login-orange-dark);
+  text-decoration: underline;
+}
+
 /* ---------- Metade direita ---------- */
 .login-page__right {
   position: relative;
@@ -267,19 +286,24 @@
   max-width: calc(100% - 128px);
 }
 
-.login-welcome__links a {
+.login-welcome__links a,
+.login-welcome__links button {
   padding: 8px 14px;
+  font-family: inherit;
   font-size: 13px;
+  line-height: normal;
   color: var(--login-white);
   text-decoration: none;
   white-space: nowrap;
   background: transparent;
   border: 1px solid rgba(255, 255, 255, 0.85);
   border-radius: 6px;
+  cursor: pointer;
   transition: background-color 200ms ease, color 200ms ease;
 }
 
-.login-welcome__links a:hover {
+.login-welcome__links a:hover,
+.login-welcome__links button:hover {
   color: var(--login-orange-dark);
   background: var(--login-white);
 }
