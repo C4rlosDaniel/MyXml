@@ -53,6 +53,7 @@ const routeLabels: Record<string, string> = {
   '/baixar': 'Baixar NFC-e',
   '/empresas': 'Empresas',
   '/historico': 'Histórico',
+  '/nfe': 'NF-e',
   '/nfse': 'NFS-e',
   '/configuracoes': 'Configurações',
   '/admin/licencas': 'Licenças',
@@ -115,6 +116,7 @@ export function AppShell() {
             icon: Download,
             children: [
               { to: '/baixar', label: 'NFC-e', icon: Download, end: true },
+              { to: '/nfe', label: 'NF-e', icon: FileText },
               { to: '/nfse', label: 'NFS-e', icon: Receipt },
             ],
           },

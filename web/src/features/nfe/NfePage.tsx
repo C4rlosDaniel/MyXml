@@ -1,0 +1,419 @@
+import { Download, FileText, Info, Play, RefreshCw } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import {
+  Button,
+  Card,
+  Input,
+  Modal,
+  StatusBadge,
+  Table,
+  useToast,
+  type Column,
+} from '@/design-system'
+import { useDownloadGuard } from '@/features/download/DownloadGuard'
+import { useCompany } from '@/features/empresas/CompanyProvider'
+import { formatCurrency, maskCnpj } from '@/lib/masks'
+import {
+  formatarChaveNfe,
+  formatarDataNfe,
+  nfeService,
+  type NfeNote,
+} from '@/services/nfe.service'
+
+export function NfePage() {
+  const { success, error: showError, info } = useToast()
+  const { companies, selectedCompanyId, selectCompany } = useCompany()
+  const { beginDownload, endDownload } = useDownloadGuard()
+  const [companyId, setCompanyId] = useState(selectedCompanyId ?? '')
+  const [nsuIni, setNsuIni] = useState('')
+  const [nsuFim, setNsuFim] = useState('')
+  const [habilitado, setHabilitado] = useState(false)
+  const [running, setRunning] = useState(false)
+  const [progress, setProgress] = useState(0)
+  const [log, setLog] = useState<string[]>([])
+  const [notes, setNotes] = useState<NfeNote[]>([])
+  const [selected, setSelected] = useState<NfeNote | null>(null)
+  const [downloading, setDownloading] = useState<string | null>(null)
+  const timer = useRef<number | null>(null)
+  const logRef = useRef<HTMLDivElement | null>(null)
+  const startRef = useRef(false)
+  const finishedRef = useRef(false)
+  const runIdRef = useRef(0)
+  const pollingRef = useRef(false)
+  const jobIdRef = useRef<string | null>(null)
+  const resumingRef = useRef(false)
+  const resumeCountRef = useRef(0)
+
+  useEffect(() => {
+    if (selectedCompanyId) setCompanyId(selectedCompanyId)
+  }, [selectedCompanyId])
+
+  useEffect(() => {
+    nfeService.config().then((cfg) => {
+      setHabilitado(cfg.habilitado)
+    }).catch(() => undefined)
+  }, [])
+
+  const carregarNotas = () => {
+    nfeService.list(companyId || undefined).then(setNotes).catch(() => undefined)
+  }
+
+  useEffect(() => {
+    nfeService.list(companyId || undefined).then(setNotes).catch(() => undefined)
+  }, [companyId])
+
+  useEffect(() => {
+    const elemento = logRef.current
+    if (elemento) elemento.scrollTop = elemento.scrollHeight
+  }, [log])
+
+  const pararTimers = () => {
+    if (timer.current) {
+      window.clearInterval(timer.current)
+      timer.current = null
+    }
+  }
+
+  const cancelar = () => {
+    runIdRef.current += 1
+    pararTimers()
+    startRef.current = false
+    pollingRef.current = false
+    setRunning(false)
+    const jobId = jobIdRef.current
+    jobIdRef.current = null
+    if (jobId) void nfeService.cancelJob(jobId).catch(() => undefined)
+  }
+
+  useEffect(() => () => {
+    pararTimers()
+    startRef.current = false
+    endDownload()
+  }, [endDownload])
+
+  const buscar = async () => {
+    if (startRef.current || running) return
+    if (!companyId) {
+      info('Selecione uma empresa.')
+      return
+    }
+    if (!habilitado) {
+      info(
+        'Consulta indisponível.',
+        'O download de NF-e ainda não está liberado para esta empresa.',
+      )
+      return
+    }
+
+    startRef.current = true
+    finishedRef.current = false
+    resumingRef.current = false
+    resumeCountRef.current = 0
+    pararTimers()
+    const runId = ++runIdRef.current
+    setRunning(true)
+    setProgress(0)
+    setLog([`[${new Date().toLocaleTimeString('pt-BR')}] Consultando a SEFAZ (Ambiente Nacional)...`])
+    beginDownload(cancelar)
+
+    let jobId: string
+    try {
+      const job = await nfeService.startDownload(
+        companyId,
+        nsuIni ? Number(nsuIni) : undefined,
+        nsuFim ? Number(nsuFim) : undefined,
+      )
+      jobId = job.id
+    } catch (err) {
+      startRef.current = false
+      setRunning(false)
+      endDownload()
+      showError('Não foi possível iniciar a busca', err instanceof Error ? err.message : undefined)
+      return
+    }
+    if (runId !== runIdRef.current) return
+    jobIdRef.current = jobId
+
+    timer.current = window.setInterval(async () => {
+      if (pollingRef.current || runId !== runIdRef.current) return
+      pollingRef.current = true
+      try {
+        const job = await nfeService.getJob(jobId)
+        if (runId !== runIdRef.current) return
+        setProgress(job.progresso ?? 0)
+        if (job.log) setLog(String(job.log).split('\n').filter(Boolean))
+
+        // O servidor pausa a etapa para não estourar limites da plataforma.
+        // Retomamos automaticamente, sem o usuário precisar clicar de novo.
+        if (job.status === 'interrompido') {
+          if (resumingRef.current) return
+          if (resumeCountRef.current >= 20) {
+            pararTimers()
+            startRef.current = false
+            setRunning(false)
+            endDownload()
+            if (finishedRef.current) return
+            finishedRef.current = true
+            showError(
+              'Busca pausada',
+              'Não foi possível retomar automaticamente. Use "Buscar NF-e" para continuar.',
+            )
+            return
+          }
+          resumeCountRef.current += 1
+          resumingRef.current = true
+          void nfeService
+            .resumeJob(jobId)
+            .catch(() => undefined)
+            .finally(() => {
+              resumingRef.current = false
+            })
+          return
+        }
+        resumingRef.current = false
+
+        if (job.status !== 'executando') {
+          pararTimers()
+          startRef.current = false
+          setRunning(false)
+          endDownload()
+          if (!finishedRef.current) {
+            finishedRef.current = true
+            if (job.status === 'concluido') {
+              success('Busca concluída!', `${job.baixadas} NF-e nova(s).`)
+            } else if (job.status === 'com_erros' && job.baixadas > 0) {
+              info(
+                'Busca parcial',
+                `${job.baixadas} NF-e nova(s). ${job.mensagem ?? ''}`.trim(),
+              )
+            } else {
+              showError('Busca não concluída', job.mensagem ?? 'Tente novamente.')
+            }
+            carregarNotas()
+          }
+        }
+      } catch (err) {
+        pararTimers()
+        startRef.current = false
+        setRunning(false)
+        endDownload()
+        if (!finishedRef.current) {
+          finishedRef.current = true
+          showError('Falha ao acompanhar a busca', err instanceof Error ? err.message : undefined)
+        }
+      } finally {
+        pollingRef.current = false
+      }
+    }, 1200)
+  }
+
+  const baixarXml = async (note: NfeNote) => {
+    setDownloading(note.id)
+    try {
+      await nfeService.downloadXml(note.id)
+      success('XML baixado!', 'Enviado para a pasta Downloads.')
+    } catch (err) {
+      showError('Não foi possível baixar o XML', err instanceof Error ? err.message : undefined)
+    } finally {
+      setDownloading(null)
+    }
+  }
+
+  const columns: Column<NfeNote>[] = [
+    {
+      key: 'nsu',
+      header: 'NSU',
+      render: (row) => <span className="tabular text-txt-secondary">{row.nsu}</span>,
+    },
+    {
+      key: 'chave',
+      header: 'Chave',
+      render: (row) => (
+        <div className="max-w-[240px]">
+          <p className="truncate font-mono text-xs text-txt-primary">{formatarChaveNfe(row.chave)}</p>
+          <p className="text-xs text-txt-muted">Nº {row.numero || '—'} • Série {row.serie || '—'}</p>
+        </div>
+      ),
+    },
+    {
+      key: 'data',
+      header: 'Emissão',
+      render: (row) => <span className="text-sm text-txt-secondary">{formatarDataNfe(row.emitidaEm)}</span>,
+    },
+    {
+      key: 'valor',
+      header: 'Valor',
+      render: (row) => <span className="tabular text-sm font-medium text-txt-primary">{formatCurrency(row.valor)}</span>,
+    },
+    {
+      key: 'situacao',
+      header: 'Situação',
+      render: (row) => <StatusBadge status={row.situacao} />,
+    },
+    {
+      key: 'acoes',
+      header: 'Ações',
+      render: (row) => (
+        <div className="flex gap-2">
+          <Button variant="ghost" size="sm" onClick={() => setSelected(row)}>Detalhes</Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            loading={downloading === row.id}
+            aria-label={`Baixar XML da NF-e ${row.numero}`}
+            onClick={() => void baixarXml(row)}
+          >
+            <Download className="h-4 w-4" />
+          </Button>
+        </div>
+      ),
+    },
+  ]
+
+  return (
+    <div>
+      <header className="mb-6">
+        <h1 className="text-2xl font-semibold tracking-tight text-txt-primary">NF-e recebida</h1>
+        <p className="mt-1 text-sm text-txt-secondary">
+          Download das NF-e de terceiros pelo Ambiente Nacional, sem manifestação nem emissão de eventos.
+        </p>
+      </header>
+
+      {!habilitado && (
+        <div className="mb-5 flex items-start gap-3 rounded-sm border border-line bg-subtle p-4">
+          <Info className="mt-0.5 h-5 w-5 shrink-0 text-txt-muted" />
+          <div className="text-sm text-txt-secondary">
+            <p className="font-semibold text-txt-primary">Consulta indisponível</p>
+            <p className="mt-1">
+              O download de NF-e ainda não está liberado para esta empresa. Assim que estiver,
+              os XMLs aparecerão aqui.
+            </p>
+          </div>
+        </div>
+      )}
+
+      <div className="grid gap-5 lg:grid-cols-3">
+        <Card className="p-5 lg:col-span-1">
+          <h2 className="text-sm font-semibold text-txt-primary">Parâmetros</h2>
+          <div className="mt-4 space-y-4">
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-txt-secondary" htmlFor="empresa-nfe">
+                Empresa
+              </label>
+              <select
+                id="empresa-nfe"
+                className="field h-10 w-full px-3 text-sm focus:border-accent focus:ring-2 focus:ring-accent focus:outline-none"
+                value={companyId}
+                onChange={(event) => {
+                  setCompanyId(event.target.value)
+                  selectCompany(event.target.value)
+                }}
+              >
+                <option value="">Selecione...</option>
+                {companies.map((company) => (
+                  <option key={company.id} value={company.id}>
+                    {company.nomeExibicao || company.razaoSocial}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <Input label="NSU inicial" inputMode="numeric" value={nsuIni} onChange={(event) => setNsuIni(event.target.value)} />
+              <Input label="NSU final" inputMode="numeric" value={nsuFim} onChange={(event) => setNsuFim(event.target.value)} />
+            </div>
+            <p className="text-xs text-txt-muted">
+              Deixe em branco para continuar do último número consultado. A SEFAZ disponibiliza
+              os DF-e por até 3 meses.
+            </p>
+            <Button fullWidth loading={running} loadingText="Buscando..." disabled={!habilitado} onClick={buscar}>
+              <Play className="h-4 w-4" /> Buscar NF-e
+            </Button>
+          </div>
+        </Card>
+
+        <Card className="p-5 lg:col-span-2">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-txt-primary">Andamento</h2>
+              <p className="mt-0.5 text-xs text-txt-muted">
+                {log.length ? `${log.length} linha(s) de log` : 'Aguardando a consulta à SEFAZ...'}
+              </p>
+            </div>
+            <span className="tabular text-xs text-txt-muted">{progress}%</span>
+          </div>
+          <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-line">
+            <div
+              className="h-full rounded-full bg-accent transition-[width] duration-150"
+              style={{ width: `${progress}%` }}
+              role="progressbar"
+              aria-valuenow={progress}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            />
+          </div>
+          <div
+            ref={logRef}
+            className="mt-5 max-h-56 min-h-32 overflow-y-auto rounded-sm border border-line bg-subtle p-4 font-mono text-xs text-txt-secondary"
+          >
+            {log.length === 0 ? (
+              <p className="text-txt-muted">O log da execução aparecerá aqui.</p>
+            ) : (
+              log.map((linha, index) => <p key={index} className="mb-1">{linha}</p>)
+            )}
+          </div>
+          <div className="mt-4">
+            <Button variant="secondary" size="sm" onClick={carregarNotas}>
+              <RefreshCw className="h-4 w-4" /> Atualizar lista
+            </Button>
+          </div>
+        </Card>
+      </div>
+
+      <Card className="mt-5 p-5">
+        <h2 className="mb-4 flex items-center gap-2 text-sm font-semibold text-txt-primary">
+          <FileText className="h-4 w-4" /> NF-e recebidas
+        </h2>
+        <Table
+          columns={columns}
+          data={notes}
+          rowKey={(row) => row.id}
+          empty={<p className="py-10 text-center text-sm text-txt-muted">Nenhuma NF-e baixada ainda.</p>}
+        />
+      </Card>
+
+      <Modal
+        open={selected !== null}
+        onOpenChange={(open) => !open && setSelected(null)}
+        title={`NF-e nº ${selected?.numero ?? ''}`}
+        description="Dados extraídos do XML consultado no Ambiente Nacional."
+        size="md"
+        footer={
+          <Button variant="secondary" onClick={() => setSelected(null)}>Fechar</Button>
+        }
+      >
+        {selected && (
+          <dl className="grid gap-4 text-sm sm:grid-cols-2">
+            <div><dt className="text-xs text-txt-muted">NSU</dt><dd className="tabular font-medium">{selected.nsu}</dd></div>
+            <div><dt className="text-xs text-txt-muted">Emissão</dt><dd className="font-medium">{formatarDataNfe(selected.emitidaEm)}</dd></div>
+            <div className="sm:col-span-2">
+              <dt className="text-xs text-txt-muted">Chave de acesso</dt>
+              <dd className="mt-1 break-all font-mono text-xs">{formatarChaveNfe(selected.chave)}</dd>
+            </div>
+            <div><dt className="text-xs text-txt-muted">Emitente</dt><dd className="font-medium">{maskCnpj(selected.emitenteCnpj) || '—'}</dd></div>
+            <div><dt className="text-xs text-txt-muted">Destinatário</dt><dd className="font-medium">{maskCnpj(selected.destinatarioCnpj) || '—'}</dd></div>
+            <div><dt className="text-xs text-txt-muted">Valor</dt><dd className="font-semibold">{formatCurrency(selected.valor)}</dd></div>
+            <div><dt className="text-xs text-txt-muted">Situação</dt><dd><StatusBadge status={selected.situacao} /></dd></div>
+            {selected.eventos && (
+              <div className="sm:col-span-2">
+                <dt className="text-xs text-txt-muted">Eventos</dt>
+                <dd className="mt-1 max-h-32 overflow-y-auto break-all font-mono text-[11px] text-txt-secondary">
+                  {selected.eventos}
+                </dd>
+              </div>
+            )}
+          </dl>
+        )}
+      </Modal>
+    </div>
+  )
+}

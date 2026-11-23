@@ -1,0 +1,384 @@
+"""Runner da NF-e recebida com Distribuição DFe e Supabase simulados (sem rede).
+
+Cobre os pontos que mais importam: resumo -> consChNFe, gravação por NSU,
+retomada, fim de fila, falha isolada, eventos locais e deduplicação por chave.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from app.config import settings
+from app.services import nfe_distribuicao as dist
+from app.services import nfe_runner
+
+CHAVE = "35261130720420000294550010000000011000000019"
+
+RESUMO = f"""<resNFe xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.01">
+<chNFe>{CHAVE}</chNFe><dhEmi>2026-11-18T14:32:00-03:00</dhEmi><vNF>258.90</vNF>
+</resNFe>""".encode("utf-8")
+
+NFE_COMPLETA = f"""<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">
+<NFe><infNFe Id="NFe{CHAVE}" versao="4.00">
+<ide><cUF>35</cUF><nNF>42</nNF><serie>1</serie><dhEmi>2026-11-18T14:32:00-03:00</dhEmi></ide>
+<total><ICMSTot><vNF>258.90</vNF></ICMSTot></total>
+<emit><CNPJ>12345678000190</CNPJ></emit>
+<dest><CNPJ>30720420000294</CNPJ></dest>
+</infNFe></NFe>
+<protNFe><infProt><chNFe>{CHAVE}</chNFe><cStat>100</cStat></infProt></protNFe>
+</nfeProc>""".encode("utf-8")
+
+EVENTO = f"""<procEventoNFe xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.00">
+<evento><infEvento><chNFe>{CHAVE}</chNFe><tpEvento>101101</tpEvento>
+<xDescricao>Cancelamento de NF-e</xDescricao></infEvento></evento>
+</procEventoNFe>""".encode("utf-8")
+
+
+def _agora() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _doc(nsu: int, schema: str, xml: bytes) -> dist.DocZip:
+    return dist.DocZip(nsu=nsu, schema=schema, xml=xml)
+
+
+def _resposta(*documentos: dist.DocZip) -> dist.RespostaDistDFe:
+    return dist.RespostaDistDFe(
+        cstat="138" if documentos else "137",
+        xmotivo="Documento(s) localizado(s)" if documentos else "Nenhum documento localizado",
+        ultimo_nsu=0,
+        max_nsu=0,
+        documentos=list(documentos),
+    )
+
+
+class FakeResponse:
+    def __init__(self, data):
+        self.data = data
+
+
+class FakeQuery:
+    """Subconjunto do query builder do supabase-py usado pelo runner."""
+
+    def __init__(self, tabelas: dict, tabela: str):
+        self.tabelas = tabelas
+        self.tabela = tabela
+        self.op: str | None = None
+        self.payload = None
+        self.filtros: list[tuple[str, str, object]] = []
+        self.single = False
+        self.limite: int | None = None
+        self.on_conflict: str | None = None
+
+    def select(self, _colunas: str = "*"):
+        self.op = "select"
+        return self
+
+    def insert(self, payload):
+        self.op = "insert"
+        self.payload = payload
+        return self
+
+    def update(self, payload):
+        self.op = "update"
+        self.payload = payload
+        return self
+
+    def upsert(self, payload, on_conflict=None, **_kwargs):
+        self.op = "upsert"
+        self.payload = payload
+        self.on_conflict = on_conflict
+        return self
+
+    def eq(self, coluna: str, valor):
+        self.filtros.append(("eq", coluna, valor))
+        return self
+
+    def neq(self, coluna: str, valor):
+        self.filtros.append(("neq", coluna, valor))
+        return self
+
+    def limit(self, n: int):
+        self.limite = n
+        return self
+
+    def maybe_single(self):
+        self.single = True
+        return self
+
+    def _casa(self, linha: dict) -> bool:
+        for operacao, coluna, valor in self.filtros:
+            if operacao == "eq" and linha.get(coluna) != valor:
+                return False
+            if operacao == "neq" and linha.get(coluna) == valor:
+                return False
+        return True
+
+    def execute(self) -> FakeResponse:
+        linhas = self.tabelas.setdefault(self.tabela, [])
+        encontradas = [linha for linha in linhas if self._casa(linha)]
+
+        if self.op == "select":
+            if self.single:
+                return FakeResponse(dict(encontradas[0]) if encontradas else None)
+            if self.limite is not None:
+                encontradas = encontradas[: self.limite]
+            return FakeResponse([dict(linha) for linha in encontradas])
+
+        if self.op == "insert":
+            linha = dict(self.payload)
+            linha.setdefault("id", f"{self.tabela}-{len(linhas) + 1}")
+            linhas.append(linha)
+            return FakeResponse([dict(linha)])
+
+        if self.op == "update":
+            for linha in encontradas:
+                linha.update(self.payload)
+            return FakeResponse([dict(linha) for linha in encontradas])
+
+        if self.op == "upsert":
+            chave = self.on_conflict or "id"
+            for linha in linhas:
+                if linha.get(chave) == self.payload.get(chave):
+                    linha.update(self.payload)
+                    return FakeResponse([dict(linha)])
+            linha = dict(self.payload)
+            linha.setdefault("id", f"{self.tabela}-{len(linhas) + 1}")
+            linhas.append(linha)
+            return FakeResponse([dict(linha)])
+
+        raise AssertionError(f"operação inesperada: {self.op}")
+
+
+class FakeStorage:
+    def __init__(self):
+        self.arquivos: dict[str, bytes] = {}
+        self.bucket = ""
+        self.falhar_apos: int | None = None
+        self.envios = 0
+        self.ao_enviar = None
+
+    def from_(self, bucket: str):
+        self.bucket = bucket
+        return self
+
+    def upload(self, caminho: str, conteudo: bytes, _opcoes=None):
+        self.envios += 1
+        if self.ao_enviar is not None:
+            self.ao_enviar(self.envios)
+        if self.falhar_apos is not None and self.envios > self.falhar_apos:
+            raise RuntimeError("Storage indisponível")
+        self.arquivos[f"{self.bucket}/{caminho}"] = conteudo
+        return FakeResponse([{"path": caminho}])
+
+
+class FakeClient:
+    def __init__(self):
+        self.tabelas: dict[str, list[dict]] = {}
+        self.storage = FakeStorage()
+
+    def from_(self, tabela: str) -> FakeQuery:
+        return FakeQuery(self.tabelas, tabela)
+
+
+class FakeDistribuicaoClient:
+    respostas: dict[int, dist.RespostaDistDFe | Exception] = {}
+    chamadas: list[int] = []
+    chaves: list[str] = []
+    xmls: dict[str, bytes | Exception] = {}
+
+    def __init__(self, _empresa: str, _cnpj: str, _cuf: str | None = None) -> None:
+        pass
+
+    def consultar(self, ultimo_nsu: int) -> dist.RespostaDistDFe:
+        FakeDistribuicaoClient.chamadas.append(ultimo_nsu)
+        valor = FakeDistribuicaoClient.respostas.get(ultimo_nsu)
+        if isinstance(valor, Exception):
+            raise valor
+        return valor or _resposta()
+
+    def consultar_chave(self, chave: str) -> bytes:
+        FakeDistribuicaoClient.chaves.append(chave)
+        valor = FakeDistribuicaoClient.xmls.get(chave, NFE_COMPLETA)
+        if isinstance(valor, Exception):
+            raise valor
+        return valor
+
+
+@pytest.fixture
+def cenario(monkeypatch):
+    fake = FakeClient()
+    FakeDistribuicaoClient.chamadas = []
+    FakeDistribuicaoClient.chaves = []
+    FakeDistribuicaoClient.respostas = {}
+    FakeDistribuicaoClient.xmls = {}
+    monkeypatch.setattr(nfe_runner, "get_supabase_admin", lambda: fake)
+    monkeypatch.setattr(dist, "DistribuicaoClient", FakeDistribuicaoClient)
+    monkeypatch.setattr(settings, "nfe_enabled", True)
+    monkeypatch.setattr(nfe_runner, "_dormir", lambda *_args: None)
+    return fake
+
+
+def _job(fake: FakeClient, **campos) -> dict:
+    fake.tabelas["companies"] = [{"id": "empresa-1", "cnpj": "30.720.420/0002-94"}]
+    job = {
+        "id": "job-1",
+        "company_id": "empresa-1",
+        "status": "executando",
+        "nsu_ini": 1,
+        "nsu_fim": 3,
+        "atualizado_em": _agora(),
+    }
+    job.update(campos)
+    fake.tabelas["nfe_download_runs"] = [job]
+    return job
+
+
+def test_resumo_gera_consulta_por_chave_e_grava_nota(cenario):
+    _job(cenario)
+    FakeDistribuicaoClient.respostas = {
+        1: _resposta(_doc(1, "resNFe_v1.01.xsd", RESUMO)),
+    }
+
+    nfe_runner.executar("job-1")
+
+    assert FakeDistribuicaoClient.chamadas == [1, 2]
+    assert FakeDistribuicaoClient.chaves == [CHAVE]
+    notas = cenario.tabelas["nfe_notes"]
+    assert len(notas) == 1
+    assert notas[0]["chave"] == CHAVE
+    assert notas[0]["numero"] == "42"
+    assert notas[0]["storage_path"] == "empresa-1/nfe/1.xml"
+    assert notas[0]["valor"] == 258.9
+    assert cenario.tabelas["nfe_sync_state"][0]["ultimo_nsu"] == 1
+    job = cenario.tabelas["nfe_download_runs"][0]
+    assert job["status"] == "concluido"
+    assert job["baixadas"] == 1
+    assert "baixada do dia 18/11/26" in job["log"]
+
+
+def test_retoma_do_ultimo_nsu_e_nao_repete_nota(cenario):
+    _job(cenario, nsu_ini=0, nsu_fim=4)
+    cenario.tabelas["nfe_sync_state"] = [
+        {"company_id": "empresa-1", "ultimo_nsu": 2, "updated_at": _agora()}
+    ]
+    FakeDistribuicaoClient.respostas = {3: _resposta(_doc(3, "procNFe_v4.00.xsd", NFE_COMPLETA))}
+
+    nfe_runner.executar("job-1")
+
+    assert FakeDistribuicaoClient.chamadas == [3, 4]
+    assert FakeDistribuicaoClient.chaves == []
+    assert cenario.tabelas["nfe_sync_state"][0]["ultimo_nsu"] == 3
+    assert [nota["nsu"] for nota in cenario.tabelas["nfe_notes"]] == [3]
+
+
+def test_fim_da_fila_nao_avanca_o_ultimo_nsu(cenario):
+    _job(cenario, nsu_ini=0, nsu_fim=10)
+    cenario.tabelas["nfe_sync_state"] = [
+        {"company_id": "empresa-1", "ultimo_nsu": 5, "updated_at": _agora()}
+    ]
+
+    nfe_runner.executar("job-1")
+
+    assert FakeDistribuicaoClient.chamadas == [6]
+    assert cenario.tabelas["nfe_sync_state"][0]["ultimo_nsu"] == 5
+    job = cenario.tabelas["nfe_download_runs"][0]
+    assert job["status"] == "concluido"
+    assert "sem documentos novos" in job["log"]
+
+
+def test_falha_no_xml_completo_para_no_nsu_e_preserva_o_salvo(cenario):
+    _job(cenario)
+    FakeDistribuicaoClient.respostas = {
+        1: _resposta(_doc(1, "resNFe_v1.01.xsd", RESUMO)),
+    }
+    FakeDistribuicaoClient.xmls = {
+        CHAVE: dist.DistribuicaoError("641: NF-e indisponível para o emitente", "641")
+    }
+
+    nfe_runner.executar("job-1")
+
+    assert cenario.tabelas.get("nfe_notes", []) == []
+    assert not cenario.tabelas.get("nfe_sync_state")  # nada foi confirmado
+    job = cenario.tabelas["nfe_download_runs"][0]
+    assert job["status"] == "com_erros"
+    assert "parou no NSU 1" in job["mensagem"]
+
+
+def test_evento_de_cancelamento_atualiza_nota_local(cenario):
+    _job(cenario, nsu_fim=2)
+    cenario.tabelas["nfe_notes"] = [
+        {
+            "id": "nota-1",
+            "company_id": "empresa-1",
+            "nsu": 1,
+            "chave": CHAVE,
+            "situacao": "autorizada",
+            "eventos": None,
+            "storage_path": "empresa-1/nfe/1.xml",
+        }
+    ]
+    FakeDistribuicaoClient.respostas = {
+        1: _resposta(_doc(2, "procEventoNFe_v1.00.xsd", EVENTO)),
+    }
+
+    nfe_runner.executar("job-1")
+
+    nota = cenario.tabelas["nfe_notes"][0]
+    assert nota["situacao"] == "cancelada"
+    assert "Cancelamento de NF-e" in nota["eventos"]
+    assert any("eventos/" in caminho for caminho in cenario.storage.arquivos)
+    assert cenario.tabelas["nfe_sync_state"][0]["ultimo_nsu"] == 2
+
+
+def test_nota_ja_salva_por_chave_nao_duplica(cenario):
+    _job(cenario, nsu_fim=1)
+    cenario.tabelas["nfe_notes"] = [
+        {
+            "id": "nota-1",
+            "company_id": "empresa-1",
+            "nsu": 50,
+            "chave": CHAVE,
+            "situacao": "autorizada",
+            "storage_path": "empresa-1/nfe/50.xml",
+        }
+    ]
+    FakeDistribuicaoClient.respostas = {
+        1: _resposta(_doc(1, "resNFe_v1.01.xsd", RESUMO)),
+    }
+
+    nfe_runner.executar("job-1")
+
+    assert len(cenario.tabelas["nfe_notes"]) == 1
+    assert cenario.tabelas["nfe_notes"][0]["nsu"] == 50
+    assert cenario.tabelas["nfe_download_runs"][0]["ja_existiam"] == 1
+
+
+def test_sem_cnpj_nao_chama_a_sefaz(cenario):
+    _job(cenario)
+    cenario.tabelas["companies"] = []
+
+    nfe_runner.executar("job-1")
+
+    assert FakeDistribuicaoClient.chamadas == []
+    job = cenario.tabelas["nfe_download_runs"][0]
+    assert job["status"] == "falhou"
+    assert "CNPJ" in job["mensagem"]
+
+
+def test_intervalo_respeita_o_maximo_por_execucao():
+    assert nfe_runner.calcular_intervalo(0, 0, 0) == (1, 100)
+    assert nfe_runner.calcular_intervalo(10, 0, 0) == (11, 110)
+    assert nfe_runner.calcular_intervalo(0, 1, 500) == (1, 100)
+    assert nfe_runner.calcular_intervalo(0, 50, 60, maximo=5) == (50, 54)
+    assert nfe_runner.calcular_intervalo(10, 0, 5) == (11, 10)
+
+
+def test_formata_e_detecta_job_sem_sinal():
+    assert nfe_runner.formatar_data("2026-11-18T14:32:00") == "18/11/26"
+    assert nfe_runner.formatar_data(None) == ""
+    agora = datetime.now(timezone.utc)
+    assert nfe_runner.sem_sinal(agora.isoformat(), 180) is False
+    assert nfe_runner.sem_sinal((agora - timedelta(minutes=5)).isoformat(), 180) is True

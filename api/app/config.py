@@ -20,6 +20,10 @@ class Settings(BaseSettings):
     # Módulo NFS-e (ADN) — desligado até existir certificado credenciado.
     nfse_enabled: bool = False
     nfse_adn_env: str = "homologacao"  # homologacao | producao
+    # Módulo NF-e recebida (Ambiente Nacional) — somente consulta/download.
+    nfe_enabled: bool = False
+    nfe_env: str = "homologacao"  # homologacao | producao
+    nfe_cuf_autor: str = "35"  # UF do autor (35 = SP)
 
     model_config = SettingsConfigDict(
         env_file=".env",
