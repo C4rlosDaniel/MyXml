@@ -4,16 +4,19 @@ import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useNavigate } from 'react-router-dom'
 import { z } from 'zod'
-import { Logo } from '@/components/Logo'
-import { Button, Card, Input, useToast } from '@/design-system'
+import { useToast } from '@/design-system'
 import { useAuth } from './AuthProvider'
+import './login-split.css'
 
 const schema = z.object({
   email: z.string().min(1, 'Informe seu e-mail.').email('E-mail inválido.'),
-  password: z.string().min(6, 'A senha deve ter pelo menos 6 caracteres.'),
+  password: z.string().min(1, 'Informe sua senha.'),
 })
 
 type FormData = z.infer<typeof schema>
+
+const arteAlt =
+  'Arte myfly: papel rasgado revelando o logo. Seu restaurante merece uma gestão que vai além do cardápio. Mais eficiência na operação. Mais visão para crescer.'
 
 export function LoginPage() {
   const { signIn } = useAuth()
@@ -41,61 +44,135 @@ export function LoginPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center px-4 py-12">
-      <Card variant="raised" className="w-full max-w-md p-7 sm:p-9">
-        <div className="mb-7 flex flex-col items-center text-center">
-          <Logo className="mb-6 h-20" />
-          <h1 className="text-2xl font-extrabold tracking-tight text-txt-primary">
-            Bem-vindo de volta
-          </h1>
-          <p className="mt-2 text-sm text-txt-secondary">
-            Entre para acessar suas notas fiscais.
-          </p>
-        </div>
+    <main className="login-split">
+      <section className="login-split__form" aria-label="Acesso à conta myfly">
+        <div className="login-split__mancha login-split__mancha--superior" aria-hidden="true" />
+        <div className="login-split__mancha login-split__mancha--inferior" aria-hidden="true" />
 
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-5" noValidate>
-          <Input
-            label="E-mail"
-            type="email"
-            autoComplete="email"
-            icon={<Mail className="h-4 w-4" />}
-            error={errors.email?.message}
-            {...register('email')}
-          />
-
-          <div className="relative">
-            <Input
-              label="Senha"
-              type={showPassword ? 'text' : 'password'}
-              autoComplete="current-password"
-              icon={<Lock className="h-4 w-4" />}
-              error={errors.password?.message}
-              className="pr-12"
-              {...register('password')}
-            />
-            {!errors.password && (
-              <button
-                type="button"
-                onClick={() => setShowPassword((value) => !value)}
-                aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
-                className="absolute right-3 top-1/2 -translate-y-1/2 rounded-sm p-1.5 text-txt-muted transition-colors hover:text-accent-fg focus-ring"
-              >
-                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-              </button>
-            )}
+        <div className="login-split__card">
+          <div className="login-split__logo" role="img" aria-label="myfly">
+            <span className="login-split__logo-texto">
+              <span className="login-split__logo-my">my</span>
+              <span className="login-split__logo-fly">fly</span>
+            </span>
+            <span className="login-split__logo-barra" aria-hidden="true">
+              <span />
+              <span />
+            </span>
           </div>
 
-          <Button type="submit" size="lg" fullWidth loading={isSubmitting} loadingText="Entrando...">
-            Entrar <ArrowRight className="h-4 w-4" />
-          </Button>
-        </form>
+          <div className="login-split__cabecalho">
+            <h1 className="login-split__titulo">Bem-vindo de volta</h1>
+            <p className="login-split__subtitulo">Entre para acessar suas notas fiscais.</p>
+          </div>
 
-        <div className="mt-6 flex items-center gap-2 rounded-sm border border-line bg-subtle p-3 text-xs text-txt-muted">
-          <ShieldCheck className="h-4 w-4 shrink-0 text-success-fg" />
-          <span>Seu acesso é liberado pelo administrador do sistema.</span>
+          <form className="login-split__formulario" onSubmit={handleSubmit(onSubmit)} noValidate>
+            <div className="campo-login">
+              <label className="campo-login__label" htmlFor="email">E-mail</label>
+              <div className="campo-login__controle">
+                <Mail
+                  className="campo-login__icone"
+                  size={20}
+                  strokeWidth={1.8}
+                  aria-hidden="true"
+                />
+                <input
+                  className="campo-login__input"
+                  id="email"
+                  type="email"
+                  autoComplete="email"
+                  placeholder="voce@empresa.com.br"
+                  aria-describedby="email-erro"
+                  aria-invalid={errors.email ? 'true' : 'false'}
+                  {...register('email')}
+                />
+              </div>
+              <p className="campo-login__erro" id="email-erro" role="alert">
+                {errors.email?.message}
+              </p>
+            </div>
+
+            <div className="campo-login">
+              <label className="campo-login__label" htmlFor="senha">Senha</label>
+              <div className="campo-login__controle">
+                <Lock
+                  className="campo-login__icone"
+                  size={20}
+                  strokeWidth={1.8}
+                  aria-hidden="true"
+                />
+                <input
+                  className="campo-login__input campo-login__input--senha"
+                  id="senha"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  placeholder="Sua senha"
+                  aria-describedby="senha-erro"
+                  aria-invalid={errors.password ? 'true' : 'false'}
+                  {...register('password')}
+                />
+                <button
+                  className="campo-login__olho"
+                  type="button"
+                  aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                  onClick={() => setShowPassword((value) => !value)}
+                >
+                  {showPassword ? (
+                    <EyeOff size={20} strokeWidth={1.8} aria-hidden="true" />
+                  ) : (
+                    <Eye size={20} strokeWidth={1.8} aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+              <p className="campo-login__erro" id="senha-erro" role="alert">
+                {errors.password?.message}
+              </p>
+            </div>
+
+            <button
+              className={`btn-login${isSubmitting ? ' is-loading' : ''}`}
+              type="submit"
+              disabled={isSubmitting}
+              aria-busy={isSubmitting || undefined}
+            >
+              <span className="btn-login__texto">{isSubmitting ? 'Entrando…' : 'Entrar'}</span>
+              <ArrowRight
+                className="btn-login__seta"
+                size={20}
+                strokeWidth={1.8}
+                aria-hidden="true"
+              />
+              <svg
+                className="btn-login__spinner"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                aria-hidden="true"
+              >
+                <circle cx="12" cy="12" r="9" strokeDasharray="42 14" />
+              </svg>
+            </button>
+          </form>
+
+          <div className="login-split__aviso">
+            <ShieldCheck
+              className="login-split__aviso-icone"
+              size={20}
+              strokeWidth={1.8}
+              aria-hidden="true"
+            />
+            <p className="login-split__aviso-texto">
+              Seu acesso é liberado pelo administrador do sistema.
+            </p>
+          </div>
         </div>
+      </section>
 
-      </Card>
-    </div>
+      <section className="login-split__arte" aria-label="Arte da marca myfly">
+        <img className="arte-login" src="/myfly-arte.png" alt={arteAlt} />
+      </section>
+    </main>
   )
 }
