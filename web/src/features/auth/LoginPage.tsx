@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { ArrowRight, Eye, EyeOff, Lock, Mail, ShieldCheck } from 'lucide-react'
-import { useState } from 'react'
+import { ChevronRight, Eye, EyeOff } from 'lucide-react'
+import { useState, type MouseEvent } from 'react'
 import { useForm } from 'react-hook-form'
 import { useNavigate } from 'react-router-dom'
 import { z } from 'zod'
@@ -15,14 +15,23 @@ const schema = z.object({
 
 type FormData = z.infer<typeof schema>
 
-const arteAlt =
-  'Arte myfly: papel rasgado revelando o logo. Seu restaurante merece uma gestão que vai além do cardápio. Mais eficiência na operação. Mais visão para crescer.'
+const COOKIE_KEY = 'myxml-cookies-accepted'
+
+function leuCookies(): boolean {
+  try {
+    return localStorage.getItem(COOKIE_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
 
 export function LoginPage() {
   const { signIn } = useAuth()
   const { success, error: showError } = useToast()
   const navigate = useNavigate()
   const [showPassword, setShowPassword] = useState(false)
+  const [formError, setFormError] = useState('')
+  const [cookiesAccepted, setCookiesAccepted] = useState(leuCookies)
 
   const {
     register,
@@ -34,50 +43,43 @@ export function LoginPage() {
   })
 
   const onSubmit = async (data: FormData) => {
+    setFormError('')
     try {
       await signIn(data.email, data.password)
       success('Bem-vindo de volta!', 'Acesso liberado ao painel MyXml.')
       navigate('/', { replace: true })
     } catch (err) {
-      showError('Não foi possível entrar', err instanceof Error ? err.message : 'Tente novamente.')
+      const message = err instanceof Error ? err.message : 'Tente novamente.'
+      setFormError(message)
+      showError('Não foi possível entrar', message)
     }
   }
 
+  const aceitarCookies = () => {
+    try {
+      localStorage.setItem(COOKIE_KEY, 'true')
+    } catch {
+      // Ambiente sem localStorage: apenas esconde o aviso nesta sessão.
+    }
+    setCookiesAccepted(true)
+  }
+
+  const soPlaceholder = (event: MouseEvent<HTMLAnchorElement>) => event.preventDefault()
+
   return (
-    <main className="login-split">
-      <section className="login-split__form" aria-label="Acesso à conta myfly">
-        <div className="login-split__mancha login-split__mancha--superior" aria-hidden="true" />
-        <div className="login-split__mancha login-split__mancha--inferior" aria-hidden="true" />
+    <main className="login-page">
+      <section className="login-page__left" aria-label="Acesso à conta MyXml">
+        <div className="login-card">
+          <img className="login-card__logo" src="/logo.png" alt="MyXml — Notas fiscais" />
 
-        <div className="login-split__card">
-          <div className="login-split__logo" role="img" aria-label="myfly">
-            <span className="login-split__logo-texto">
-              <span className="login-split__logo-my">my</span>
-              <span className="login-split__logo-fly">fly</span>
-            </span>
-            <span className="login-split__logo-barra" aria-hidden="true">
-              <span />
-              <span />
-            </span>
-          </div>
+          <h1 className="login-card__title">Entre com a sua conta MyXml</h1>
 
-          <div className="login-split__cabecalho">
-            <h1 className="login-split__titulo">Bem-vindo de volta</h1>
-            <p className="login-split__subtitulo">Entre para acessar suas notas fiscais.</p>
-          </div>
-
-          <form className="login-split__formulario" onSubmit={handleSubmit(onSubmit)} noValidate>
-            <div className="campo-login">
-              <label className="campo-login__label" htmlFor="email">E-mail</label>
-              <div className="campo-login__controle">
-                <Mail
-                  className="campo-login__icone"
-                  size={20}
-                  strokeWidth={1.8}
-                  aria-hidden="true"
-                />
+          <form className="login-card__form" onSubmit={handleSubmit(onSubmit)} noValidate>
+            <div className="login-card__field">
+              <label className="sr-only" htmlFor="email">E-mail</label>
+              <div className="login-card__control">
                 <input
-                  className="campo-login__input"
+                  className="login-card__input"
                   id="email"
                   type="email"
                   autoComplete="email"
@@ -87,22 +89,16 @@ export function LoginPage() {
                   {...register('email')}
                 />
               </div>
-              <p className="campo-login__erro" id="email-erro" role="alert">
+              <p className="login-card__error" id="email-erro" role="alert">
                 {errors.email?.message}
               </p>
             </div>
 
-            <div className="campo-login">
-              <label className="campo-login__label" htmlFor="senha">Senha</label>
-              <div className="campo-login__controle">
-                <Lock
-                  className="campo-login__icone"
-                  size={20}
-                  strokeWidth={1.8}
-                  aria-hidden="true"
-                />
+            <div className="login-card__field">
+              <label className="sr-only" htmlFor="senha">Senha</label>
+              <div className="login-card__control">
                 <input
-                  className="campo-login__input campo-login__input--senha"
+                  className="login-card__input login-card__input--senha"
                   id="senha"
                   type={showPassword ? 'text' : 'password'}
                   autoComplete="current-password"
@@ -112,38 +108,33 @@ export function LoginPage() {
                   {...register('password')}
                 />
                 <button
-                  className="campo-login__olho"
+                  className="login-card__toggle"
                   type="button"
                   aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
                   onClick={() => setShowPassword((value) => !value)}
                 >
                   {showPassword ? (
-                    <EyeOff size={20} strokeWidth={1.8} aria-hidden="true" />
+                    <EyeOff size={19} strokeWidth={1.8} aria-hidden="true" />
                   ) : (
-                    <Eye size={20} strokeWidth={1.8} aria-hidden="true" />
+                    <Eye size={19} strokeWidth={1.8} aria-hidden="true" />
                   )}
                 </button>
               </div>
-              <p className="campo-login__erro" id="senha-erro" role="alert">
+              <p className="login-card__error" id="senha-erro" role="alert">
                 {errors.password?.message}
               </p>
             </div>
 
             <button
-              className={`btn-login${isSubmitting ? ' is-loading' : ''}`}
+              className={`btn-primary${isSubmitting ? ' is-loading' : ''}`}
               type="submit"
               disabled={isSubmitting}
               aria-busy={isSubmitting || undefined}
             >
-              <span className="btn-login__texto">{isSubmitting ? 'Entrando…' : 'Entrar'}</span>
-              <ArrowRight
-                className="btn-login__seta"
-                size={20}
-                strokeWidth={1.8}
-                aria-hidden="true"
-              />
+              <span>{isSubmitting ? 'Entrando…' : 'Continuar'}</span>
+              <ChevronRight className="btn-primary__arrow" size={22} strokeWidth={2} aria-hidden="true" />
               <svg
-                className="btn-login__spinner"
+                className="btn-primary__spinner"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
@@ -154,25 +145,64 @@ export function LoginPage() {
                 <circle cx="12" cy="12" r="9" strokeDasharray="42 14" />
               </svg>
             </button>
+
+            {formError && (
+              <p className="login-card__form-error" role="alert">
+                {formError}
+              </p>
+            )}
           </form>
 
-          <div className="login-split__aviso">
-            <ShieldCheck
-              className="login-split__aviso-icone"
-              size={20}
-              strokeWidth={1.8}
-              aria-hidden="true"
-            />
-            <p className="login-split__aviso-texto">
-              Seu acesso é liberado pelo administrador do sistema.
-            </p>
-          </div>
+          <a className="login-card__forgot" href="#" onClick={soPlaceholder}>
+            Esqueci minha senha
+          </a>
         </div>
       </section>
 
-      <section className="login-split__arte" aria-label="Arte da marca myfly">
-        <img className="arte-login" src="/myfly-arte.png" alt={arteAlt} />
+      <section className="login-page__right" aria-label="Boas-vindas ao MyXml">
+        <nav className="login-welcome__links" aria-label="Atalhos">
+          <a href="#" onClick={soPlaceholder}>Site</a>
+          <a href="#" onClick={soPlaceholder}>Painel do contador</a>
+          <a href="#" onClick={soPlaceholder}>Suporte</a>
+        </nav>
+
+        <div className="login-welcome">
+          <p className="login-welcome__hello">Bem-vindo ao MyXml!</p>
+          <h2 className="login-welcome__headline">
+            Suas notas fiscais,
+            <br />
+            organizadas e
+            <br />
+            na nuvem!
+          </h2>
+          <p className="login-welcome__smile">:)</p>
+        </div>
       </section>
+
+      {!cookiesAccepted && (
+        <aside className="cookie-banner" role="region" aria-label="Aviso de cookies">
+          <p>
+            O MyXml utiliza cookies e tecnologias semelhantes para manter sua sessão, melhorar a
+            experiência de uso e ajudar na segurança. Ao continuar, você concorda com o uso desses
+            recursos conforme nossa{' '}
+            <a href="#" onClick={soPlaceholder}>
+              política de privacidade
+            </a>
+            .
+          </p>
+          <button className="cookie-banner__accept" type="button" onClick={aceitarCookies}>
+            Aceitar
+          </button>
+          <button
+            className="cookie-banner__close"
+            type="button"
+            aria-label="Fechar aviso de cookies"
+            onClick={aceitarCookies}
+          >
+            ×
+          </button>
+        </aside>
+      )}
     </main>
   )
 }
