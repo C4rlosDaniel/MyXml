@@ -55,19 +55,28 @@ export const licenseService = {
     days: number
     role: 'admin' | 'contador'
   }): Promise<License> {
-    if (isMockMode || !isApiConfigured) {
+    if (isMockMode) {
       throw new Error('Não foi possível gerar a licença no momento.')
     }
-    return apiRequest<License>('/licenses', {
-      method: 'POST',
-      body: JSON.stringify({
-        full_name: payload.fullName,
-        email: payload.email,
-        password: payload.password,
-        days: payload.days,
-        role: payload.role,
-      }),
+    if (!supabase) {
+      throw new Error('Não foi possível conectar. Tente novamente em instantes.')
+    }
+    // Criação feita no Supabase via RPC SECURITY DEFINER: só admin autenticado
+    // consegue executar, e o trigger handle_new_user cria profile + licença.
+    const { data, error } = await supabase.rpc('create_user_licenca', {
+      p_full_name: payload.fullName,
+      p_email: payload.email,
+      p_password: payload.password,
+      p_role: payload.role,
+      p_days: payload.days,
     })
+    if (error) {
+      if (error.code === '23505' || /já existe/i.test(error.message)) {
+        throw new Error('Já existe um usuário com este e-mail.')
+      }
+      throw new Error(error.message || 'Não foi possível gerar a licença.')
+    }
+    return mapRow(data as Record<string, unknown>)
   },
 
   async listAll(): Promise<License[]> {
