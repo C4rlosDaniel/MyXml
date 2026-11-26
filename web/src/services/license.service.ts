@@ -1,6 +1,5 @@
 import type { License, LicenseStatus } from '@/types'
-import { apiRequest } from './api.client'
-import { isApiConfigured, isMockMode } from './config'
+import { isMockMode } from './config'
 import { findUserById, readDb, toLicense, writeDb } from './mockStore'
 import { supabase } from './supabase'
 
@@ -117,11 +116,12 @@ export const licenseService = {
       writeDb(db)
       return
     }
-    if (!isApiConfigured) throw new Error('Não foi possível apagar o usuário.')
-    await apiRequest(`/licenses/${licenseId}/delete`, {
-      method: 'POST',
-      body: JSON.stringify({ admin_password: adminPassword }),
+    if (!supabase) throw new Error('Não foi possível conectar. Tente novamente em instantes.')
+    const { error } = await supabase.rpc('apagar_usuario_licenca', {
+      p_license_id: licenseId,
+      p_admin_password: adminPassword,
     })
+    if (error) throw new Error(error.message || 'Não foi possível apagar o usuário.')
   },
 
   /** Devolve a senha do usuário. Exige a senha do administrador. */
@@ -140,11 +140,14 @@ export const licenseService = {
       if (!user) throw new Error('Usuário não encontrado.')
       return user.password
     }
-    if (!isApiConfigured) throw new Error('Não foi possível consultar a senha.')
-    const result = await apiRequest<{ password: string }>(`/licenses/${licenseId}/password`, {
-      method: 'POST',
-      body: JSON.stringify({ admin_password: adminPassword }),
+    if (!supabase) throw new Error('Não foi possível conectar. Tente novamente em instantes.')
+    const { data, error } = await supabase.rpc('ver_senha_usuario', {
+      p_license_id: licenseId,
+      p_admin_password: adminPassword,
     })
+    if (error) throw new Error(error.message || 'Não foi possível consultar a senha.')
+    const result = data as { password: string } | null
+    if (!result?.password) throw new Error('Não foi possível consultar a senha.')
     return result.password
   },
 
