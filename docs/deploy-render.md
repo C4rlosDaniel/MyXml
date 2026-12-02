@@ -8,6 +8,32 @@ Este guia publica a API FastAPI (`api/`) no Render usando o `Dockerfile` existen
 - Esta API usa `BackgroundTasks` para downloads/NF-e/NFS-e; se o serviço dormir/reiniciar durante um job, o job pode ser interrompido.
 - Para jobs longos e confiáveis, prefira um serviço sempre ligado (VM/pago).
 
+## Automação (API do Render)
+
+O script `scripts/setup-render.ps1` configura as variáveis e dispara o deploy
+sem precisar abrir o dashboard:
+
+1. Salve o token da API do Render em um arquivo local, **sem colar no chat**:
+
+   ```text
+   %TEMP%\opencode\render-key.txt
+   ```
+
+   O arquivo deve conter apenas o token (nada de `Bearer`, aspas ou quebra de
+   linha extra).
+
+2. Rode:
+
+   ```powershell
+   cd C:\Users\Ponta Agro\Documents\MyXml
+   .\scripts\setup-render.ps1
+   ```
+
+O script lê `api/.env` (ignorado pelo Git) e envia `SUPABASE_URL`,
+`SUPABASE_SERVICE_ROLE_KEY`, `CERT_ENCRYPTION_KEY` e as demais variáveis para o
+serviço `myxml-api`, dispara o deploy e espera o `/health` responder `ok`.
+Ele não imprime os valores dos segredos.
+
 ## Opção A — Blueprint (`render.yaml`)
 
 1. Acesse https://dashboard.render.com/
