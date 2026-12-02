@@ -1,5 +1,5 @@
-import { Building2, CheckCircle2, Pencil, Trash2, Upload } from 'lucide-react'
-import { useCallback, useEffect, useState, type ChangeEvent } from 'react'
+import { Building2, CheckCircle2, Loader2, Pencil, Trash2, Upload } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { Button, Card, Input, Modal, Table, useToast, type Column } from '@/design-system'
 import { useCompany } from '@/features/empresas/CompanyProvider'
 import { formatDate, maskCnpj, onlyDigits } from '@/lib/masks'
@@ -22,6 +22,9 @@ export function CompaniesPage() {
   const [validating, setValidating] = useState(false)
   const [validated, setValidated] = useState(false)
   const [deleting, setDeleting] = useState<CompanyRecord | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [savingStep, setSavingStep] = useState<'empresa' | 'certificado' | null>(null)
+  const savingRef = useRef(false)
 
   const refresh = useCallback(async () => {
     setLoading(true)
@@ -100,37 +103,51 @@ export function CompaniesPage() {
   }
 
   const save = async () => {
+    if (savingRef.current) return
     if (!form.cnpj.trim() || !form.razaoSocial.trim()) {
       showError('Dados incompletos', 'Valide o certificado ou preencha o CNPJ e a razão social.')
       return
     }
-    let saved
-    try {
-      saved = await cadastrosService.saveCompany({
-        id: editingId ?? crypto.randomUUID(),
-        cnpj: onlyDigits(form.cnpj),
-        razaoSocial: form.razaoSocial,
-        nomeExibicao: form.nomeExibicao || form.razaoSocial,
-        certValidade: form.certValidade,
-      }, editingId === null)
-    } catch (err) {
-      showError('Não foi possível salvar a empresa', err instanceof Error ? err.message : undefined)
-      return
-    }
 
-    if (isApiConfigured && certFile && password.trim()) {
+    savingRef.current = true
+    setSaving(true)
+    setSavingStep('empresa')
+
+    try {
+      let saved: CompanyRecord
       try {
-        await cadastrosService.uploadCertificate(saved.id, certFile, password)
-        success('Empresa e certificado salvos!', 'O certificado está no cofre criptografado.')
+        saved = await cadastrosService.saveCompany({
+          id: editingId ?? crypto.randomUUID(),
+          cnpj: onlyDigits(form.cnpj),
+          razaoSocial: form.razaoSocial,
+          nomeExibicao: form.nomeExibicao || form.razaoSocial,
+          certValidade: form.certValidade,
+        }, editingId === null)
       } catch (err) {
-        showError('Empresa salva, mas o certificado falhou', err instanceof Error ? err.message : undefined)
+        showError('Não foi possível salvar a empresa', err instanceof Error ? err.message : undefined)
+        return
       }
-    } else {
-      success('Empresa salva com sucesso!')
+
+      if (isApiConfigured && certFile && password.trim()) {
+        setSavingStep('certificado')
+        try {
+          await cadastrosService.uploadCertificate(saved.id, certFile, password)
+          success('Empresa e certificado salvos!', 'O certificado está no cofre criptografado.')
+        } catch (err) {
+          showError('Empresa salva, mas o certificado falhou', err instanceof Error ? err.message : undefined)
+        }
+      } else {
+        success('Empresa salva com sucesso!')
+      }
+
+      setModalOpen(false)
+      await refresh()
+      await refreshCompanies()
+    } finally {
+      savingRef.current = false
+      setSaving(false)
+      setSavingStep(null)
     }
-    setModalOpen(false)
-    await refresh()
-    await refreshCompanies()
   }
 
   const confirmDelete = async () => {
@@ -198,32 +215,47 @@ export function CompaniesPage() {
 
       <Modal
         open={modalOpen}
-        onOpenChange={setModalOpen}
+        onOpenChange={(open) => { if (!saving) setModalOpen(open) }}
         title={editingId ? 'Editar empresa' : 'Nova empresa com certificado'}
         size="lg"
+        dismissable={!saving}
         footer={
           <>
-            <Button variant="secondary" onClick={() => setModalOpen(false)}>Cancelar</Button>
-            <Button onClick={save}>Salvar empresa</Button>
+            <Button variant="secondary" onClick={() => setModalOpen(false)} disabled={saving}>Cancelar</Button>
+            <Button
+              onClick={save}
+              loading={saving}
+              loadingText={savingStep === 'certificado' ? 'Enviando certificado...' : 'Salvando empresa...'}
+            >
+              Salvar empresa
+            </Button>
           </>
         }
       >
+        {saving && (
+          <p className="mb-4 flex items-center gap-2 text-sm text-txt-secondary" role="status" aria-live="polite">
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            {savingStep === 'certificado'
+              ? 'Enviando o certificado para o cofre criptografado...'
+              : 'Salvando os dados da empresa...'}
+          </p>
+        )}
         <div className="grid gap-5 sm:grid-cols-2">
           <div className="rounded-sm border border-line bg-subtle p-4 sm:col-span-2">
             <div className="flex flex-wrap items-center gap-3">
               <label className="cursor-pointer">
-                <input type="file" accept=".pfx,.p12" className="sr-only" onChange={onFile} />
+                <input type="file" accept=".pfx,.p12" className="sr-only" onChange={onFile} disabled={saving} />
                 <span className="inline-flex h-10 items-center gap-2 rounded-sm border border-line-strong bg-surface px-4 text-sm font-medium text-txt-primary hover:bg-hover">
                   <Upload className="h-4 w-4" /> Selecionar .pfx
                 </span>
               </label>
               <span className="text-sm text-txt-secondary">{fileName || 'Nenhum arquivo selecionado'}</span>
-              <Button variant="secondary" size="sm" loading={validating} loadingText="Validando..." onClick={validateCertificate}>
+              <Button variant="secondary" size="sm" loading={validating} loadingText="Validando..." onClick={validateCertificate} disabled={saving}>
                 <CheckCircle2 className="h-4 w-4" /> Validar certificado
               </Button>
             </div>
             <div className="mt-3">
-              <Input label="Senha do certificado" type="password" value={password} onChange={(event) => setPassword(event.target.value)} />
+              <Input label="Senha do certificado" type="password" value={password} disabled={saving} onChange={(event) => setPassword(event.target.value)} />
             </div>
             {validated && (
               <p className="mt-3 flex items-center gap-1.5 text-xs text-success-fg">
@@ -232,10 +264,10 @@ export function CompaniesPage() {
             )}
           </div>
 
-          <Input label="CNPJ" value={maskCnpj(form.cnpj)} onChange={(event) => setForm({ ...form, cnpj: onlyDigits(event.target.value) })} />
-          <Input label="Validade do certificado" placeholder="AAAA-MM-DD" value={form.certValidade} onChange={(event) => setForm({ ...form, certValidade: event.target.value })} />
-          <Input label="Razão social" containerClassName="sm:col-span-2" value={form.razaoSocial} onChange={(event) => setForm({ ...form, razaoSocial: event.target.value })} />
-          <Input label="Nome de exibição" containerClassName="sm:col-span-2" value={form.nomeExibicao} onChange={(event) => setForm({ ...form, nomeExibicao: event.target.value })} />
+          <Input label="CNPJ" value={maskCnpj(form.cnpj)} disabled={saving} onChange={(event) => setForm({ ...form, cnpj: onlyDigits(event.target.value) })} />
+          <Input label="Validade do certificado" placeholder="AAAA-MM-DD" value={form.certValidade} disabled={saving} onChange={(event) => setForm({ ...form, certValidade: event.target.value })} />
+          <Input label="Razão social" containerClassName="sm:col-span-2" value={form.razaoSocial} disabled={saving} onChange={(event) => setForm({ ...form, razaoSocial: event.target.value })} />
+          <Input label="Nome de exibição" containerClassName="sm:col-span-2" value={form.nomeExibicao} disabled={saving} onChange={(event) => setForm({ ...form, nomeExibicao: event.target.value })} />
         </div>
       </Modal>
 
