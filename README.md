@@ -80,13 +80,21 @@ A integração com Supabase e SEFAZ está preparada nos serviços e na API.
 
 ## Deploy
 
-- Front: **https://myxml-app.vercel.app** (URL do projeto na Vercel)
-- API: **https://myxml.fly.dev/health** → `{"status":"ok","mode":"live"}`
-- `web/vercel.json` configura Vite + rewrites de SPA. Variáveis `VITE_*` já
-  apontam para a API na Fly, com `VITE_FORCE_MOCK=false`.
-- Deploy manual: `cd web && vercel --prod` / `cd api && flyctl deploy`.
-- Banco Supabase **MyXml** com as 4 migrations aplicadas, grants corrigidos
-  (`0004_grants.sql`), usuários de teste e empresa/notas de demonstração.
+- **Front (Vercel)**: `web/` (`vercel.json` com Vite + rewrites de SPA). Defina
+  `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_API_URL` e
+  `VITE_FORCE_MOCK=false` nas variáveis do projeto Vercel. Deploy manual:
+  `cd web && vercel --prod`.
+- **API (Render, opção gratuita simples)**: `api/Dockerfile` + `render.yaml`.
+  Guia em [`docs/deploy-render.md`](docs/deploy-render.md). Plano free pode
+  dormir e interromper `BackgroundTasks` longos.
+- **API (Fly.io, atual/legado)**: `api/` com `Dockerfile` + `fly.toml`. Deploy:
+  `cd api && flyctl deploy`. Health: `https://myxml.fly.dev/health`.
+- **API (Oracle Cloud Always Free VM, gratuito sempre ligado)**: usa
+  `docker-compose.vm.yml` + `deploy/Caddyfile`. Guia em
+  [`docs/deploy-oracle-vm.md`](docs/deploy-oracle-vm.md).
+
+> Observação: a API usa `BackgroundTasks` para downloads/NF-e/NFS-e. Plataformas
+> gratuitas que dormem podem interromper jobs longos; VM sempre ligada evita isso.
 
 ### Usuários de teste
 

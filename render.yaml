@@ -1,0 +1,34 @@
+services:
+  - type: web
+    name: myxml-api
+    runtime: docker
+    rootDir: api
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: MOCK_MODE
+        value: "false"
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: STORAGE_BUCKET
+        value: documentos
+      - key: CERT_ENCRYPTION_KEY
+        sync: false
+      - key: ALERT_WEBHOOK_URL
+        sync: false
+      - key: NFSE_ENABLED
+        value: "false"
+      - key: NFSE_ADN_ENV
+        value: homologacao
+      - key: NFE_ENABLED
+        value: "false"
+      - key: NFE_ENV
+        value: homologacao
