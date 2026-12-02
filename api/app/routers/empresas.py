@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from postgrest.exceptions import APIError
 
 from app.config import settings
 from app.security import get_current_user
@@ -13,10 +14,25 @@ from core.certificado import CertificadoInvalido, carregar
 
 router = APIRouter(prefix="/companies", tags=["companies"])
 
+_CNPJ_DUPLICADO = (
+    "Já existe uma empresa cadastrada com este CNPJ. "
+    "Edite a empresa existente para atualizar o certificado."
+)
+
 
 def _guard() -> None:
     if settings.mock_mode:
         raise HTTPException(status_code=501, detail="Configure o Supabase para usar este endpoint.")
+
+
+def _api_error_code(exc: APIError) -> str | None:
+    code = getattr(exc, "code", None)
+    if code:
+        return str(code)
+    if exc.args and isinstance(exc.args[0], dict):
+        code = exc.args[0].get("code")
+        return str(code) if code else None
+    return None
 
 
 @router.get("")
@@ -46,12 +62,23 @@ def cadastrar_empresa(payload: dict, user: dict = Depends(get_current_user)) -> 
     if not cnpj or not razao:
         raise HTTPException(status_code=422, detail="CNPJ e razão social são obrigatórios.")
 
-    response = client.from_("companies").insert({
-        "cnpj": cnpj,
-        "razao_social": razao,
-        "nome_exibicao": payload.get("nome_exibicao"),
-        "cert_validade": payload.get("cert_validade") or None,
-    }).execute()
+    existing = maybe_data(
+        client.from_("companies").select("id").eq("cnpj", cnpj).maybe_single().execute()
+    )
+    if existing:
+        raise HTTPException(status_code=409, detail=_CNPJ_DUPLICADO)
+
+    try:
+        response = client.from_("companies").insert({
+            "cnpj": cnpj,
+            "razao_social": razao,
+            "nome_exibicao": payload.get("nome_exibicao"),
+            "cert_validade": payload.get("cert_validade") or None,
+        }).execute()
+    except APIError as exc:
+        if _api_error_code(exc) == "23505":
+            raise HTTPException(status_code=409, detail=_CNPJ_DUPLICADO) from exc
+        raise
 
     if not response.data:
         raise HTTPException(status_code=400, detail="Não foi possível cadastrar a empresa.")
@@ -154,7 +181,12 @@ def atualizar_empresa(
     allowed = {k: v for k, v in payload.items() if k in {"cnpj", "razao_social", "nome_exibicao", "cert_validade"}}
     if not allowed:
         raise HTTPException(status_code=422, detail="Nenhum campo válido informado.")
-    response = client.from_("companies").update(allowed).eq("id", company_id).execute()
+    try:
+        response = client.from_("companies").update(allowed).eq("id", company_id).execute()
+    except APIError as exc:
+        if _api_error_code(exc) == "23505":
+            raise HTTPException(status_code=409, detail=_CNPJ_DUPLICADO) from exc
+        raise
     if not response.data:
         raise HTTPException(status_code=404, detail="Empresa não encontrada.")
     return response.data[0]

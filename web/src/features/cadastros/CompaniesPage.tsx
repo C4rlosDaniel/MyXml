@@ -109,6 +109,27 @@ export function CompaniesPage() {
       return
     }
 
+    const cnpjDigits = onlyDigits(form.cnpj)
+    if (editingId === null) {
+      const existente = companies.find((company) => company.cnpj === cnpjDigits)
+      if (existente) {
+        setEditingId(existente.id)
+        setForm({
+          cnpj: existente.cnpj,
+          razaoSocial: existente.razaoSocial,
+          nomeExibicao: existente.nomeExibicao,
+          certValidade: existente.certValidade,
+        })
+        info(
+          'CNPJ já cadastrado',
+          certFile && password.trim()
+            ? 'Vamos editar a empresa existente. Clique em Salvar empresa novamente para atualizar o certificado.'
+            : 'Vamos editar a empresa existente. Clique em Salvar empresa novamente para confirmar.',
+        )
+        return
+      }
+    }
+
     savingRef.current = true
     setSaving(true)
     setSavingStep('empresa')
@@ -118,7 +139,7 @@ export function CompaniesPage() {
       try {
         saved = await cadastrosService.saveCompany({
           id: editingId ?? crypto.randomUUID(),
-          cnpj: onlyDigits(form.cnpj),
+          cnpj: cnpjDigits,
           razaoSocial: form.razaoSocial,
           nomeExibicao: form.nomeExibicao || form.razaoSocial,
           certValidade: form.certValidade,
