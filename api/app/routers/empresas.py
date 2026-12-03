@@ -197,7 +197,12 @@ def excluir_empresa(company_id: str, user: dict = Depends(get_current_user)) -> 
     _guard()
     client = get_supabase_admin()
     _acesso_empresa(company_id, user, client)
-    response = client.from_("companies").delete().eq("id", company_id).execute()
-    if not response.data:
+    existe = maybe_data(
+        client.from_("companies").select("id").eq("id", company_id).maybe_single().execute()
+    )
+    if not existe:
         raise HTTPException(status_code=404, detail="Empresa não encontrada.")
+    # O PostgREST pode devolver data vazio mesmo apagando a linha. A existência
+    # já foi confirmada acima, então não transformamos isso em 404 falso.
+    client.from_("companies").delete().eq("id", company_id).execute()
     return {"message": "Empresa removida."}

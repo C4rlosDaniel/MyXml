@@ -246,6 +246,17 @@ def chamar(
             continue
 
         _checar_cancelamento(cancelado)
+        if resposta.status_code == 403:
+            raise SefazErro(
+                "A SEFAZ recusou a conexao (HTTP 403). Isso costuma ser um bloqueio "
+                "temporario da SEFAZ; aguarde alguns minutos e tente novamente. "
+                "Se persistir, confira o certificado e o CNPJ da empresa."
+            )
+        if resposta.status_code == 404:
+            raise SefazErro(
+                "A SEFAZ nao encontrou o servico (HTTP 404). Confira o ambiente "
+                "(producao/homologacao) e tente novamente em instantes."
+            )
         if resposta.status_code != 200:
             raise SefazErro(f"SEFAZ respondeu HTTP {resposta.status_code}.")
         try:

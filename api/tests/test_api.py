@@ -85,6 +85,82 @@ def test_maybe_data_none():
     assert maybe_data(None) is None
 
 
+class _FakeDeleteResponse:
+    def __init__(self, data):
+        self.data = data
+
+
+class _FakeDeleteQuery:
+    def __init__(self, client, operacao: str) -> None:
+        self.client = client
+        self.operacao = operacao
+
+    def eq(self, *_args, **_kwargs):
+        return self
+
+    def maybe_single(self):
+        return self
+
+    def execute(self):
+        if self.operacao == "select":
+            return _FakeDeleteResponse({"id": "co-1"} if self.client.existe else None)
+        self.client.apagou = True
+        # O PostgREST real pode devolver data vazio mesmo apagando a linha.
+        return _FakeDeleteResponse(None)
+
+
+class _FakeDeleteTable:
+    def __init__(self, client) -> None:
+        self.client = client
+
+    def select(self, *_args, **_kwargs):
+        return _FakeDeleteQuery(self.client, "select")
+
+    def delete(self):
+        return _FakeDeleteQuery(self.client, "delete")
+
+
+class _FakeDeleteClient:
+    def __init__(self, existe: bool) -> None:
+        self.existe = existe
+        self.apagou = False
+
+    def from_(self, _tabela: str):
+        return _FakeDeleteTable(self)
+
+
+def test_excluir_empresa_nao_retorna_404_depois_de_apagar(monkeypatch):
+    """O DELETE do PostgREST pode vir sem data; a empresa já foi confirmada."""
+    from app.routers import empresas
+
+    fake = _FakeDeleteClient(existe=True)
+    monkeypatch.setattr(empresas, "get_supabase_admin", lambda: fake)
+    monkeypatch.setattr(empresas, "_guard", lambda: None)
+    monkeypatch.setattr(empresas, "_acesso_empresa", lambda *_a, **_k: None)
+
+    assert empresas.excluir_empresa("co-1", {"id": "u", "role": "admin"}) == {
+        "message": "Empresa removida."
+    }
+    assert fake.apagou is True
+
+
+def test_excluir_empresa_inexistente_retorna_404(monkeypatch):
+    from app.routers import empresas
+
+    fake = _FakeDeleteClient(existe=False)
+    monkeypatch.setattr(empresas, "get_supabase_admin", lambda: fake)
+    monkeypatch.setattr(empresas, "_guard", lambda: None)
+    monkeypatch.setattr(empresas, "_acesso_empresa", lambda *_a, **_k: None)
+
+    try:
+        empresas.excluir_empresa("co-1", {"id": "u", "role": "admin"})
+    except HTTPException as exc:
+        assert exc.status_code == 404
+    else:
+        raise AssertionError("empresa inexistente deveria retornar 404")
+    assert fake.apagou is False
+
+
 def test_admin_password_wrong(monkeypatch):
     monkeypatch.setattr(settings, "mock_mode", False)
     monkeypatch.setattr(

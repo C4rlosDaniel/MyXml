@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'reac
 import { Button, Card, Input, Modal, Table, useToast, type Column } from '@/design-system'
 import { useCompany } from '@/features/empresas/CompanyProvider'
 import { formatDate, maskCnpj, onlyDigits } from '@/lib/masks'
+import { ApiError } from '@/services/api.client'
 import { isApiConfigured } from '@/services/config'
 import { cadastrosService, type CompanyRecord } from '@/services/cadastros.service'
 
@@ -22,6 +23,7 @@ export function CompaniesPage() {
   const [validating, setValidating] = useState(false)
   const [validated, setValidated] = useState(false)
   const [deleting, setDeleting] = useState<CompanyRecord | null>(null)
+  const [deletingBusy, setDeletingBusy] = useState(false)
   const [saving, setSaving] = useState(false)
   const [savingStep, setSavingStep] = useState<'empresa' | 'certificado' | null>(null)
   const savingRef = useRef(false)
@@ -172,16 +174,24 @@ export function CompaniesPage() {
   }
 
   const confirmDelete = async () => {
-    if (!deleting) return
+    if (!deleting || deletingBusy) return
+    setDeletingBusy(true)
     try {
       await cadastrosService.deleteCompany(deleting.id)
       success('Empresa removida.')
-      setDeleting(null)
-      await refresh()
-      await refreshCompanies()
     } catch (err) {
-      showError('Não foi possível remover a empresa', err instanceof Error ? err.message : undefined)
+      if (err instanceof ApiError && err.status === 404) {
+        info('Empresa já havia sido removida.')
+      } else {
+        showError('Não foi possível remover a empresa', err instanceof Error ? err.message : undefined)
+        setDeletingBusy(false)
+        return
+      }
     }
+    setDeleting(null)
+    setDeletingBusy(false)
+    await refresh()
+    await refreshCompanies()
   }
 
   const columns: Column<CompanyRecord>[] = [
@@ -294,14 +304,25 @@ export function CompaniesPage() {
 
       <Modal
         open={deleting !== null}
-        onOpenChange={(open) => !open && setDeleting(null)}
+        onOpenChange={(open) => !open && !deletingBusy && setDeleting(null)}
         title="Confirmar exclusão"
         description={`Excluir a empresa "${deleting?.nomeExibicao ?? ''}"?`}
         size="sm"
         footer={
           <>
-            <Button variant="secondary" onClick={() => setDeleting(null)}>Cancelar</Button>
-            <Button variant="danger" onClick={confirmDelete}>Excluir</Button>
+            <Button variant="secondary" onClick={() => setDeleting(null)} disabled={deletingBusy}>
+              Cancelar
+            </Button>
+            <Button variant="danger" onClick={confirmDelete} disabled={deletingBusy}>
+              {deletingBusy ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Excluindo...
+                </>
+              ) : (
+                'Excluir'
+              )}
+            </Button>
           </>
         }
       >
