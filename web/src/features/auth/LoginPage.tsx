@@ -16,7 +16,7 @@ const schema = z.object({
 type FormData = z.infer<typeof schema>
 
 const COOKIE_KEY = 'myxml-cookies-accepted'
-const SITE_URL = 'https://myfly.vercel.app'
+const SITE_URL = 'https://www.myfly.store/'
 const WHATSAPP_URL = 'https://wa.me/5519981828630'
 const TELEFONE = '(19) 98182-8630'
 
