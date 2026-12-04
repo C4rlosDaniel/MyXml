@@ -45,11 +45,15 @@ interface StatusBadgeProps {
   className?: string
 }
 
+const fallback: StatusConfig = { label: 'Desconhecido', tone: 'neutral', icon: Clock3 }
+
 export function StatusBadge({ status, className }: StatusBadgeProps) {
   const config =
-    status in noteLabels
+    (status in noteLabels
       ? noteLabels[status as NoteStatus]
-      : licenseLabels[status as LicenseStatus]
+      : status in licenseLabels
+        ? licenseLabels[status as LicenseStatus]
+        : { ...fallback, label: String(status || 'Desconhecido') })
   const Icon = config.icon
 
   return (

@@ -7,15 +7,26 @@ import { cadastrosService, type RunRecord } from '@/services/cadastros.service'
 import type { NoteStatus } from '@/types'
 
 const columns: Column<RunRecord>[] = [
-  { key: 'period', header: 'Período', render: (row) => <span className="font-medium text-txt-primary">{row.period}</span> },
+  { key: 'period', header: 'Per?odo', render: (row) => <span className="font-medium text-txt-primary">{row.period}</span> },
   { key: 'company', header: 'Empresa', render: (row) => row.company },
-  { key: 'started', header: 'Início', render: (row) => <span className="tabular">{formatDate(row.startedAt, true)}</span> },
+  { key: 'started', header: 'In?cio', render: (row) => <span className="tabular">{formatDate(row.startedAt, true)}</span> },
   { key: 'downloaded', header: 'Baixadas', render: (row) => <span className="tabular text-right">{row.downloaded}</span>, headerClassName: 'text-right', cellClassName: 'text-right' },
   { key: 'errors', header: 'Erros', render: (row) => <span className="tabular text-right">{row.errors}</span>, headerClassName: 'text-right', cellClassName: 'text-right' },
-  { key: 'status', header: 'Situação', render: (row) => (
-    <StatusBadge status={({ concluido: 'autorizada', com_erros: 'rejeitada', executando: 'enviada', falhou: 'rejeitada' } as Record<RunRecord['status'], NoteStatus>)[row.status]} />
-  ) },
-  { key: 'user', header: 'Usuário', render: (row) => <span className="text-xs">{row.user}</span> },
+  {
+    key: 'status',
+    header: 'Situa??o',
+    render: (row) => {
+      const map: Record<string, NoteStatus> = {
+        concluido: 'autorizada',
+        com_erros: 'rejeitada',
+        executando: 'enviada',
+        falhou: 'rejeitada',
+        interrompido: 'cancelada',
+      }
+      return <StatusBadge status={map[row.status] ?? 'rascunho'} />
+    },
+  },
+  { key: 'user', header: 'Usu?rio', render: (row) => <span className="text-xs">{row.user}</span> },
 ]
 
 export function HistoryPage() {
