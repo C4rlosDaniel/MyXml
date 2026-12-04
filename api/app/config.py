@@ -20,6 +20,11 @@ class Settings(BaseSettings):
     # Módulo NFS-e (ADN) — desligado até existir certificado credenciado.
     nfse_enabled: bool = False
     nfse_adn_env: str = "homologacao"  # homologacao | producao
+    # Módulo SPED Fiscal (EFD ICMS/IPI) — geração manual no PVA.
+    # O padrão é desligado para não alterar o comportamento atual da API.
+    sped_enabled: bool = False
+    # Captura automática via SEFAZ permanece desligada até autorização explícita.
+    sped_capture_enabled: bool = False
     # Módulo NF-e recebida (Ambiente Nacional) — somente consulta/download.
     nfe_enabled: bool = False
     nfe_env: str = "homologacao"  # homologacao | producao

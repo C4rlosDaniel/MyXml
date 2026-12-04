@@ -19,6 +19,7 @@ import { NfePage } from '@/features/nfe/NfePage'
 import { NfsePage } from '@/features/nfse/NfsePage'
 import { NoteDetailPage } from '@/features/notas/NoteDetailPage'
 import { NotesPage } from '@/features/notas/NotesPage'
+import { SpedPage } from '@/features/sped/SpedPage'
 import { SettingsPage } from '@/features/configuracoes/SettingsPage'
 
 function Splash() {
@@ -62,6 +63,7 @@ export default function App() {
             <Route path="nfe" element={<NfePage />} />
             <Route path="nfe/emitidas" element={<NfeEmitidasPage />} />
             <Route path="nfse" element={<NfsePage />} />
+            <Route path="sped" element={<SpedPage />} />
             <Route path="configuracoes" element={<SettingsPage />} />
             <Route
               path="admin/licencas"

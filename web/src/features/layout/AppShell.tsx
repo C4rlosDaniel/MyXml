@@ -9,6 +9,7 @@ import {
   ChevronRight,
   Command,
   Download,
+  FileSpreadsheet,
   FileText,
   History,
   LayoutDashboard,
@@ -55,6 +56,7 @@ const routeLabels: Record<string, string> = {
   '/historico': 'Histórico',
   '/nfe': 'NF-e',
   '/nfse': 'NFS-e',
+  '/sped': 'SPED Fiscal',
   '/configuracoes': 'Configurações',
   '/admin/licencas': 'Licenças',
 }
@@ -125,6 +127,7 @@ export function AppShell() {
             ],
           },
           { to: '/notas', label: 'Notas fiscais', icon: FileText },
+          { to: '/sped', label: 'SPED Fiscal', icon: FileSpreadsheet },
           { to: '/historico', label: 'Histórico', icon: History },
         ],
       },
