@@ -13,3 +13,4 @@ requests-pkcs12>=1.27
 truststore>=0.9
 httpx>=0.28
 pytest>=8
+brazilfiscalreport>=0.5

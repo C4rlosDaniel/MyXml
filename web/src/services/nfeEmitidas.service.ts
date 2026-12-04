@@ -95,6 +95,30 @@ export const nfeEmitidasService = {
   async downloadXml(noteId: string): Promise<void> {
     await apiDownload(`/nfe/emitidas/notes/${noteId}/xml`, `NF-e-emitida-${noteId}.xml`)
   },
+
+  async downloadDanfe(noteId: string): Promise<void> {
+    await apiDownload(`/nfe/emitidas/notes/${noteId}/danfe?download=1`, `DANFE-${noteId}.pdf`)
+  },
+
+  async openDanfe(noteId: string): Promise<void> {
+    // abre inline em nova aba via blob autenticado
+    const { apiBaseUrl, isMockMode } = await import('./config')
+    const { supabase } = await import('./supabase')
+    const headers: Record<string, string> = {}
+    if (!isMockMode && supabase) {
+      const { data } = await supabase.auth.getSession()
+      const token = data.session?.access_token
+      if (token) headers.Authorization = `Bearer ${token}`
+    }
+    const resp = await fetch(`${apiBaseUrl}/nfe/emitidas/notes/${noteId}/danfe`, { headers })
+    if (!resp.ok) {
+      const body = await resp.json().catch(() => null)
+      throw new Error((body && (body.detail || body.message)) || 'Não foi possível abrir o DANFE.')
+    }
+    const url = URL.createObjectURL(await resp.blob())
+    window.open(url, '_blank', 'noopener,noreferrer')
+    setTimeout(() => URL.revokeObjectURL(url), 60_000)
+  },
 }
 
 export { formatarChaveNfe, formatarDataNfe }

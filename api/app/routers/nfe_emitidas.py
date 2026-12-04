@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from fastapi.responses import Response
+from lxml import etree
 
 from app.config import settings
 from app.schemas.license import MessageOut
@@ -76,6 +77,22 @@ def detalhar_nota(note_id: str, user: dict = Depends(get_current_user)) -> dict:
     return nota
 
 
+def _xml_autorizado(conteudo: bytes) -> None:
+    try:
+        raiz = etree.fromstring(conteudo)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=422, detail="O XML armazenado está inválido.") from exc
+    ns = {"nfe": "http://www.portalfiscal.inf.br/nfe"}
+    prot = raiz.find(".//nfe:protNFe/nfe:infProt", namespaces=ns)
+    if prot is None:
+        prot = raiz.find(".//protNFe/infProt")
+    if prot is None:
+        raise HTTPException(status_code=409, detail="Esta NF-e não possui protocolo de autorização. O DANFE não pode ser gerado.")
+    cstat = (prot.findtext("nfe:cStat", namespaces=ns) or prot.findtext("cStat") or "").strip()
+    if cstat not in {"100", "150"}:
+        raise HTTPException(status_code=409, detail="Esta NF-e não está autorizada. O DANFE não pode ser gerado.")
+
+
 @router.get("/notes/{note_id}/xml")
 def baixar_xml(note_id: str, user: dict = Depends(get_current_user)) -> Response:
     nota = detalhar_nota(note_id, user)
@@ -93,6 +110,44 @@ def baixar_xml(note_id: str, user: dict = Depends(get_current_user)) -> Response
         content=conteudo,
         media_type="application/xml",
         headers={"Content-Disposition": f'attachment; filename="{nome}"'},
+    )
+
+
+@router.get("/notes/{note_id}/danfe")
+def baixar_danfe(
+    note_id: str,
+    download: bool = Query(default=False),
+    user: dict = Depends(get_current_user),
+) -> Response:
+    """Gera DANFE on-demand a partir do XML local autorizado. Não salva PDF."""
+    nota = detalhar_nota(note_id, user)
+    caminho = nota.get("storage_path")
+    if not caminho:
+        raise HTTPException(status_code=404, detail="Esta NF-e não possui XML armazenado para gerar o DANFE.")
+    try:
+        conteudo = get_supabase_admin().storage.from_(settings.storage_bucket).download(str(caminho))
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=404, detail="Não foi possível localizar o XML no servidor.") from exc
+
+    _xml_autorizado(conteudo)
+
+    try:
+        from brazilfiscalreport.danfe import Danfe
+
+        danfe = Danfe(xml=conteudo)
+        pdf = bytes(danfe.output())
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail="Não foi possível gerar o DANFE desta nota.") from exc
+
+    chave = str(nota.get("chave") or note_id).strip() or str(note_id)
+    nome = f"DANFE_{chave}.pdf"
+    disposicao = "attachment" if download else "inline"
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'{disposicao}; filename="{nome}"'},
     )
 
 

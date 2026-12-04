@@ -50,10 +50,10 @@ interface NavGroup {
 
 const routeLabels: Record<string, string> = {
   '/': 'Visão geral',
-  '/notas': 'Notas fiscais',
+  '/notas': 'Histórico das Notas',
   '/baixar': 'Baixar NFC-e',
   '/empresas': 'Empresas',
-  '/historico': 'Histórico',
+  '/historico': 'Histórico de Ações',
   '/nfe': 'NF-e',
   '/nfse': 'NFS-e',
   '/sped': 'SPED Fiscal',
@@ -64,7 +64,7 @@ const routeLabels: Record<string, string> = {
 function getBreadcrumbs(pathname: string): string[] {
   const segments = pathname.split('/').filter(Boolean)
   if (segments.length === 0) return ['Visão geral']
-  if (segments[0] === 'notas' && segments[1]) return ['Notas fiscais', 'Detalhe da nota']
+  if (segments[0] === 'notas' && segments[1]) return ['Histórico das Notas', 'Detalhe da nota']
   if (segments[0] === 'nfe' && segments[1]) {
     return ['NF-e', segments[1] === 'emitidas' ? 'Emitida' : 'Detalhe']
   }
@@ -126,9 +126,9 @@ export function AppShell() {
               { to: '/nfse', label: 'NFS-e', icon: Receipt },
             ],
           },
-          { to: '/notas', label: 'Notas fiscais', icon: FileText },
+          { to: '/notas', label: 'Histórico das Notas', icon: FileText },
           { to: '/sped', label: 'SPED Fiscal', icon: FileSpreadsheet },
-          { to: '/historico', label: 'Histórico', icon: History },
+          { to: '/historico', label: 'Histórico de Ações', icon: History },
         ],
       },
       {

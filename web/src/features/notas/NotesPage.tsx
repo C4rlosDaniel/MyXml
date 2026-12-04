@@ -38,7 +38,7 @@ const sortOptions = [
   { value: 'valor-asc', label: 'Menor valor' },
 ]
 
-const PAGE_SIZE = 5
+const PAGE_SIZE_OPTIONS = [15, 30, 50] as const
 
 const selectClass =
   'field h-10 rounded-sm px-3 text-sm text-txt-primary focus:border-accent focus:ring-2 focus:ring-accent focus:outline-none'
@@ -54,6 +54,7 @@ export function NotesPage() {
   const [period, setPeriod] = useState('30')
   const [sort, setSort] = useState('emissao-desc')
   const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState<number>(15)
   const [selected, setSelected] = useState<Set<string>>(new Set())
 
   const baixarXml = async (noteId: string) => {
@@ -95,9 +96,9 @@ export function NotesPage() {
     })
   }, [notes, selectedCompanyId, search, status, period, sort])
 
-  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
+  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize))
   const currentPage = Math.min(page, pageCount)
-  const pageRows = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
+  const pageRows = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize)
 
   const toggleRow = (id: string) => {
     setSelected((current) => {
@@ -122,6 +123,7 @@ export function NotesPage() {
     setStatus('todos')
     setPeriod('30')
     setSort('emissao-desc')
+    setPageSize(15)
     setPage(1)
   }
 
@@ -231,7 +233,7 @@ export function NotesPage() {
     <div>
       <header className="mb-6 flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-txt-primary">Notas fiscais</h1>
+          <h1 className="text-2xl font-semibold tracking-tight text-txt-primary">Histórico das Notas</h1>
           <p className="mt-1 text-sm text-txt-secondary">
             Notas de {selectedCompany?.nomeExibicao || selectedCompany?.razaoSocial || '—'} —{' '}
             {filtered.length} resultado(s) no período.
@@ -304,7 +306,21 @@ export function NotesPage() {
             ))}
           </select>
 
-          {(search || status !== 'todos' || period !== '30') && (
+          <select
+            aria-label="Itens por página"
+            className={selectClass}
+            value={pageSize}
+            onChange={(event) => {
+              setPageSize(Number(event.target.value))
+              setPage(1)
+            }}
+          >
+            {PAGE_SIZE_OPTIONS.map((size) => (
+              <option key={size} value={size}>{size} por página</option>
+            ))}
+          </select>
+
+          {(search || status !== 'todos' || period !== '30' || pageSize !== 15) && (
             <Button variant="ghost" size="sm" onClick={clearFilters}>
               <X className="h-4 w-4" /> Limpar
             </Button>
@@ -350,7 +366,7 @@ export function NotesPage() {
         <p className="text-xs text-txt-muted">
           {filtered.length === 0
             ? 'Nenhum resultado'
-            : `Exibindo ${(currentPage - 1) * PAGE_SIZE + 1}–${Math.min(currentPage * PAGE_SIZE, filtered.length)} de ${filtered.length}`}
+            : `Exibindo ${(currentPage - 1) * pageSize + 1}–${Math.min(currentPage * pageSize, filtered.length)} de ${filtered.length}`}
         </p>
         <div className="flex items-center gap-2">
           <Button

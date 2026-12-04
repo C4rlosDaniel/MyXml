@@ -19,6 +19,7 @@ configurar_ssl_sefaz()
 
 from app.routers import (
     auth,
+    documents,
     download,
     empresas,
     health,
@@ -27,6 +28,7 @@ from app.routers import (
     nfe,
     nfe_emitidas,
     nfse,
+    tags,
 )
 from app.sped import router as sped_router
 
@@ -83,6 +85,8 @@ app.include_router(empresas.router)
 app.include_router(nfe.router)
 app.include_router(nfe_emitidas.router)
 app.include_router(nfse.router)
+app.include_router(tags.router)
+app.include_router(documents.router)
 app.include_router(sped_router.router)
 
 

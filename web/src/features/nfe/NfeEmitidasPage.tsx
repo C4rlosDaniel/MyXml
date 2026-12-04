@@ -1,4 +1,4 @@
-import { Download, FileText, Info, Play, RefreshCw } from 'lucide-react'
+import { Download, FileText, Info, Play, RefreshCw, Tag as TagIcon, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -20,6 +20,7 @@ import {
   nfeEmitidasService,
   type NfeEmitidaNote,
 } from '@/services/nfeEmitidas.service'
+import { tagsService, type Tag } from '@/services/tags.service'
 
 const MAX_CHAVES = 100
 
@@ -42,6 +43,12 @@ export function NfeEmitidasPage() {
   const [notes, setNotes] = useState<NfeEmitidaNote[]>([])
   const [selected, setSelected] = useState<NfeEmitidaNote | null>(null)
   const [downloading, setDownloading] = useState<string | null>(null)
+  const [tags, setTags] = useState<Tag[]>([])
+  const [tagsOpen, setTagsOpen] = useState(false)
+  const [newTagName, setNewTagName] = useState('')
+  const [newTagColor, setNewTagColor] = useState('#F26522')
+  const [docTags, setDocTags] = useState<Tag[]>([])
+  const [docTagsLoading, setDocTagsLoading] = useState(false)
   const timer = useRef<number | null>(null)
   const logRef = useRef<HTMLDivElement | null>(null)
   const startRef = useRef(false)
@@ -69,6 +76,32 @@ export function NfeEmitidasPage() {
   useEffect(() => {
     nfeEmitidasService.list(companyId || undefined).then(setNotes).catch(() => undefined)
   }, [companyId])
+
+  const carregarTags = () => {
+    if (!companyId) {
+      setTags([])
+      return
+    }
+    tagsService.list(companyId).then(setTags).catch(() => undefined)
+  }
+
+  useEffect(() => {
+    carregarTags()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [companyId])
+
+  useEffect(() => {
+    if (!selected || !companyId) {
+      setDocTags([])
+      return
+    }
+    setDocTagsLoading(true)
+    tagsService
+      .listForDocument(companyId, 'nfe_emitida', selected.chave)
+      .then(setDocTags)
+      .catch(() => setDocTags([]))
+      .finally(() => setDocTagsLoading(false))
+  }, [selected, companyId])
 
   useEffect(() => {
     const elemento = logRef.current
@@ -98,6 +131,48 @@ export function NfeEmitidasPage() {
     startRef.current = false
     endDownload()
   }, [endDownload])
+
+  const criarTag = async () => {
+    if (!companyId || !newTagName.trim()) return
+    try {
+      await tagsService.create(companyId, newTagName.trim(), newTagColor)
+      setNewTagName('')
+      carregarTags()
+      success('Etiqueta criada!', 'Agora você pode aplicá-la nas notas.')
+    } catch (err) {
+      showError('Não foi possível criar a etiqueta', err instanceof Error ? err.message : undefined)
+    }
+  }
+
+  const excluirTag = async (tagId: string) => {
+    try {
+      await tagsService.remove(tagId)
+      carregarTags()
+      if (selected) {
+        setDocTags((prev) => prev.filter((t) => t.id !== tagId))
+      }
+      success('Etiqueta excluída.')
+    } catch (err) {
+      showError('Não foi possível excluir a etiqueta', err instanceof Error ? err.message : undefined)
+    }
+  }
+
+  const alternarTagDocumento = async (tagId: string) => {
+    if (!companyId || !selected) return
+    const aplicada = docTags.some((t) => t.id === tagId)
+    try {
+      if (aplicada) {
+        await tagsService.unapply(companyId, 'nfe_emitida', selected.chave, [tagId])
+        setDocTags((prev) => prev.filter((t) => t.id !== tagId))
+      } else {
+        await tagsService.apply(companyId, 'nfe_emitida', selected.chave, [tagId])
+        const tag = tags.find((t) => t.id === tagId)
+        if (tag) setDocTags((prev) => [...prev, tag])
+      }
+    } catch (err) {
+      showError('Não foi possível atualizar a etiqueta', err instanceof Error ? err.message : undefined)
+    }
+  }
 
   const importarArquivo = (event: React.ChangeEvent<HTMLInputElement>) => {
     const arquivo = event.target.files?.[0]
@@ -244,6 +319,23 @@ export function NfeEmitidasPage() {
     }
   }
 
+  const abrirDanfe = async (note: NfeEmitidaNote) => {
+    try {
+      await nfeEmitidasService.openDanfe(note.id)
+    } catch (err) {
+      showError('Não foi possível abrir o DANFE', err instanceof Error ? err.message : undefined)
+    }
+  }
+
+  const baixarDanfe = async (note: NfeEmitidaNote) => {
+    try {
+      await nfeEmitidasService.downloadDanfe(note.id)
+      success('DANFE baixado!', 'PDF enviado para a pasta Downloads.')
+    } catch (err) {
+      showError('Não foi possível baixar o DANFE', err instanceof Error ? err.message : undefined)
+    }
+  }
+
   const columns: Column<NfeEmitidaNote>[] = [
     {
       key: 'chave',
@@ -274,8 +366,9 @@ export function NfeEmitidasPage() {
       key: 'acoes',
       header: 'Ações',
       render: (row) => (
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button variant="ghost" size="sm" onClick={() => setSelected(row)}>Detalhes</Button>
+          <Button variant="ghost" size="sm" onClick={() => void abrirDanfe(row)}>DANFE</Button>
           <Button
             variant="ghost"
             size="icon"
@@ -299,9 +392,14 @@ export function NfeEmitidasPage() {
             Consulta das notas emitidas pelo CNPJ, a partir das chaves informadas.
           </p>
         </div>
-        <Button variant="secondary" size="sm" onClick={() => navigate('/nfe')}>
-          ← NF-e recebida
-        </Button>
+        <div className="flex gap-2">
+          <Button variant="secondary" size="sm" onClick={() => setTagsOpen(true)}>
+            <TagIcon className="h-4 w-4" /> Etiquetas
+          </Button>
+          <Button variant="secondary" size="sm" onClick={() => navigate('/nfe')}>
+            ← NF-e recebida
+          </Button>
+        </div>
       </header>
 
       {!habilitado && (
@@ -440,22 +538,115 @@ export function NfeEmitidasPage() {
         title={`NF-e nº ${selected?.numero ?? ''}`}
         description="Dados extraídos do XML consultado na SEFAZ."
         size="md"
-        footer={<Button variant="secondary" onClick={() => setSelected(null)}>Fechar</Button>}
+        footer={
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" onClick={() => selected && void abrirDanfe(selected)}>Visualizar DANFE</Button>
+            <Button variant="secondary" onClick={() => selected && void baixarDanfe(selected)}>Baixar DANFE</Button>
+            <Button variant="secondary" onClick={() => setSelected(null)}>Fechar</Button>
+          </div>
+        }
       >
         {selected && (
-          <dl className="grid gap-4 text-sm sm:grid-cols-2">
-            <div><dt className="text-xs text-txt-muted">Emissão</dt><dd className="font-medium">{formatarDataNfe(selected.emitidaEm)}</dd></div>
-            <div><dt className="text-xs text-txt-muted">Série</dt><dd className="font-medium">{selected.serie || '—'}</dd></div>
-            <div className="sm:col-span-2">
-              <dt className="text-xs text-txt-muted">Chave de acesso</dt>
-              <dd className="mt-1 break-all font-mono text-xs">{formatarChaveNfe(selected.chave)}</dd>
+          <div className="space-y-5">
+            <dl className="grid gap-4 text-sm sm:grid-cols-2">
+              <div><dt className="text-xs text-txt-muted">Emissão</dt><dd className="font-medium">{formatarDataNfe(selected.emitidaEm)}</dd></div>
+              <div><dt className="text-xs text-txt-muted">Série</dt><dd className="font-medium">{selected.serie || '—'}</dd></div>
+              <div className="sm:col-span-2">
+                <dt className="text-xs text-txt-muted">Chave de acesso</dt>
+                <dd className="mt-1 break-all font-mono text-xs">{formatarChaveNfe(selected.chave)}</dd>
+              </div>
+              <div><dt className="text-xs text-txt-muted">Emitente</dt><dd className="font-medium">{maskCnpj(selected.emitenteCnpj) || '—'}</dd></div>
+              <div><dt className="text-xs text-txt-muted">Destinatário</dt><dd className="font-medium">{maskCnpj(selected.destinatarioCnpj) || '—'}</dd></div>
+              <div><dt className="text-xs text-txt-muted">Valor</dt><dd className="font-semibold">{formatCurrency(selected.valor)}</dd></div>
+              <div><dt className="text-xs text-txt-muted">Situação</dt><dd><StatusBadge status={selected.situacao} /></dd></div>
+            </dl>
+
+            <div className="border-t border-line pt-4">
+              <p className="text-xs font-medium text-txt-muted">Etiquetas</p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {docTagsLoading ? (
+                  <span className="text-xs text-txt-muted">Carregando...</span>
+                ) : docTags.length === 0 ? (
+                  <span className="text-xs text-txt-muted">Nenhuma etiqueta aplicada.</span>
+                ) : (
+                  docTags.map((tag) => (
+                    <span
+                      key={tag.id}
+                      className="inline-flex items-center gap-1 rounded-full border border-line px-2 py-1 text-xs"
+                      style={tag.color ? { borderColor: tag.color, color: tag.color } : undefined}
+                    >
+                      {tag.name}
+                    </span>
+                  ))
+                )}
+              </div>
+              {tags.length > 0 && (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {tags.map((tag) => {
+                    const aplicada = docTags.some((t) => t.id === tag.id)
+                    return (
+                      <button
+                        key={tag.id}
+                        type="button"
+                        onClick={() => void alternarTagDocumento(tag.id)}
+                        className={`rounded-full border px-2 py-1 text-xs ${aplicada ? 'bg-accent-soft border-accent-border text-primary-fg' : 'border-line text-txt-secondary hover:bg-hover'}`}
+                      >
+                        {aplicada ? '✓ ' : '+ '}{tag.name}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
             </div>
-            <div><dt className="text-xs text-txt-muted">Emitente</dt><dd className="font-medium">{maskCnpj(selected.emitenteCnpj) || '—'}</dd></div>
-            <div><dt className="text-xs text-txt-muted">Destinatário</dt><dd className="font-medium">{maskCnpj(selected.destinatarioCnpj) || '—'}</dd></div>
-            <div><dt className="text-xs text-txt-muted">Valor</dt><dd className="font-semibold">{formatCurrency(selected.valor)}</dd></div>
-            <div><dt className="text-xs text-txt-muted">Situação</dt><dd><StatusBadge status={selected.situacao} /></dd></div>
-          </dl>
+          </div>
         )}
+      </Modal>
+
+      <Modal
+        open={tagsOpen}
+        onOpenChange={setTagsOpen}
+        title="Etiquetas"
+        description="Crie etiquetas para organizar as notas por empresa. Ex.: Bar, Mercado, Posto."
+        size="md"
+        footer={<Button variant="secondary" onClick={() => setTagsOpen(false)}>Fechar</Button>}
+      >
+        <div className="space-y-4">
+          <div className="flex flex-wrap gap-2">
+            <input
+              aria-label="Nome da etiqueta"
+              className="field h-10 min-w-[180px] flex-1 px-3 text-sm"
+              placeholder="Nome da etiqueta"
+              value={newTagName}
+              onChange={(e) => setNewTagName(e.target.value)}
+            />
+            <input
+              aria-label="Cor da etiqueta"
+              type="color"
+              value={newTagColor}
+              onChange={(e) => setNewTagColor(e.target.value)}
+              className="h-10 w-12 rounded-sm border border-line bg-transparent p-1"
+            />
+            <Button onClick={() => void criarTag()} disabled={!companyId || !newTagName.trim()}>Criar</Button>
+          </div>
+
+          <div className="space-y-2">
+            {tags.length === 0 ? (
+              <p className="text-sm text-txt-muted">Nenhuma etiqueta criada para esta empresa.</p>
+            ) : (
+              tags.map((tag) => (
+                <div key={tag.id} className="flex items-center justify-between gap-3 rounded-sm border border-line px-3 py-2">
+                  <div className="flex items-center gap-2">
+                    <span className="h-3 w-3 rounded-full" style={{ backgroundColor: tag.color ?? 'var(--accent)' }} />
+                    <span className="text-sm text-txt-primary">{tag.name}</span>
+                  </div>
+                  <Button variant="ghost" size="sm" onClick={() => void excluirTag(tag.id)} aria-label={`Excluir etiqueta ${tag.name}`}>
+                    <Trash2 className="h-4 w-4" />
+                  </Button>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
       </Modal>
     </div>
   )

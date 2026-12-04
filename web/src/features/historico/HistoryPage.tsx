@@ -48,9 +48,9 @@ export function HistoryPage() {
           <History className="h-4 w-4" />
         </span>
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-txt-primary">Histórico</h1>
+          <h1 className="text-2xl font-semibold tracking-tight text-txt-primary">Histórico de Ações</h1>
           <p className="mt-1 text-sm text-txt-secondary">
-            Execuções de {selectedCompany?.nomeExibicao || selectedCompany?.razaoSocial || '—'}.
+            Ações e execuções de {selectedCompany?.nomeExibicao || selectedCompany?.razaoSocial || '—'}.
           </p>
         </div>
       </header>
