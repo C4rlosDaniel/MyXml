@@ -112,14 +112,29 @@ async def update_license(
     payload: LicenseUpdateIn,
     admin: dict = Depends(admin_required),
 ) -> dict:
-    updated = license_service.update(
-        license_id,
-        {
+    changes = {
+        "status": payload.status,
+        "valid_until": payload.valid_until,
+        "activated_by": admin["id"] if payload.status == "ativo" else payload.activated_by,
+        "max_certificados_empresas": payload.max_certificados_empresas,
+    }
+    updated = license_service.update(license_id, changes)
+    if not settings.mock_mode:
+        client = get_supabase_admin()
+        db_changes = {
             "status": payload.status,
-            "valid_until": payload.valid_until,
+            "valid_until": payload.valid_until.isoformat() if payload.valid_until else None,
             "activated_by": admin["id"] if payload.status == "ativo" else payload.activated_by,
-        },
-    )
+            "max_certificados_empresas": payload.max_certificados_empresas,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        resp = client.from_("licenses").update(db_changes).eq("id", license_id).execute()
+        if not resp.data:
+            if updated is None:
+                raise HTTPException(status_code=404, detail="Licença não encontrada.")
+        else:
+            row = resp.data[0]
+            updated = {**(updated or {}), **row}
     if updated is None:
         raise HTTPException(status_code=404, detail="Licença não encontrada.")
     return updated

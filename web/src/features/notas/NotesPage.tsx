@@ -58,7 +58,6 @@ export function NotesPage() {
 
   const [tags, setTags] = useState<Tag[]>([])
   const [tagFilter, setTagFilter] = useState('')
-  const [tagMode, setTagMode] = useState<'any' | 'all'>('any')
   const [selectedRows, setSelectedRows] = useState<Set<string>>(new Set())
 
   const [tagModalDoc, setTagModalDoc] = useState<DocumentItem | null>(null)
@@ -83,7 +82,6 @@ export function NotesPage() {
         companyId: selectedCompanyId,
         types: tipo ? [tipo] : undefined,
         tagIds: tagFilter ? [tagFilter] : undefined,
-        tagMode,
         issueFrom: issueFrom || undefined,
         issueTo: issueTo || undefined,
         status: status || undefined,
@@ -101,7 +99,7 @@ export function NotesPage() {
     }
   }
 
-  useEffect(() => { void carregar() }, [selectedCompanyId, tipo, status, issueFrom, issueTo, sort, page, pageSize, tagFilter, tagMode, q])
+  useEffect(() => { void carregar() }, [selectedCompanyId, tipo, status, issueFrom, issueTo, sort, page, pageSize, tagFilter, q])
 
   useEffect(() => {
     if (!tagModalDoc || !selectedCompanyId) { setDocTags([]); return }
@@ -114,7 +112,7 @@ export function NotesPage() {
 
   const clearFilters = () => {
     setQ(''); setTipo(''); setStatus(''); setIssueFrom(''); setIssueTo(''); setSort('issue_desc')
-    setTagFilter(''); setTagMode('any'); setPageSize(15); setPage(1)
+    setTagFilter(''); setPageSize(15); setPage(1)
   }
 
   const toggleRow = (key: string) => {
@@ -177,6 +175,16 @@ export function NotesPage() {
       }
       void carregar()
     } catch (err) { showError('Não foi possível atualizar a etiqueta', err instanceof Error ? err.message : undefined) }
+  }
+
+  const baixarZipSelecionados = async () => {
+    if (!selectedCompanyId || selectedRows.size === 0) return
+    const selectedItems = items.filter((it) => selectedRows.has(rowKey(it)))
+    if (selectedItems.length > 250) { showError('Selecione no máximo 250 notas para gerar o ZIP.'); return }
+    try {
+      await documentsService.downloadZip(selectedCompanyId, selectedItems.map((it) => ({ document_type: it.documentType, document_key: it.chave })))
+      success('ZIP gerado!', 'Os XMLs disponíveis foram baixados.')
+    } catch (err) { showError('Não foi possível gerar o ZIP', err instanceof Error ? err.message : undefined) }
   }
 
   const aplicarLote = async (action: 'apply' | 'remove') => {
@@ -268,12 +276,8 @@ export function NotesPage() {
             {statusOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
           <select aria-label="Etiqueta" className={selectClass} value={tagFilter} onChange={(e) => { setTagFilter(e.target.value); setPage(1) }}>
-            <option value="">Todas as etiquetas</option>
+            <option value="">Etiqueta (todas)</option>
             {tags.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-          </select>
-          <select aria-label="Modo etiqueta" className={selectClass} value={tagMode} onChange={(e) => setTagMode(e.target.value as 'any' | 'all')}>
-            <option value="any">Qualquer etiqueta</option>
-            <option value="all">Todas as etiquetas</option>
           </select>
           <input type="date" aria-label="Data inicial" className={selectClass} value={issueFrom} onChange={(e) => { setIssueFrom(e.target.value); setPage(1) }} />
           <input type="date" aria-label="Data final" className={selectClass} value={issueTo} onChange={(e) => { setIssueTo(e.target.value); setPage(1) }} />
@@ -283,7 +287,9 @@ export function NotesPage() {
           <select aria-label="Itens por página" className={selectClass} value={pageSize} onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1) }}>
             {PAGE_SIZE_OPTIONS.map((s) => <option key={s} value={s}>{s} por página</option>)}
           </select>
-          <Button variant="ghost" size="sm" onClick={clearFilters}><X className="h-4 w-4" /> Limpar</Button>
+          {(q || tipo || status || issueFrom || issueTo || tagFilter || sort !== 'issue_desc' || pageSize !== 15) && (
+            <Button variant="ghost" size="sm" onClick={clearFilters}><X className="h-4 w-4" /> Limpar</Button>
+          )}
         </div>
 
         {selectedRows.size > 0 && (
@@ -296,6 +302,7 @@ export function NotesPage() {
               </select>
               <Button size="sm" variant="secondary" disabled={!bulkTagId} onClick={() => void aplicarLote('apply')}>Aplicar etiqueta</Button>
               <Button size="sm" variant="ghost" disabled={!bulkTagId} onClick={() => void aplicarLote('remove')}>Remover etiqueta</Button>
+              <Button size="sm" variant="secondary" onClick={() => void baixarZipSelecionados()}>Baixar XMLs (ZIP)</Button>
               <Button size="sm" variant="ghost" onClick={() => setSelectedRows(new Set())}>Limpar seleção</Button>
             </div>
           </div>

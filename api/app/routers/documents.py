@@ -6,13 +6,15 @@ import re
 
 from datetime import datetime, timezone
 from typing import Any
+import io, zipfile
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
 
 from app.config import settings
 from app.security import get_current_user
 from app.services.access import allowed_company_ids
-from app.services.supabase_client import get_supabase_admin
+from app.services.supabase_client import get_supabase_admin, maybe_data
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
@@ -497,3 +499,60 @@ def listar_documentos(
             it["tags"] = tag_map.get((it["document_type"], it["chave"]), [])
 
     return {"items": page_items, "total": total, "page": page, "page_size": page_size}
+
+
+def _buscar_storage_path(client, company_id: str, document_type: str, document_key: str) -> str | None:
+    if document_type == 'nfe_emitida':
+        row = maybe_data(client.from_('nfe_emitidas_notes').select('storage_path').eq('company_id', company_id).eq('chave', document_key).maybe_single().execute())
+    elif document_type == 'nfe_recebida':
+        row = maybe_data(client.from_('nfe_notes').select('storage_path').eq('company_id', company_id).eq('chave', document_key).maybe_single().execute())
+    elif document_type == 'nfce':
+        row = maybe_data(client.from_('notes').select('storage_path').eq('company_id', company_id).eq('chave', document_key).maybe_single().execute())
+    elif document_type == 'nfse':
+        # NFS-e pode não ter chave; tenta por chave e depois por nsu
+        row = maybe_data(client.from_('nfse_notes').select('storage_path').eq('company_id', company_id).eq('chave', document_key).maybe_single().execute())
+        if not row and document_key.isdigit():
+            row = maybe_data(client.from_('nfse_notes').select('storage_path').eq('company_id', company_id).eq('nsu', int(document_key)).maybe_single().execute())
+    else:
+        row = None
+    return (row or {}).get('storage_path')
+
+
+@router.post("/xml/zip")
+def baixar_xml_zip(payload: dict, user: dict = Depends(get_current_user)) -> Response:
+    _guard()
+    client = get_supabase_admin()
+    company_id = str(payload.get("company_id", "")).strip()
+    if not company_id:
+        raise HTTPException(status_code=422, detail="Empresa não informada.")
+    _acesso_empresa(company_id, user, client)
+    itens = _normalizar_items(payload)
+    if len(itens) > 250:
+        raise HTTPException(status_code=422, detail="Selecione no máximo 250 documentos por ZIP.")
+
+    buf = io.BytesIO()
+    faltando = []
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for item in itens:
+            tipo = item["document_type"]
+            chave = item["document_key"]
+            path = _buscar_storage_path(client, company_id, tipo, chave)
+            if not path:
+                faltando.append(chave)
+                continue
+            try:
+                conteudo = client.storage.from_(settings.storage_bucket).download(str(path))
+            except Exception:
+                faltando.append(chave)
+                continue
+            nome = str(path).rsplit("/", 1)[-1] or f"{tipo}-{chave}.xml"
+            zf.writestr(nome, conteudo)
+        if faltando:
+            zf.writestr("_faltando.txt", "Sem XML armazenado para:\n" + "\n".join(faltando))
+
+    buf.seek(0)
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="documentos-xml.zip"'},
+    )

@@ -113,6 +113,39 @@ async def preview_certificate(
     }
 
 
+def _checar_limite_certificados(client, company_id: str, user: dict) -> None:
+    # Limite definido pelo admin na licença do usuário (empresas com certificado cadastrado).
+    if user.get("role") == "admin":
+        return
+    lic = maybe_data(
+        client.from_("licenses").select("max_certificados_empresas").eq("user_id", user["id"]).maybe_single().execute()
+    )
+    limite = (lic or {}).get("max_certificados_empresas")
+    if limite is None:
+        return
+    try:
+        limite = int(limite)
+    except Exception:
+        return
+    # re-upload na mesma empresa não consome nova cota
+    ja_tem = maybe_data(
+        client.from_("company_certificates").select("company_id").eq("company_id", company_id).maybe_single().execute()
+    )
+    if ja_tem:
+        return
+    membros = client.from_("company_members").select("company_id").eq("user_id", user["id"]).execute().data or []
+    company_ids = [str(r.get("company_id")) for r in membros if r.get("company_id")]
+    if not company_ids:
+        return
+    certs = client.from_("company_certificates").select("company_id").in_("company_id", company_ids).execute().data or []
+    usados = len({str(r.get("company_id")) for r in certs if r.get("company_id")})
+    if usados >= limite:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Limite atingido: sua licença permite cadastrar certificado em até {limite} empresa(s).",
+        )
+
+
 @router.post("/{company_id}/certificate")
 async def enviar_certificado(
     company_id: str,
@@ -129,6 +162,8 @@ async def enviar_certificado(
     )
     if not exists:
         raise HTTPException(status_code=404, detail="Empresa não encontrada.")
+
+    _checar_limite_certificados(client, company_id, user)
 
     content = await arquivo.read()
     try:

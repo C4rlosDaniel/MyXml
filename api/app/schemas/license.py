@@ -13,6 +13,7 @@ class LicenseOut(BaseModel):
     status: str
     valid_until: datetime | None = None
     activated_by: str | None = None
+    max_certificados_empresas: int | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -21,6 +22,7 @@ class LicenseUpdateIn(BaseModel):
     status: str = Field(pattern="^(pendente|ativo|bloqueado|expirado)$")
     valid_until: datetime | None = None
     activated_by: str | None = None
+    max_certificados_empresas: int | None = Field(default=None, ge=0, le=999)
 
 
 class LicenseCreateIn(BaseModel):

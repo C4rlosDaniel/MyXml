@@ -18,6 +18,7 @@ function mapRow(row: Record<string, unknown>): License {
     status: effectiveStatus,
     validUntil,
     activatedBy: row.activated_by ? String(row.activated_by) : null,
+    maxCertificadosEmpresas: row.max_certificados_empresas === null || row.max_certificados_empresas === undefined ? null : Number(row.max_certificados_empresas),
     createdAt: String(row.created_at ?? new Date().toISOString()),
     updatedAt: String(row.updated_at ?? new Date().toISOString()),
   }
@@ -153,7 +154,7 @@ export const licenseService = {
 
   async update(
     licenseId: string,
-    changes: { status: LicenseStatus; validUntil: string | null; activatedBy: string | null },
+    changes: { status: LicenseStatus; validUntil: string | null; activatedBy: string | null; maxCertificadosEmpresas?: number | null },
   ): Promise<License> {
     if (isMockMode) {
       const db = readDb()
@@ -164,6 +165,7 @@ export const licenseService = {
         status: changes.status,
         validUntil: changes.validUntil,
         activatedBy: changes.activatedBy,
+        ...(changes.maxCertificadosEmpresas !== undefined ? { maxCertificadosEmpresas: changes.maxCertificadosEmpresas } : {}),
         updatedAt: new Date().toISOString(),
       }
       writeDb(db)
@@ -181,6 +183,7 @@ export const licenseService = {
         status: changes.status,
         valid_until: changes.validUntil,
         activated_by: changes.activatedBy,
+        ...(changes.maxCertificadosEmpresas !== undefined ? { max_certificados_empresas: changes.maxCertificadosEmpresas } : {}),
         updated_at: new Date().toISOString(),
       })
       .eq('id', licenseId)

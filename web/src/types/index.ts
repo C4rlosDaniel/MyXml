@@ -17,6 +17,7 @@ export interface License {
   status: LicenseStatus
   validUntil: string | null
   activatedBy: string | null
+  maxCertificadosEmpresas?: number | null
   createdAt: string
   updatedAt: string
 }

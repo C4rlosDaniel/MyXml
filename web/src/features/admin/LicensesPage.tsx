@@ -36,6 +36,7 @@ export function LicensesPage() {
   const [action, setAction] = useState<Action | null>(null)
   const [selected, setSelected] = useState<License | null>(null)
   const [duration, setDuration] = useState('30')
+  const [maxCerts, setMaxCerts] = useState<string>('')
   const [saving, setSaving] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
   const [creating, setCreating] = useState(false)
@@ -81,11 +82,13 @@ export function LicensesPage() {
       const validUntil =
         days === 0 ? null : new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString()
       const status: LicenseStatus = action === 'approve' ? 'ativo' : 'bloqueado'
+      const maxCertificadosEmpresas = maxCerts.trim() === '' ? null : Math.max(0, Number(maxCerts))
 
       await licenseService.update(selected.id, {
         status,
         validUntil: action === 'approve' ? validUntil : selected.validUntil,
         activatedBy: action === 'approve' ? (profile?.id ?? null) : selected.activatedBy,
+        maxCertificadosEmpresas,
       })
 
       success(
@@ -206,6 +209,11 @@ export function LicensesPage() {
           row.validUntil ? formatDate(row.validUntil) : <span className="text-txt-muted">Indefinida</span>,
       },
       {
+        key: 'certs',
+        header: 'Limite cert.',
+        render: (row) => <span className="tabular text-sm">{row.maxCertificadosEmpresas ?? '—'}</span>,
+      },
+      {
         key: 'actions',
         header: 'Ações',
         render: (row) => {
@@ -221,6 +229,7 @@ export function LicensesPage() {
                   setSelected(row)
                   setAction('approve')
                   setDuration('30')
+                  setMaxCerts(row.maxCertificadosEmpresas == null ? '' : String(row.maxCertificadosEmpresas))
                 }}
               >
                 <CheckCircle2 className="h-3.5 w-3.5" />Autorizar
@@ -360,6 +369,11 @@ export function LicensesPage() {
                   {option.label}
                 </label>
               ))}
+            </div>
+            <div className="mt-4">
+              <label className="mb-1.5 block text-sm font-semibold text-txt-primary" htmlFor="max-certs">Limite de empresas com certificado</label>
+              <input id="max-certs" type="number" min="0" max="999" className="field h-10 w-full px-3 text-sm" placeholder="Sem limite" value={maxCerts} onChange={(e) => setMaxCerts(e.target.value)} />
+              <p className="mt-1 text-xs text-txt-muted">Deixe vazio para sem limite. Somente o admin define.</p>
             </div>
           </fieldset>
         ) : (

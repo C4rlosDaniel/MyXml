@@ -100,4 +100,31 @@ export const documentsService = {
       pageSize: Number(res.page_size ?? filters.pageSize ?? 15),
     }
   },
+
+  async downloadZip(companyId: string, items: { document_type: DocumentType; document_key: string }[]): Promise<void> {
+    const { apiBaseUrl, isMockMode } = await import('./config')
+    const { supabase } = await import('./supabase')
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+    if (!isMockMode && supabase) {
+      const { data } = await supabase.auth.getSession()
+      const token = data.session?.access_token
+      if (token) headers.Authorization = `Bearer ${token}`
+    }
+    const resp = await fetch(`${apiBaseUrl}/documents/xml/zip`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ company_id: companyId, items }),
+    })
+    if (!resp.ok) {
+      const body = await resp.json().catch(() => null)
+      throw new Error((body && (body.detail || body.message)) || 'Não foi possível gerar o ZIP.')
+    }
+    const blob = await resp.blob()
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'documentos-xml.zip'
+    a.click()
+    URL.revokeObjectURL(url)
+  },
 }
