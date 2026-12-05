@@ -72,6 +72,7 @@ export interface DocumentsFilters {
   issueTo?: string
   status?: string
   q?: string
+  dateField?: 'emitida_em' | 'created_at'
   page?: number
   pageSize?: number
   sort?: 'issue_desc' | 'issue_asc'
@@ -89,6 +90,7 @@ export const documentsService = {
     if (filters.issueTo) params.set('issue_to', filters.issueTo)
     if (filters.status) params.set('status', filters.status)
     if (filters.q) params.set('q', filters.q)
+    if (filters.dateField) params.set('date_field', filters.dateField)
     params.set('page', String(filters.page ?? 1))
     params.set('page_size', String(filters.pageSize ?? 15))
     params.set('sort', filters.sort ?? 'issue_desc')

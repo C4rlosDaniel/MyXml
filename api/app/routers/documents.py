@@ -387,15 +387,16 @@ def _map_nfse(row: dict) -> dict:
     }
 
 
-def _fetch_table(client, table: str, select: str, company_id: str, issue_from: datetime | None, issue_to: datetime | None, status: str | None) -> list[dict]:
+def _fetch_table(client, table: str, select: str, company_id: str, issue_from: datetime | None, issue_to: datetime | None, status: str | None, date_field: str = 'emitida_em') -> list[dict]:
     q = client.from_(table).select(select).eq("company_id", company_id)
     if status:
         q = q.eq("situacao", status)
+    col = date_field if date_field in {'emitida_em', 'created_at'} else 'emitida_em'
     if issue_from:
-        q = q.gte("emitida_em", issue_from.isoformat())
+        q = q.gte(col, issue_from.isoformat())
     if issue_to:
-        q = q.lte("emitida_em", issue_to.isoformat())
-    q = q.order("emitida_em", desc=True).limit(2000)
+        q = q.lte(col, issue_to.isoformat())
+    q = q.order(col, desc=True).limit(2000)
     return q.execute().data or []
 
 
@@ -409,6 +410,7 @@ def listar_documentos(
     issue_to: str | None = Query(default=None),
     status: str | None = Query(default=None),
     q: str | None = Query(default=None),
+    date_field: str = Query(default="emitida_em"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=15, ge=1, le=50),
     sort: str = Query(default="issue_desc"),
@@ -427,6 +429,7 @@ def listar_documentos(
     dt_to = _parse_date(issue_to, fim=True)
     status_norm = str(status).strip().lower() if status else None
     q_norm = str(q or "").strip()
+    date_field_norm = 'created_at' if str(date_field).strip().lower() == 'created_at' else 'emitida_em'
 
     tag_match: dict[tuple[str, str], set[str]] | None = None
     if tag_ids:
@@ -448,16 +451,16 @@ def listar_documentos(
 
     items: list[dict] = []
     if "nfe_emitida" in tipos:
-        for row in _fetch_table(client, "nfe_emitidas_notes", "id, company_id, chave, numero, serie, emitida_em, valor, situacao, emitente_cnpj, destinatario_cnpj, storage_path", company_id, dt_from, dt_to, status_norm):
+        for row in _fetch_table(client, "nfe_emitidas_notes", "id, company_id, chave, numero, serie, emitida_em, valor, situacao, emitente_cnpj, destinatario_cnpj, storage_path", company_id, dt_from, dt_to, status_norm, date_field_norm):
             items.append(_map_nfe_emitida(row))
     if "nfe_recebida" in tipos:
-        for row in _fetch_table(client, "nfe_notes", "id, company_id, chave, numero, serie, emitida_em, valor, situacao, emitente_cnpj, destinatario_cnpj, storage_path", company_id, dt_from, dt_to, status_norm):
+        for row in _fetch_table(client, "nfe_notes", "id, company_id, chave, numero, serie, emitida_em, valor, situacao, emitente_cnpj, destinatario_cnpj, storage_path", company_id, dt_from, dt_to, status_norm, date_field_norm):
             items.append(_map_nfe_recebida(row))
     if "nfce" in tipos:
-        for row in _fetch_table(client, "notes", "id, company_id, chave, numero, serie, emitida_em, valor, situacao, client_name, storage_path", company_id, dt_from, dt_to, status_norm):
+        for row in _fetch_table(client, "notes", "id, company_id, chave, numero, serie, emitida_em, valor, situacao, client_name, storage_path", company_id, dt_from, dt_to, status_norm, date_field_norm):
             items.append(_map_nfce(row))
     if "nfse" in tipos:
-        for row in _fetch_table(client, "nfse_notes", "id, company_id, nsu, chave, numero, serie, emitida_em, valor, situacao, prestador_cnpj, tomador_cnpj, storage_path", company_id, dt_from, dt_to, status_norm):
+        for row in _fetch_table(client, "nfse_notes", "id, company_id, nsu, chave, numero, serie, emitida_em, valor, situacao, prestador_cnpj, tomador_cnpj, storage_path", company_id, dt_from, dt_to, status_norm, date_field_norm):
             items.append(_map_nfse(row))
 
     if tag_match is not None:

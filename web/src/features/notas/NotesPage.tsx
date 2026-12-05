@@ -1,6 +1,6 @@
 import { Download, FileSearch, Search, Tag as TagIcon, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Button, Card, Modal, StatusBadge, Table, useToast, type Column } from '@/design-system'
 import { useCompany } from '@/features/empresas/CompanyProvider'
 import { formatChaveNfe, formatCurrency, formatDate } from '@/lib/masks'
@@ -41,23 +41,25 @@ function tagStyle(color: string | null) {
 
 export function NotesPage() {
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
   const { success, error: showError, info } = useToast()
   const { selectedCompany, selectedCompanyId } = useCompany()
 
   const [items, setItems] = useState<DocumentItem[]>([])
   const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(false)
-  const [q, setQ] = useState('')
-  const [tipo, setTipo] = useState<'' | DocumentType>('')
-  const [status, setStatus] = useState('')
-  const [issueFrom, setIssueFrom] = useState('')
-  const [issueTo, setIssueTo] = useState('')
-  const [sort, setSort] = useState<'issue_desc' | 'issue_asc'>('issue_desc')
-  const [page, setPage] = useState(1)
-  const [pageSize, setPageSize] = useState<number>(15)
+  const [q, setQ] = useState(searchParams.get('q') ?? '')
+  const [tipo, setTipo] = useState<'' | DocumentType>((searchParams.get('tipo') as DocumentType | '') ?? '')
+  const [status, setStatus] = useState(searchParams.get('status') ?? '')
+  const [issueFrom, setIssueFrom] = useState(searchParams.get('from') ?? '')
+  const [issueTo, setIssueTo] = useState(searchParams.get('to') ?? '')
+  const [sort, setSort] = useState<'issue_desc' | 'issue_asc'>((searchParams.get('sort') as any) === 'issue_asc' ? 'issue_asc' : 'issue_desc')
+  const [page, setPage] = useState(Number(searchParams.get('page') || '1') || 1)
+  const [pageSize, setPageSize] = useState<number>(Number(searchParams.get('page_size') || '15') || 15)
+  const [dateField, setDateField] = useState<'emitida_em' | 'created_at'>((searchParams.get('date_field') as any) === 'created_at' ? 'created_at' : 'emitida_em')
+  const [tagFilter, setTagFilter] = useState(searchParams.get('tag') ?? '')
 
   const [tags, setTags] = useState<Tag[]>([])
-  const [tagFilter, setTagFilter] = useState('')
   const [selectedRows, setSelectedRows] = useState<Set<string>>(new Set())
 
   const [tagModalDoc, setTagModalDoc] = useState<DocumentItem | null>(null)
@@ -77,6 +79,21 @@ export function NotesPage() {
   }
 
   useEffect(() => { carregarTags() }, [selectedCompanyId])
+  useEffect(() => {
+    const p = new URLSearchParams()
+    if (q) p.set('q', q)
+    if (tipo) p.set('tipo', tipo)
+    if (status) p.set('status', status)
+    if (tagFilter) p.set('tag', tagFilter)
+    if (dateField !== 'emitida_em') p.set('date_field', dateField)
+    if (issueFrom) p.set('from', issueFrom)
+    if (issueTo) p.set('to', issueTo)
+    if (sort !== 'issue_desc') p.set('sort', sort)
+    if (page !== 1) p.set('page', String(page))
+    if (pageSize !== 15) p.set('page_size', String(pageSize))
+    setSearchParams(p, { replace: true })
+  }, [q, tipo, status, tagFilter, issueFrom, issueTo, sort, page, pageSize, setSearchParams])
+
 
   const carregar = async () => {
     if (!selectedCompanyId) { setItems([]); setTotal(0); return }
@@ -90,6 +107,7 @@ export function NotesPage() {
         issueTo: issueTo || undefined,
         status: status || undefined,
         q: q.trim() || undefined,
+        dateField,
         page,
         pageSize,
         sort,
@@ -103,7 +121,7 @@ export function NotesPage() {
     }
   }
 
-  useEffect(() => { void carregar() }, [selectedCompanyId, tipo, status, issueFrom, issueTo, sort, page, pageSize, tagFilter, q])
+  useEffect(() => { void carregar() }, [selectedCompanyId, tipo, status, issueFrom, issueTo, sort, page, pageSize, tagFilter, q, dateField])
 
   useEffect(() => {
     if (!tagModalDoc || !selectedCompanyId) { setDocTags([]); return }
@@ -116,7 +134,7 @@ export function NotesPage() {
 
   const clearFilters = () => {
     setQ(''); setTipo(''); setStatus(''); setIssueFrom(''); setIssueTo(''); setSort('issue_desc')
-    setTagFilter(''); setPageSize(15); setPage(1)
+    setTagFilter(''); setDateField('emitida_em'); setPageSize(15); setPage(1)
   }
 
   const toggleRow = (key: string) => {
@@ -304,6 +322,10 @@ export function NotesPage() {
             <option value="">Etiqueta (todas)</option>
             {tags.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
           </select>
+          <select aria-label="Tipo de data" className={selectClass} value={dateField} onChange={(e) => { setDateField(e.target.value as 'emitida_em' | 'created_at'); setPage(1) }}>
+            <option value="emitida_em">Data de emissão</option>
+            <option value="created_at">Data de download (sistema)</option>
+          </select>
           <input type="date" aria-label="Data inicial" className={selectClass} value={issueFrom} onChange={(e) => { setIssueFrom(e.target.value); setPage(1) }} />
           <input type="date" aria-label="Data final" className={selectClass} value={issueTo} onChange={(e) => { setIssueTo(e.target.value); setPage(1) }} />
           <select aria-label="Ordenar" className={selectClass} value={sort} onChange={(e) => setSort(e.target.value as 'issue_desc' | 'issue_asc')}>
@@ -312,7 +334,7 @@ export function NotesPage() {
           <select aria-label="Itens por página" className={selectClass} value={pageSize} onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1) }}>
             {PAGE_SIZE_OPTIONS.map((s) => <option key={s} value={s}>{s} por página</option>)}
           </select>
-          {(q || tipo || status || issueFrom || issueTo || tagFilter || sort !== 'issue_desc' || pageSize !== 15) && (
+          {(q || tipo || status || issueFrom || issueTo || tagFilter || sort !== 'issue_desc' || pageSize !== 15 || dateField !== 'emitida_em') && (
             <Button variant="ghost" size="sm" onClick={clearFilters}><X className="h-4 w-4" /> Limpar</Button>
           )}
         </div>
