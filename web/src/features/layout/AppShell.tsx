@@ -34,6 +34,7 @@ import { useAuth } from '@/features/auth/AuthProvider'
 import { useDownloadGuard } from '@/features/download/DownloadGuard'
 import { useCompany } from '@/features/empresas/CompanyProvider'
 import { CommandPalette, type Command as PaletteCommand } from './CommandPalette'
+import { getBreadcrumbs } from './breadcrumbs'
 
 interface NavItem {
   to: string
@@ -46,32 +47,6 @@ interface NavItem {
 interface NavGroup {
   label: string
   items: NavItem[]
-}
-
-const routeLabels: Record<string, string> = {
-  '/': 'Visão geral',
-  '/notas': 'Busca global',
-  '/baixar': 'Baixar NFC-e',
-  '/empresas': 'Empresas',
-  '/historico': 'Histórico de Ações',
-  '/nfe': 'NF-e',
-  '/documentos/nfe': 'NF-e (consulta)',
-  '/documentos/nfce': 'NFC-e (consulta)',
-  '/documentos/nfse': 'NFS-e (consulta)',
-  '/nfse': 'NFS-e',
-  '/sped': 'SPED Fiscal',
-  '/configuracoes': 'Configurações',
-  '/admin/licencas': 'Licenças',
-}
-
-function getBreadcrumbs(pathname: string): string[] {
-  const segments = pathname.split('/').filter(Boolean)
-  if (segments.length === 0) return ['Visão geral']
-  if (segments[0] === 'notas' && segments[1]) return ['Busca global', 'Detalhe da nota']
-  if (segments[0] === 'nfe' && segments[1]) {
-    return ['NF-e', segments[1] === 'emitidas' ? 'Emitida' : 'Detalhe']
-  }
-  return [routeLabels[`/${segments[0]}`] ?? 'Página']
 }
 
 function ThemeToggle() {
@@ -236,7 +211,7 @@ export function AppShell() {
   }, [navigate, requestNavigation])
 
   const sidebarWidth = collapsed ? 'md:pl-16' : 'md:pl-60'
-  const breadcrumbs = getBreadcrumbs(location.pathname)
+  const breadcrumbs = getBreadcrumbs(location.pathname, location.search)
 
   const renderNav = (compact: boolean) => (
     <nav aria-label="Navegação principal" className="space-y-5">

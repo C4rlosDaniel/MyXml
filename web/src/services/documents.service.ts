@@ -1,5 +1,7 @@
 import { apiRequest } from './api.client'
-import { isApiConfigured } from './config'
+import { isApiConfigured, isMockMode } from './config'
+import { mockDocuments } from './mockDocuments'
+import type { FieldKey } from '@/features/documentos/documentConfig'
 import type { DocumentType, Tag } from './tags.service'
 
 export interface DocumentItem {
@@ -20,6 +22,12 @@ export interface DocumentItem {
   storagePath: string | null
   xmlDisponivel: boolean
   tags: Tag[]
+  documentoNivel?: string
+  origem?: string
+  cfops?: string[]
+  finalidade?: string | null
+  eventosTipos?: string[]
+  importedAt?: string | null
 }
 
 export interface DocumentsResponse {
@@ -27,7 +35,8 @@ export interface DocumentsResponse {
   total: number
   page: number
   pageSize: number
-  valorTotal?: number
+  /** null = servidor não forneceu o total (visão legada); não somar a página. */
+  valorTotal?: number | null
   source?: string
 }
 
@@ -62,6 +71,12 @@ function mapDoc(row: Row): DocumentItem {
     storagePath: row.storage_path ? String(row.storage_path) : null,
     xmlDisponivel: Boolean(row.xml_disponivel),
     tags: Array.isArray(row.tags) ? (row.tags as Row[]).map(mapTag) : [],
+    documentoNivel: row.documento_nivel ? String(row.documento_nivel) : undefined,
+    origem: row.origem ? String(row.origem) : undefined,
+    cfops: Array.isArray(row.cfops) ? (row.cfops as unknown[]).map(String) : undefined,
+    finalidade: row.finalidade ? String(row.finalidade) : null,
+    eventosTipos: Array.isArray(row.eventos_tipos) ? (row.eventos_tipos as unknown[]).map(String) : undefined,
+    importedAt: row.imported_at ? String(row.imported_at) : undefined,
   }
 }
 
@@ -79,6 +94,14 @@ export interface DocumentsFilters {
   origem?: string
   valorMin?: number
   valorMax?: number
+  numero?: string
+  importedFrom?: string
+  importedTo?: string
+  cfops?: string[]
+  finalidade?: string
+  eventos?: string[]
+  nivel?: string
+  qField?: FieldKey
   page?: number
   pageSize?: number
   sort?: 'issue_desc' | 'issue_asc'
@@ -86,7 +109,13 @@ export interface DocumentsFilters {
 
 export const documentsService = {
   async list(filters: DocumentsFilters): Promise<DocumentsResponse> {
-    if (!isApiConfigured) return { items: [], total: 0, page: 1, pageSize: filters.pageSize ?? 15 }
+    if (!isApiConfigured) {
+      if (isMockMode) {
+        const mock = mockDocuments(filters)
+        return { ...mock, valorTotal: null, source: 'legacy' }
+      }
+      return { items: [], total: 0, page: 1, pageSize: filters.pageSize ?? 15, valorTotal: null, source: 'legacy' }
+    }
     const params = new URLSearchParams()
     params.set('company_id', filters.companyId)
     for (const t of filters.types ?? []) params.append('type', t)
@@ -96,11 +125,19 @@ export const documentsService = {
     if (filters.issueTo) params.set('issue_to', filters.issueTo)
     if (filters.status) params.set('status', filters.status)
     if (filters.q) params.set('q', filters.q)
+    if (filters.qField) params.set('q_field', filters.qField)
     if (filters.dateField) params.set('date_field', filters.dateField)
     if (filters.serie) params.set('serie', filters.serie)
+    if (filters.numero) params.set('numero', filters.numero)
     if (filters.origem) params.set('origem', filters.origem)
     if (filters.valorMin != null) params.set('valor_min', String(filters.valorMin))
     if (filters.valorMax != null) params.set('valor_max', String(filters.valorMax))
+    if (filters.importedFrom) params.set('imported_from', filters.importedFrom)
+    if (filters.importedTo) params.set('imported_to', filters.importedTo)
+    for (const c of filters.cfops ?? []) params.append('cfop', c)
+    if (filters.finalidade) params.set('finalidade', filters.finalidade)
+    for (const e of filters.eventos ?? []) params.append('evento', e)
+    if (filters.nivel) params.set('nivel', filters.nivel)
     params.set('page', String(filters.page ?? 1))
     params.set('page_size', String(filters.pageSize ?? 15))
     params.set('sort', filters.sort ?? 'issue_desc')
@@ -110,6 +147,8 @@ export const documentsService = {
       total: Number(res.total ?? 0),
       page: Number(res.page ?? 1),
       pageSize: Number(res.page_size ?? filters.pageSize ?? 15),
+      valorTotal: null,
+      source: 'legacy',
     }
   },
 
@@ -121,7 +160,11 @@ export const documentsService = {
   },
 
   async listQuery(filters: DocumentsFilters): Promise<DocumentsResponse> {
-    if (!isApiConfigured) return { items: [], total: 0, page: 1, pageSize: filters.pageSize ?? 15 }
+    if (!isApiConfigured) {
+      // No modo demo não há consulta indexada: cair no fallback legado é o comportamento honesto.
+      if (isMockMode) throw new Error('Consulta indexada indisponível no modo demo')
+      return { items: [], total: 0, page: 1, pageSize: filters.pageSize ?? 15, valorTotal: null, source: 'document_index' }
+    }
     const params = new URLSearchParams()
     params.set('company_id', filters.companyId)
     for (const t of filters.types ?? []) params.append('type', t)
@@ -131,11 +174,19 @@ export const documentsService = {
     if (filters.issueTo) params.set('issue_to', filters.issueTo)
     if (filters.status) params.set('status', filters.status)
     if (filters.q) params.set('q', filters.q)
+    if (filters.qField) params.set('q_field', filters.qField)
     if (filters.dateField) params.set('date_field', filters.dateField)
     if (filters.serie) params.set('serie', filters.serie)
+    if (filters.numero) params.set('numero', filters.numero)
     if (filters.origem) params.set('origem', filters.origem)
     if (filters.valorMin != null) params.set('valor_min', String(filters.valorMin))
     if (filters.valorMax != null) params.set('valor_max', String(filters.valorMax))
+    if (filters.importedFrom) params.set('imported_from', filters.importedFrom)
+    if (filters.importedTo) params.set('imported_to', filters.importedTo)
+    for (const c of filters.cfops ?? []) params.append('cfop', c)
+    if (filters.finalidade) params.set('finalidade', filters.finalidade)
+    for (const e of filters.eventos ?? []) params.append('evento', e)
+    if (filters.nivel) params.set('nivel', filters.nivel)
     params.set('page', String(filters.page ?? 1))
     params.set('page_size', String(filters.pageSize ?? 15))
     params.set('sort', filters.sort ?? 'issue_desc')
@@ -145,7 +196,7 @@ export const documentsService = {
       total: Number(res.total ?? 0),
       page: Number(res.page ?? 1),
       pageSize: Number(res.page_size ?? filters.pageSize ?? 15),
-      valorTotal: Number(res.valor_total ?? 0),
+      valorTotal: res.valor_total == null ? null : Number(res.valor_total),
       source: String(res.source ?? 'document_index'),
     }
   },
