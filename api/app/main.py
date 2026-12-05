@@ -30,6 +30,7 @@ from app.routers import (
     nfse,
     tags,
 )
+from app.routers import sync
 from app.sped import router as sped_router
 
 logging.basicConfig(
@@ -86,6 +87,7 @@ app.include_router(nfe.router)
 app.include_router(nfe_emitidas.router)
 app.include_router(nfse.router)
 app.include_router(tags.router)
+app.include_router(sync.router)
 app.include_router(documents.router)
 app.include_router(sped_router.router)
 

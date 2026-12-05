@@ -39,6 +39,8 @@ class Settings(BaseSettings):
 
     # Fase 1: consulta unificada via document_index (read model). Desligado por padrao.
     document_index_enabled: bool = False
+    # Fase 6: Manifestacao do destinatario. NUNCA transmitir eventos quando desligado.
+    manifestacao_enabled: bool = False
 
     model_config = SettingsConfigDict(
         env_file=".env",
