@@ -22,6 +22,7 @@ import { useAuth } from '@/features/auth/AuthProvider'
 import { useCompany } from '@/features/empresas/CompanyProvider'
 import { documentsService, type DocumentItem, type DocumentsFilters, type DocumentsResponse } from '@/services/documents.service'
 import { nfeEmitidasService } from '@/services/nfeEmitidas.service'
+import { nfeService, type NfeThrottleState } from '@/services/nfe.service'
 import { tagsService, type DocumentType, type Tag } from '@/services/tags.service'
 import {
   COLUMN_LABELS,
@@ -131,6 +132,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   const [valorTotal, setValorTotal] = useState<number | null>(null)
   const [source, setSource] = useState('legacy')
   const [lastSync, setLastSync] = useState<string | null>(null)
+  const [throttle, setThrottle] = useState<NfeThrottleState | null>(null)
   const [selected, setSelected] = useState<Record<string, boolean>>({})
   const [detailItem, setDetailItem] = useState<DocumentItem | null>(null)
   const [danfePreview, setDanfePreview] = useState<{ url: string; noteId: string } | null>(null)
@@ -138,6 +140,19 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   useEffect(() => () => {
     if (danfePreview) URL.revokeObjectURL(danfePreview.url)
   }, [danfePreview])
+
+  useEffect(() => {
+    if (!selectedCompanyId || !types.includes('nfe_recebida')) {
+      setThrottle(null)
+      return
+    }
+    let alive = true
+    nfeService
+      .throttle(selectedCompanyId)
+      .then((s) => { if (alive) setThrottle(s) })
+      .catch(() => { if (alive) setThrottle(null) })
+    return () => { alive = false }
+  }, [selectedCompanyId, types.join(',')])
 
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [dStatus, setDStatus] = useState(status)
@@ -794,11 +809,24 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
             <p className="mt-1 text-xs text-[var(--ink-muted)]">Última consulta completa: {fmtDateTime(lastSync)}</p>
           </div>
           <div className="flex items-center gap-2">
-            {consultaHref && (
-              <Link to={consultaHref}>
-                <Button><RefreshCw className="mr-2 h-4 w-4" />Consulta completa</Button>
-              </Link>
-            )}
+            {consultaHref && (() => {
+              const bloqueado = Boolean(throttle?.bloqueado || throttle?.pausado)
+              const label = bloqueado && throttle?.liberadoAs
+                ? `Próxima consulta liberada às ${throttle.liberadoAs}`
+                : 'Consulta completa'
+              if (bloqueado) {
+                return (
+                  <Button disabled title={label}>
+                    <RefreshCw className="mr-2 h-4 w-4" />{label}
+                  </Button>
+                )
+              }
+              return (
+                <Link to={consultaHref}>
+                  <Button><RefreshCw className="mr-2 h-4 w-4" />Consulta completa</Button>
+                </Link>
+              )
+            })()}
             <Button variant="secondary" aria-label="Agendamento" title="Em breve" disabled>
               <Settings className="h-4 w-4" />
             </Button>
