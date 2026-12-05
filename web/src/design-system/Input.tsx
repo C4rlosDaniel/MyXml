@@ -9,6 +9,8 @@ import { cn } from '@/lib/utils'
 
 export interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
   label: string
+  /** Oculta o rótulo visualmente (mantém acessível para leitores de tela). */
+  labelHidden?: boolean
   error?: string
   hint?: string
   icon?: ReactNode
@@ -20,6 +22,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
   (
     {
       label,
+      labelHidden = false,
       error,
       hint,
       icon,
@@ -42,7 +45,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
       <div className={cn('w-full', containerClassName)}>
         <label
           htmlFor={inputId}
-          className="mb-1.5 block text-xs font-medium text-txt-secondary"
+          className={labelHidden ? 'sr-only' : 'mb-1.5 block text-xs font-medium text-txt-secondary'}
         >
           {label}
         </label>
