@@ -53,6 +53,11 @@ def decrypt(token: str) -> bytes:
     return _fernet().decrypt(token.encode("utf-8"))
 
 
+def fingerprint(pfx_bytes: bytes) -> str:
+    """Identificador do certificado (não expõe o arquivo nem a senha)."""
+    return hashlib.sha256(pfx_bytes).hexdigest()
+
+
 def save(
     company_id: str,
     pfx_bytes: bytes,
@@ -69,6 +74,7 @@ def save(
         "cnpj": cnpj,
         "razao_social": razao_social,
         "valido_ate": valid_until,
+        "fingerprint_sha256": fingerprint(pfx_bytes),
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
     response = client.from_("company_certificates").upsert(payload).execute()

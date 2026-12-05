@@ -23,6 +23,7 @@ import { useCompany } from '@/features/empresas/CompanyProvider'
 import { documentsService, type DocumentItem, type DocumentsFilters, type DocumentsResponse } from '@/services/documents.service'
 import { nfeEmitidasService } from '@/services/nfeEmitidas.service'
 import { nfeService, type NfeThrottleState } from '@/services/nfe.service'
+import { syncService, type SyncScheduleGroup } from '@/services/sync.service'
 import { tagsService, type DocumentType, type Tag } from '@/services/tags.service'
 import {
   COLUMN_LABELS,
@@ -133,6 +134,11 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   const [source, setSource] = useState('legacy')
   const [lastSync, setLastSync] = useState<string | null>(null)
   const [throttle, setThrottle] = useState<NfeThrottleState | null>(null)
+  const [agendarOpen, setAgendarOpen] = useState(false)
+  const [agendarMode, setAgendarMode] = useState<'completa' | 'resumo'>('completa')
+  const [agendarLoading, setAgendarLoading] = useState(false)
+  const [agendarGroup, setAgendarGroup] = useState<SyncScheduleGroup | null>(null)
+  const [manifestacaoEnabled, setManifestacaoEnabled] = useState(false)
   const [selected, setSelected] = useState<Record<string, boolean>>({})
   const [detailItem, setDetailItem] = useState<DocumentItem | null>(null)
   const [danfePreview, setDanfePreview] = useState<{ url: string; noteId: string } | null>(null)
@@ -153,6 +159,59 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
       .catch(() => { if (alive) setThrottle(null) })
     return () => { alive = false }
   }, [selectedCompanyId, types.join(',')])
+
+  useEffect(() => {
+    syncService.config().then((c) => setManifestacaoEnabled(c.manifestacaoEnabled)).catch(() => setManifestacaoEnabled(false))
+  }, [])
+
+  const tipoAgendamento = (activeTab && tabs?.find((t) => t.key === activeTab)?.types[0]) || types[0]
+  const resumoDisponivel = tipoAgendamento === 'nfe_recebida'
+
+  async function abrirAgendamento() {
+    if (!selectedCompanyId || !tipoAgendamento) return
+    setAgendarLoading(true)
+    try {
+      const grupo = await syncService.getGroup(selectedCompanyId, tipoAgendamento)
+      setAgendarGroup(grupo)
+      const modoAtual = grupo.schedule?.enabled ? grupo.schedule.mode : 'completa'
+      setAgendarMode(resumoDisponivel ? modoAtual : 'completa')
+      setAgendarOpen(true)
+    } catch (e: any) {
+      toast.error('Falha ao abrir agendamento', e?.message || String(e))
+    } finally {
+      setAgendarLoading(false)
+    }
+  }
+
+  async function salvarAgendamento() {
+    if (!selectedCompanyId || !tipoAgendamento) return
+    // MANIFESTACAO_ENABLED desligada (padrão): sem diálogo de Ciência e nenhuma transmissão.
+    setAgendarLoading(true)
+    try {
+      const res: any = await syncService.upsertBulk(selectedCompanyId, tipoAgendamento, agendarMode)
+      const n = Number(res?.companies_count ?? agendarGroup?.companiesCount ?? 0)
+      toast.success(`Agendado para ${n} empresas do certificado`)
+      setAgendarOpen(false)
+    } catch (e: any) {
+      toast.error('Falha ao agendar', e?.message || String(e))
+    } finally {
+      setAgendarLoading(false)
+    }
+  }
+
+  async function cancelarAgendamento() {
+    if (!selectedCompanyId || !tipoAgendamento) return
+    setAgendarLoading(true)
+    try {
+      await syncService.cancelBulk(selectedCompanyId, tipoAgendamento)
+      toast.success('Agendamento cancelado')
+      setAgendarOpen(false)
+    } catch (e: any) {
+      toast.error('Falha ao cancelar', e?.message || String(e))
+    } finally {
+      setAgendarLoading(false)
+    }
+  }
 
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [dStatus, setDStatus] = useState(status)
@@ -827,7 +886,13 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
                 </Link>
               )
             })()}
-            <Button variant="secondary" aria-label="Agendamento" title="Em breve" disabled>
+            <Button
+              variant="secondary"
+              aria-label="Agendamento"
+              title="Agendamento de Consultas Diárias"
+              onClick={abrirAgendamento}
+              disabled={!selectedCompanyId || agendarLoading}
+            >
               <Settings className="h-4 w-4" />
             </Button>
           </div>
@@ -852,12 +917,15 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
               <label className="sr-only" htmlFor="qfield">Campo da busca</label>
               <select id="qfield" aria-label="Campo da busca" className={`${selectCls} w-full`}
                 value={qField} onChange={(e) => setQField(e.target.value as FieldKey)}>
-                {(Object.keys(cfg.fieldLabels) as FieldKey[]).map((key) => (
-                  <option key={key} value={key} disabled={key !== 'conteudo'}
-                    title={key !== 'conteudo' ? 'Disponível em breve' : undefined}>
-                    {cfg.fieldLabels[key]}
-                  </option>
-                ))}
+                {(Object.keys(cfg.fieldLabels) as FieldKey[]).map((key) => {
+                  const enabled = key === 'conteudo' || source === 'document_index'
+                  return (
+                    <option key={key} value={key} disabled={!enabled}
+                      title={!enabled ? 'Disponível quando a consulta por índice estiver ativa' : undefined}>
+                      {cfg.fieldLabels[key]}
+                    </option>
+                  )
+                })}
               </select>
             </div>
             <div className="min-w-0 flex-1">
@@ -1177,6 +1245,52 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
               )
             })}
             {tags.length === 0 && <p className="text-xs text-[var(--ink-muted)]">Nenhuma etiqueta cadastrada.</p>}
+          </div>
+        </div>
+      </Modal>
+
+      <Modal open={agendarOpen} onOpenChange={(open) => { if (!open) setAgendarOpen(false) }}
+        title="Agendamento de Consultas Diárias"
+        description="Selecione abaixo quais operações você deseja que o sistema execute automaticamente todos os dias."
+        size="md">
+        <div className="space-y-4">
+          <div className="rounded-md border border-[var(--border)] p-4 text-sm text-[var(--ink-muted)] space-y-3">
+            <p>Consulta Completa (recomendada) significa que o sistema vai atualizar e armazenar as novas notas disponibilizadas pela Secretaria da Fazenda e você não precisará fazer mais nada. Essa é a alternativa mais segura e recomendada para garantir que você esteja em dia com as notas fiscais.</p>
+            <p>Consulta Resumo significa que o sistema vai somente atualizar a lista de notas e trazer informações resumidas sobre elas, mas todos os detalhes (incluindo a visualização da DANFe e o download do PDF) precisarão ser solicitados manualmente.</p>
+          </div>
+
+          <div>
+            <label htmlFor="operacao-agendamento" className="mb-1 block text-sm font-medium">Operação *</label>
+            <select
+              id="operacao-agendamento"
+              className="h-10 w-full rounded-md border border-[var(--input-border)] bg-[var(--input-bg)] px-3 text-sm text-[var(--ink)]"
+              value={agendarMode}
+              onChange={(e) => setAgendarMode(e.target.value as 'completa' | 'resumo')}
+              title={!manifestacaoEnabled && tipoAgendamento === 'nfe_recebida' && agendarMode === 'completa' ? 'Com a manifestação desativada, a Consulta Completa não envia Ciência automática; notas podem ficar como Resumo quando o XML não estiver disponível.' : undefined}
+            >
+              <option value="completa" title={tipoAgendamento === 'nfe_emitida' ? 'Atualizar situação das chaves já importadas, sem descoberta automática.' : undefined}>
+                Consulta Completa
+              </option>
+              <option value="resumo" disabled={!resumoDisponivel} title={!resumoDisponivel ? 'Não se aplica a este tipo' : undefined}>
+                Consulta Resumo
+              </option>
+            </select>
+          </div>
+
+          <div className="flex items-center justify-end gap-3 border-t pt-4">
+            {agendarGroup?.schedule?.enabled && (
+              <button
+                type="button"
+                className="mr-auto text-sm text-[var(--ink-muted)] underline underline-offset-2"
+                onClick={cancelarAgendamento}
+                disabled={agendarLoading}
+              >
+                Cancelar agendamento
+              </button>
+            )}
+            <Button onClick={salvarAgendamento} disabled={agendarLoading}>
+              {agendarGroup?.schedule?.enabled ? 'Atualizar agendamento' : 'Agendar para todas as Empresas do Certificado'}
+            </Button>
           </div>
         </div>
       </Modal>

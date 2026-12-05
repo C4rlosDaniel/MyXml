@@ -548,7 +548,7 @@ def _map_index_row(row: dict) -> dict:
     }
 
 
-def _apply_index_filters(query, *, tipos: list[str], dt_from, dt_to, status_norm: str | None, q_norm: str, date_field_norm: str, serie: str | None = None, origem: str | None = None, valor_min: float | None = None, valor_max: float | None = None):
+def _apply_index_filters(query, *, tipos: list[str], dt_from, dt_to, status_norm: str | None, q_norm: str, date_field_norm: str, serie: str | None = None, origem: str | None = None, valor_min: float | None = None, valor_max: float | None = None, q_field: str = "conteudo"):
     query = query.in_("document_type", tipos)
     if status_norm:
         query = query.eq("situacao", status_norm)
@@ -567,13 +567,22 @@ def _apply_index_filters(query, *, tipos: list[str], dt_from, dt_to, status_norm
         query = query.lte(col, dt_to.isoformat())
     if q_norm:
         digits = re.sub(r"\D", "", q_norm)
-        # Busca conservadora: chave/numero exatos quando aplicavel; caso contrario ilike em search_text.
-        if digits and len(digits) >= 6:
-            # preferir chave/numero/cnpj por contains em search_text
-            query = query.ilike("search_text", f"%{digits.lower()}%")
-        else:
-            term = q_norm.lower().strip()
+        qf = (q_field or "conteudo").strip().lower()
+        if qf == "chave" and digits:
+            query = query.ilike("document_key", f"%{digits}%")
+        elif qf == "numero" and digits:
+            query = query.ilike("numero", f"%{digits}%")
+        elif qf == "nome_cnpj":
+            term = digits if digits else q_norm.lower().strip()
+            # busca em CNPJs/nomes via search_text (conservador, sem coluna dedicada combinada)
             query = query.ilike("search_text", f"%{term}%")
+        else:
+            # conteudo (padrão): chave/numero/cnpj por dígitos; senão texto livre
+            if digits and len(digits) >= 6:
+                query = query.ilike("search_text", f"%{digits.lower()}%")
+            else:
+                term = q_norm.lower().strip()
+                query = query.ilike("search_text", f"%{term}%")
     return query
 
 
@@ -610,6 +619,7 @@ def listar_documentos_query(
     issue_to: str | None = Query(default=None),
     status: str | None = Query(default=None),
     q: str | None = Query(default=None),
+    q_field: str = Query(default="conteudo"),
     date_field: str = Query(default="emitida_em"),
     serie: str | None = Query(default=None),
     origem: str | None = Query(default=None),
@@ -636,6 +646,7 @@ def listar_documentos_query(
     dt_to = _parse_date(issue_to, fim=True)
     status_norm = str(status).strip().lower() if status else None
     q_norm = str(q or "").strip()
+    q_field_norm = str(q_field or "conteudo").strip().lower()
     date_field_norm = "created_at" if str(date_field).strip().lower() == "created_at" else "emitida_em"
 
     # Filtro por tags (mesma lógica do endpoint legado)
@@ -662,7 +673,7 @@ def listar_documentos_query(
     # Para volume maior, migrar para join/RPC.
     base_select = "id,company_id,document_type,source_id,document_key,numero,serie,emitida_em,imported_at,valor,situacao,emitente_cnpj,emitente_nome,destinatario_cnpj,destinatario_nome,storage_path,xml_disponivel,documento_nivel,origem,cfops,eventos_tipos,finalidade"
     qy = client.from_("document_index").select(base_select, count="exact").eq("company_id", company_id)
-    qy = _apply_index_filters(qy, tipos=tipos, dt_from=dt_from, dt_to=dt_to, status_norm=status_norm, q_norm=q_norm, date_field_norm=date_field_norm, serie=serie, origem=origem, valor_min=valor_min, valor_max=valor_max)
+    qy = _apply_index_filters(qy, tipos=tipos, dt_from=dt_from, dt_to=dt_to, status_norm=status_norm, q_norm=q_norm, date_field_norm=date_field_norm, serie=serie, origem=origem, valor_min=valor_min, valor_max=valor_max, q_field=q_field_norm)
 
     col = "created_at" if date_field_norm == "created_at" else "emitida_em"
     desc = sort != "issue_asc"
@@ -686,7 +697,7 @@ def listar_documentos_query(
             while off < total and off < 50000:
                 vr = _apply_index_filters(
                     client.from_("document_index").select("valor").eq("company_id", company_id),
-                    tipos=tipos, dt_from=dt_from, dt_to=dt_to, status_norm=status_norm, q_norm=q_norm, date_field_norm=date_field_norm, serie=serie, origem=origem, valor_min=valor_min, valor_max=valor_max,
+                    tipos=tipos, dt_from=dt_from, dt_to=dt_to, status_norm=status_norm, q_norm=q_norm, date_field_norm=date_field_norm, serie=serie, origem=origem, valor_min=valor_min, valor_max=valor_max, q_field=q_field_norm,
                 ).range(off, off + chunk - 1).execute()
                 part = vr.data or []
                 if not part:

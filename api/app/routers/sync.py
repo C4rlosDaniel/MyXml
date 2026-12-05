@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.config import settings
@@ -107,3 +109,150 @@ def list_jobs(company_id: str = Query(..., min_length=1), user: dict = Depends(g
         .data or []
     )
     return {"items": rows}
+
+
+def _horario_automatico(indice: int) -> str:
+    # Horário automático, escalonado (janela livre); o throttle real decide a liberação.
+    base = datetime(2000, 1, 1, 3, 0, tzinfo=timezone.utc) + timedelta(minutes=10 * indice)
+    return base.strftime('%H:%M:%S')
+
+
+def _empresas_mesmo_certificado(company_id: str, user: dict, client) -> list[str]:
+    cert = (
+        client.from_('company_certificates')
+        .select('fingerprint_sha256')
+        .eq('company_id', company_id)
+        .maybe_single()
+        .execute()
+        .data
+    )
+    ids_permitidos = allowed_company_ids(user, client)
+    fingerprint = (cert or {}).get('fingerprint_sha256')
+    if fingerprint:
+        rows = (
+            client.from_('company_certificates')
+            .select('company_id')
+            .eq('fingerprint_sha256', fingerprint)
+            .execute()
+            .data or []
+        )
+        empresas = [str(r['company_id']) for r in rows if r.get('company_id')]
+    else:
+        # Sem fingerprint (legado): agenda somente a empresa selecionada.
+        empresas = [company_id]
+    if ids_permitidos is not None:
+        empresas = [e for e in empresas if e in ids_permitidos]
+    # inclui a empresa selecionada se acessível
+    if company_id not in empresas and (ids_permitidos is None or company_id in ids_permitidos):
+        empresas.insert(0, company_id)
+    return list(dict.fromkeys(empresas))
+
+
+@router.get('/schedules/group')
+def get_schedule_group(
+    company_id: str = Query(..., min_length=1),
+    document_type: str = Query(..., min_length=1),
+    user: dict = Depends(get_current_user),
+) -> dict:
+    _guard()
+    client = get_supabase_admin()
+    _acesso_empresa(company_id, user, client)
+    if document_type not in DOC_TYPES:
+        raise HTTPException(status_code=422, detail='Tipo de documento inválido.')
+    empresas = _empresas_mesmo_certificado(company_id, user, client)
+    rows = (
+        client.from_('document_sync_schedules')
+        .select('*')
+        .eq('document_type', document_type)
+        .in_('company_id', empresas)
+        .execute()
+        .data or []
+    )
+    atual = next((r for r in rows if str(r.get('company_id')) == company_id), None)
+    return {
+        'company_id': company_id,
+        'document_type': document_type,
+        'companies_count': len(empresas),
+        'schedule': atual,
+        'enabled_count': sum(1 for r in rows if r.get('enabled')),
+    }
+
+
+@router.post('/schedules/bulk')
+def upsert_schedule_bulk(payload: dict, user: dict = Depends(get_current_user)) -> dict:
+    _guard()
+    client = get_supabase_admin()
+    company_id = str(payload.get('company_id') or '').strip()
+    if not company_id:
+        raise HTTPException(status_code=422, detail='Empresa não informada.')
+    _acesso_empresa(company_id, user, client)
+    doc_type = str(payload.get('document_type') or '').strip()
+    if doc_type not in DOC_TYPES:
+        raise HTTPException(status_code=422, detail='Tipo de documento inválido.')
+    mode = str(payload.get('mode') or 'completa').strip()
+    if mode not in {'completa', 'resumo'}:
+        raise HTTPException(status_code=422, detail='Modo inválido.')
+    if doc_type in {'nfce', 'nfse'} and mode == 'resumo':
+        raise HTTPException(status_code=422, detail='Consulta Resumo não se aplica a este tipo.')
+    if mode == 'completa' and doc_type == 'nfe_recebida' and settings.manifestacao_enabled:
+        # Manifestação só com MANIFESTACAO_ENABLED ativa; consentimento deve ser registrado pelo fluxo próprio.
+        consent = payload.get('manifestacao_consent')
+        if not consent or not consent.get('accepted'):
+            raise HTTPException(status_code=422, detail='Consentimento obrigatório para Ciência automática.')
+
+    empresas = _empresas_mesmo_certificado(company_id, user, client)
+    salvos = []
+    for idx, emp in enumerate(empresas):
+        existente = (
+            client.from_('document_sync_schedules')
+            .select('id')
+            .eq('company_id', emp)
+            .eq('document_type', doc_type)
+            .limit(1)
+            .execute()
+            .data or []
+        )
+        row = {
+            'company_id': emp,
+            'owner_user_id': user.get('id'),
+            'scope': 'company',
+            'document_type': doc_type,
+            'mode': mode,
+            'enabled': True,
+            'run_at_time': _horario_automatico(idx),
+            'timezone': 'America/Sao_Paulo',
+            'pause_reason': None,
+        }
+        if existente:
+            res = client.from_('document_sync_schedules').update(row).eq('id', existente[0]['id']).execute()
+        else:
+            res = client.from_('document_sync_schedules').insert(row).execute()
+        if res.data:
+            salvos.extend(res.data)
+    return {'items': salvos, 'companies_count': len(empresas)}
+
+
+@router.delete('/schedules/bulk')
+def cancel_schedule_bulk(
+    company_id: str = Query(..., min_length=1),
+    document_type: str = Query(..., min_length=1),
+    user: dict = Depends(get_current_user),
+) -> dict:
+    _guard()
+    client = get_supabase_admin()
+    _acesso_empresa(company_id, user, client)
+    if document_type not in DOC_TYPES:
+        raise HTTPException(status_code=422, detail='Tipo de documento inválido.')
+    empresas = _empresas_mesmo_certificado(company_id, user, client)
+    # cancelar = desabilitar (mantém histórico)
+    client.from_('document_sync_schedules').update({'enabled': False, 'pause_reason': 'Cancelado pelo usuário'}).eq('document_type', document_type).in_('company_id', empresas).execute()
+    return {'ok': True, 'companies_count': len(empresas)}
+
+
+@router.get('/config')
+def sync_config() -> dict:
+    return {
+        'manifestacao_enabled': settings.manifestacao_enabled,
+        'auto_sync_enabled': settings.auto_sync_enabled,
+        'sefaz_throttle_enabled': settings.sefaz_throttle_enabled,
+    }
