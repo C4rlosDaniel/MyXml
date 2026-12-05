@@ -14,7 +14,7 @@ from fastapi.responses import Response
 from app.config import settings
 from app.schemas.license import MessageOut
 from app.security import get_current_user
-from app.services import nfe_runner
+from app.services import nfe_runner, sefaz_throttle
 from app.services.access import allowed_company_ids
 from app.services.supabase_client import get_supabase_admin, maybe_data
 
@@ -42,6 +42,16 @@ def _acesso(empresa: str, user: dict, client) -> None:
 @router.get("/config")
 def config_nfe(_user: dict = Depends(get_current_user)) -> dict:
     return {"habilitado": settings.nfe_enabled, "ambiente": settings.nfe_env}
+
+
+@router.get("/throttle")
+def consultar_throttle(
+    company_id: str = Query(..., min_length=1),
+    user: dict = Depends(get_current_user),
+) -> dict:
+    """Estado do throttle da NF-e recebida (para o botão 'Consulta completa')."""
+    _acesso(company_id, user, get_supabase_admin())
+    return sefaz_throttle.estado(company_id, "nfe_recebida")
 
 
 @router.get("/notes")
@@ -111,6 +121,12 @@ def iniciar_busca(
         raise HTTPException(status_code=422, detail="Empresa não informada.")
     _acesso(empresa, user, client)
 
+    # Entrada única: nenhuma consulta manual passa sem o throttle da SEFAZ.
+    try:
+        sefaz_throttle.check(empresa, "nfe_recebida")
+    except sefaz_throttle.ThrottleBlocked as bloqueio:
+        raise HTTPException(status_code=423, detail=str(bloqueio)) from bloqueio
+
     nfe_runner.marcar_interrompidas(empresa)
     em_andamento = (
         client.from_("nfe_download_runs")
@@ -145,6 +161,7 @@ def iniciar_busca(
     }).execute()
     if not job.data:
         raise HTTPException(status_code=400, detail="Não foi possível iniciar a busca.")
+    sefaz_throttle.reserve(empresa, "nfe_recebida")
     background_tasks.add_task(nfe_runner.executar, str(job.data[0]["id"]))
     return job.data[0]
 

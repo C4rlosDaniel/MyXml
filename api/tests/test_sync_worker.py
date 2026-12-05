@@ -1,0 +1,172 @@
+"""Worker da fila de sincronização — testes com Supabase e runners simulados."""
+
+from __future__ import annotations
+
+import pytest
+
+from app.config import settings
+from app.services import sefaz_throttle
+from app.workers import sync_worker
+
+
+class FakeResponse:
+    def __init__(self, data):
+        self.data = data
+
+
+class FakeQuery:
+    def __init__(self, tabela: str, linhas: dict):
+        self.tabela = tabela
+        self.linhas = linhas
+        self.filtros: dict[str, object] = {}
+        self.operacao = ""
+        self.payload: dict | None = None
+        self.limite: int | None = None
+
+    def select(self, _colunas: str = "*"):
+        self.operacao = "select"
+        return self
+
+    def insert(self, payload: dict):
+        self.operacao = "insert"
+        self.payload = payload
+        return self
+
+    def upsert(self, payload: dict, on_conflict=None, **_kwargs):
+        self.operacao = "upsert"
+        self.payload = payload
+        self.on_conflict = on_conflict
+        return self
+
+    def update(self, payload: dict):
+        self.operacao = "update"
+        self.payload = payload
+        return self
+
+    def eq(self, coluna: str, valor):
+        self.filtros[coluna] = valor
+        return self
+
+    def order(self, _coluna: str, desc: bool = False):
+        return self
+
+    def maybe_single(self):
+        return self
+
+    def limit(self, n: int):
+        self.limite = n
+        return self
+
+    def execute(self) -> FakeResponse:
+        registros = self.linhas.setdefault(self.tabela, [])
+        if self.operacao == "insert":
+            item = dict(self.payload)
+            item.setdefault("id", f"new-{len(registros) + 1}")
+            registros.append(item)
+            return FakeResponse([dict(item)])
+        if self.operacao == "upsert":
+            payload = dict(self.payload)
+            if self.on_conflict:
+                chaves = [c.strip() for c in str(self.on_conflict).split(",")]
+                for item in registros:
+                    if all(item.get(k) == payload.get(k) for k in chaves):
+                        item.update(payload)
+                        return FakeResponse([dict(item)])
+            item = dict(payload)
+            item.setdefault("id", f"new-{len(registros) + 1}")
+            registros.append(item)
+            return FakeResponse([dict(item)])
+        if self.operacao == "update":
+            atualizados = []
+            for item in registros:
+                if all(item.get(k) == v for k, v in self.filtros.items()):
+                    item.update(self.payload)
+                    atualizados.append(dict(item))
+            return FakeResponse(atualizados)
+        encontrados = [
+            item for item in registros
+            if all(item.get(k) == v for k, v in self.filtros.items())
+        ]
+        if self.limite is not None:
+            encontrados = encontrados[: self.limite]
+        return FakeResponse([dict(i) for i in encontrados])
+
+
+class FakeClient:
+    def __init__(self):
+        self.linhas: dict[str, list[dict]] = {}
+
+    def from_(self, tabela: str) -> FakeQuery:
+        return FakeQuery(tabela, self.linhas)
+
+
+@pytest.fixture
+def client():
+    return FakeClient()
+
+
+def _job(cliente: FakeClient, **campos) -> dict:
+    job = {
+        "id": "job-1",
+        "company_id": "co-1",
+        "document_type": "nfe_recebida",
+        "status": "queued",
+        "attempts": 0,
+        "created_at": "2026-12-05T12:00:00+00:00",
+        "requested_by": "user-1",
+    }
+    job.update(campos)
+    cliente.linhas.setdefault("document_sync_jobs", []).append(job)
+    return job
+
+
+def test_worker_desligado_nao_processa(client, monkeypatch):
+    monkeypatch.setattr(settings, "auto_sync_enabled", False)
+    _job(client)
+    assert sync_worker.executar_lote(client=client) == 0
+    assert client.linhas["document_sync_jobs"][0]["status"] == "queued"
+
+
+def test_job_bloqueado_pelo_throttle_nao_e_pegado(client, monkeypatch):
+    monkeypatch.setattr(settings, "auto_sync_enabled", True)
+    _job(client)
+
+    def bloquear(*_args, **_kwargs):
+        raise sefaz_throttle.ThrottleBlocked(
+            __import__("datetime").datetime.now(__import__("datetime").timezone.utc),
+            "137",
+        )
+
+    monkeypatch.setattr(sefaz_throttle, "check", bloquear)
+    assert sync_worker.claim_job(client) is None
+    assert client.linhas["document_sync_jobs"][0]["status"] == "queued"
+
+
+def test_update_condicional_impede_segunda_claims(client):
+    _job(client)
+    primeiro = sync_worker.claim_job(client)
+    assert primeiro is not None
+    assert sync_worker.claim_job(client) is None
+
+
+def test_tipo_nao_suportado_e_marcado_como_falha(client, monkeypatch):
+    monkeypatch.setattr(settings, "auto_sync_enabled", True)
+    _job(client, document_type="nfse")
+    assert sync_worker.executar_lote(client=client) == 1
+    job = client.linhas["document_sync_jobs"][0]
+    assert job["status"] == "failed"
+    assert "ainda não executa" in job["error_message"]
+
+
+def test_estado_do_throttle_sobrevive_a_nova_instancia_do_worker(client, monkeypatch):
+    monkeypatch.setattr(settings, "sefaz_throttle_enabled", True)
+    sefaz_throttle.registrar_resposta(
+        "co-1", "nfe_recebida", "137",
+        agora=__import__("datetime").datetime(2026, 12, 5, 12, 0, tzinfo=__import__("datetime").timezone.utc),
+        jitter_segundos=0,
+        client=client,
+    )
+    # "Novo worker" recebe o mesmo cliente de banco: o estado vem do banco, não da memória.
+    novo_estado = sefaz_throttle.estado("co-1", "nfe_recebida", client)
+    assert novo_estado["ultimo_cstat"] == "137"
+    assert novo_estado["liberado_as"]

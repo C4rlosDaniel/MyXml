@@ -33,6 +33,16 @@ export interface NfeJob {
   nsuFim: number
 }
 
+export interface NfeThrottleState {
+  liberadoEm: string | null
+  liberadoAs: string | null
+  bloqueado: boolean
+  ultimoCstat: string | null
+  consecutive656: number
+  motivo: string | null
+  pausado: boolean
+}
+
 type NfeRow = Record<string, unknown>
 
 function mapNote(row: NfeRow): NfeNote {
@@ -80,6 +90,22 @@ export const nfeService = {
   async config(): Promise<{ habilitado: boolean; ambiente: string }> {
     if (!isApiConfigured) return { habilitado: false, ambiente: 'homologacao' }
     return apiRequest('/nfe/config')
+  },
+
+  async throttle(companyId: string): Promise<NfeThrottleState> {
+    if (!isApiConfigured || !companyId) {
+      return { liberadoEm: null, liberadoAs: null, bloqueado: false, ultimoCstat: null, consecutive656: 0, motivo: null, pausado: false }
+    }
+    const r = await apiRequest<Record<string, unknown>>(`/nfe/throttle?company_id=${encodeURIComponent(companyId)}`)
+    return {
+      liberadoEm: (r.liberado_em as string | null) ?? null,
+      liberadoAs: (r.liberado_as as string | null) ?? null,
+      bloqueado: Boolean(r.bloqueado),
+      ultimoCstat: (r.ultimo_cstat as string | null) ?? null,
+      consecutive656: Number(r.consecutive_656 ?? 0),
+      motivo: (r.motivo as string | null) ?? null,
+      pausado: Boolean(r.pausado),
+    }
   },
 
   async list(companyId?: string): Promise<NfeNote[]> {
