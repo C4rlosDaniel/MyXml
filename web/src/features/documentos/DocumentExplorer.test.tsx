@@ -153,7 +153,9 @@ describe('DocumentExplorer — pacote (a)', () => {
     await screen.findAllByText('1000 / 1')
     expect(screen.getAllByText('1001 / 1').length).toBeGreaterThan(0)
     expect(screen.getByTestId('url').textContent).toContain('q_field=numero')
+    expect(listQueryMock).toHaveBeenCalledWith(expect.objectContaining({ qField: 'numero' }))
     expect(screen.getByRole('option', { name: 'Número' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Valor' })).toBeDisabled()
   })
 
   it('breadcrumb das telas de consulta nunca cai em Página', () => {
