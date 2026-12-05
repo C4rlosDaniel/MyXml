@@ -66,6 +66,10 @@ export function NotesPage() {
   const [newTagName, setNewTagName] = useState('')
   const [newTagColor, setNewTagColor] = useState('#F26522')
   const [bulkTagId, setBulkTagId] = useState('')
+  const [zipping, setZipping] = useState(false)
+  const [tagBusy, setTagBusy] = useState(false)
+  const [downloadingId, setDownloadingId] = useState<string | null>(null)
+  const [danfeLoadingId, setDanfeLoadingId] = useState<string | null>(null)
 
   const carregarTags = () => {
     if (!selectedCompanyId) { setTags([]); return }
@@ -135,6 +139,7 @@ export function NotesPage() {
   }
 
   const baixarXml = async (row: DocumentItem) => {
+    setDownloadingId(row.id)
     try {
       if (row.documentType === 'nfce') await notesService.downloadXml(row.id)
       else if (row.documentType === 'nfe_emitida') await nfeEmitidasService.downloadXml(row.id)
@@ -143,7 +148,17 @@ export function NotesPage() {
       success('XML baixado!', 'Enviado para a pasta Downloads.')
     } catch (err) {
       showError('Não foi possível baixar o XML', err instanceof Error ? err.message : undefined)
-    }
+    } finally { setDownloadingId(null) }
+  }
+
+  const abrirDanfe = async (row: DocumentItem) => {
+    if (row.documentType !== 'nfe_emitida') { info('DANFE disponível apenas para NF-e emitida nesta fase.'); return }
+    setDanfeLoadingId(row.id)
+    try {
+      await nfeEmitidasService.openDanfe(row.id)
+    } catch (err) {
+      showError('Não foi possível abrir o DANFE', err instanceof Error ? err.message : undefined)
+    } finally { setDanfeLoadingId(null) }
   }
 
   const criarTag = async () => {
@@ -178,18 +193,24 @@ export function NotesPage() {
   }
 
   const baixarZipSelecionados = async () => {
-    if (!selectedCompanyId || selectedRows.size === 0) return
+    if (!selectedCompanyId) { showError('Selecione uma empresa.'); return }
+    if (selectedRows.size === 0) { info('Selecione ao menos uma nota para baixar o ZIP.'); return }
     const selectedItems = items.filter((it) => selectedRows.has(rowKey(it)))
-    if (selectedItems.length > 250) { showError('Selecione no máximo 250 notas para gerar o ZIP.'); return }
+    if (selectedItems.length > 250) { showError('Limite excedido', 'Selecione no máximo 250 notas por ZIP.'); return }
+    setZipping(true)
     try {
       await documentsService.downloadZip(selectedCompanyId, selectedItems.map((it) => ({ document_type: it.documentType, document_key: it.chave })))
-      success('ZIP gerado!', 'Os XMLs disponíveis foram baixados.')
+      success('ZIP gerado!', 'Os XMLs disponíveis foram enviados para a pasta Downloads.')
     } catch (err) { showError('Não foi possível gerar o ZIP', err instanceof Error ? err.message : undefined) }
+    finally { setZipping(false) }
   }
 
   const aplicarLote = async (action: 'apply' | 'remove') => {
-    if (!selectedCompanyId || !bulkTagId || selectedRows.size === 0) return
+    if (!selectedCompanyId) { showError('Selecione uma empresa.'); return }
+    if (selectedRows.size === 0) { info('Selecione ao menos uma nota.'); return }
+    if (!bulkTagId) { info('Escolha uma etiqueta para aplicar/remover.'); return }
     const selectedItems = items.filter((it) => selectedRows.has(rowKey(it)))
+    setTagBusy(true)
     try {
       await tagsService.bulk(
         selectedCompanyId,
@@ -201,6 +222,7 @@ export function NotesPage() {
       setSelectedRows(new Set())
       void carregar()
     } catch (err) { showError('Falha na ação em lote', err instanceof Error ? err.message : undefined) }
+    finally { setTagBusy(false) }
   }
 
   const columns: Column<DocumentItem>[] = [
@@ -241,8 +263,11 @@ export function NotesPage() {
     {
       key: 'acoes', header: '', render: (row) => (
         <div className="flex flex-wrap gap-1">
-          <Button variant="ghost" size="sm" onClick={() => setTagModalDoc(row)} aria-label="Etiquetas"><TagIcon className="h-4 w-4" /></Button>
-          <Button variant="ghost" size="sm" onClick={() => void baixarXml(row)} aria-label="Baixar XML"><Download className="h-4 w-4" /></Button>
+          <Button variant="ghost" size="sm" onClick={() => setTagModalDoc(row)} aria-label="Etiquetas" title="Etiquetas"><TagIcon className="h-4 w-4" /></Button>
+          {row.documentType === 'nfe_emitida' && (
+            <Button variant="ghost" size="sm" loading={danfeLoadingId === row.id} onClick={() => void abrirDanfe(row)} aria-label="Abrir DANFE">DANFE</Button>
+          )}
+          <Button variant="ghost" size="sm" loading={downloadingId === row.id} onClick={() => void baixarXml(row)} aria-label="Baixar XML" title="Baixar XML"><Download className="h-4 w-4" /></Button>
         </div>
       )
     },
@@ -300,10 +325,10 @@ export function NotesPage() {
                 <option value="">Escolha a etiqueta</option>
                 {tags.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
               </select>
-              <Button size="sm" variant="secondary" disabled={!bulkTagId} onClick={() => void aplicarLote('apply')}>Aplicar etiqueta</Button>
-              <Button size="sm" variant="ghost" disabled={!bulkTagId} onClick={() => void aplicarLote('remove')}>Remover etiqueta</Button>
-              <Button size="sm" variant="secondary" onClick={() => void baixarZipSelecionados()}>Baixar XMLs (ZIP)</Button>
-              <Button size="sm" variant="ghost" onClick={() => setSelectedRows(new Set())}>Limpar seleção</Button>
+              <Button size="sm" variant="secondary" loading={tagBusy} disabled={!bulkTagId || selectedRows.size===0} onClick={() => void aplicarLote('apply')}>Aplicar etiqueta</Button>
+              <Button size="sm" variant="ghost" loading={tagBusy} disabled={!bulkTagId || selectedRows.size===0} onClick={() => void aplicarLote('remove')}>Remover etiqueta</Button>
+              <Button size="sm" variant="secondary" loading={zipping} loadingText="Gerando ZIP..." disabled={selectedRows.size===0} onClick={() => void baixarZipSelecionados()}>Baixar XMLs (ZIP)</Button>
+              <Button size="sm" variant="ghost" disabled={zipping || tagBusy} onClick={() => setSelectedRows(new Set())}>Limpar seleção</Button>
             </div>
           </div>
         )}
