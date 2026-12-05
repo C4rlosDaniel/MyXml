@@ -119,8 +119,19 @@ export function AppShell() {
         label: 'Fiscal',
         items: [
           {
+            to: '/documentos/nfe',
+            label: 'Consulta',
+            icon: Search,
+            children: [
+              { to: '/documentos/nfe', label: 'NF-e (Recebidas/Emitidas)', icon: FileText },
+              { to: '/documentos/nfce', label: 'NFC-e', icon: FileText },
+              { to: '/documentos/nfse', label: 'NFS-e', icon: Receipt },
+              { to: '/notas', label: 'Busca global', icon: Search },
+            ],
+          },
+          {
             to: '/baixar',
-            label: 'Baixar notas',
+            label: 'Baixar notas (execução)',
             icon: Download,
             children: [
               { to: '/baixar', label: 'NFC-e', icon: Download, end: true },
@@ -129,10 +140,6 @@ export function AppShell() {
               { to: '/nfse', label: 'NFS-e', icon: Receipt },
             ],
           },
-          { to: '/documentos/nfe', label: 'NF-e (consulta)', icon: FileText },
-          { to: '/documentos/nfce', label: 'NFC-e (consulta)', icon: FileText },
-          { to: '/documentos/nfse', label: 'NFS-e (consulta)', icon: FileText },
-          { to: '/notas', label: 'Busca global', icon: FileText },
           { to: '/sped', label: 'SPED Fiscal', icon: FileSpreadsheet },
           { to: '/historico', label: 'Histórico de Ações', icon: History },
         ],
