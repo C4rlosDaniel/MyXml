@@ -123,7 +123,7 @@ export function AppShell() {
             label: 'Consulta',
             icon: Search,
             children: [
-              { to: '/documentos/nfe', label: 'NF-e (Recebidas/Emitidas)', icon: FileText },
+              { to: '/documentos/nfe', label: 'NF-e', icon: FileText },
               { to: '/documentos/nfce', label: 'NFC-e', icon: FileText },
               { to: '/documentos/nfse', label: 'NFS-e', icon: Receipt },
               { to: '/notas', label: 'Busca global', icon: Search },
@@ -131,7 +131,7 @@ export function AppShell() {
           },
           {
             to: '/baixar',
-            label: 'Baixar notas (execução)',
+            label: 'Baixar notas',
             icon: Download,
             children: [
               { to: '/baixar', label: 'NFC-e', icon: Download, end: true },
