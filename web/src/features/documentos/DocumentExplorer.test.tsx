@@ -13,6 +13,10 @@ const {
   toastInfo,
   updateTagMock,
   openDanfeMock,
+  getDanfeUrlMock,
+  downloadDanfeMock,
+  tagsListMock,
+  bulkTagMock,
 } = vi.hoisted(() => ({
   listMock: vi.fn(),
   listQueryMock: vi.fn(),
@@ -21,6 +25,10 @@ const {
   toastInfo: vi.fn(),
   updateTagMock: vi.fn(),
   openDanfeMock: vi.fn().mockResolvedValue(undefined),
+  getDanfeUrlMock: vi.fn().mockResolvedValue({ url: 'blob:dante', revoke: vi.fn() }),
+  downloadDanfeMock: vi.fn().mockResolvedValue(undefined),
+  tagsListMock: vi.fn(),
+  bulkTagMock: vi.fn().mockResolvedValue(undefined),
 }))
 
 vi.mock('@/features/empresas/CompanyProvider', () => ({
@@ -52,21 +60,20 @@ vi.mock('@/services/documents.service', () => ({
 vi.mock('@/services/nfeEmitidas.service', () => ({
   nfeEmitidasService: {
     openDanfe: openDanfeMock,
-    downloadDanfe: vi.fn(),
+    getDanfeBlobUrl: getDanfeUrlMock,
+    downloadDanfe: downloadDanfeMock,
   },
 }))
 
 vi.mock('@/services/tags.service', () => ({
   tagsService: {
-    list: vi.fn().mockResolvedValue([
-      { id: 'et-1', companyId: 'co-1', name: 'et-1', color: '#3b82f6', createdAt: '' },
-    ] satisfies Tag[]),
+    list: tagsListMock,
     create: vi.fn().mockResolvedValue({ id: 'et-2', name: 'nova', color: '#3b82f6' }),
     update: updateTagMock,
     remove: vi.fn().mockResolvedValue(undefined),
     apply: vi.fn().mockResolvedValue(undefined),
     unapply: vi.fn().mockResolvedValue(undefined),
-    bulk: vi.fn().mockResolvedValue(undefined),
+    bulk: bulkTagMock,
   },
 }))
 
@@ -115,6 +122,9 @@ beforeEach(() => {
   vi.clearAllMocks()
   listQueryMock.mockRejectedValue(new Error('index off'))
   listMock.mockResolvedValue({ items: [doc('1000', 100), doc('1001', 200)], total: 2, page: 1, pageSize: 15, valorTotal: null, source: 'legacy' })
+  tagsListMock.mockResolvedValue([
+    { id: 'et-1', companyId: 'co-1', name: 'et-1', color: '#3b82f6', createdAt: '' },
+  ] satisfies Tag[])
   updateTagMock.mockResolvedValue({ id: 'et-1', name: 'renomeada', color: '#22c55e' })
 })
 
@@ -132,8 +142,9 @@ describe('DocumentExplorer — pacote (a)', () => {
   it('esconde o valor total quando o servidor não fornece valor_total', async () => {
     renderExplorer()
     await screen.findAllByText('1000 / 1')
-    expect(screen.getByTestId('valor-total')).toHaveTextContent('indisponível nesta visão')
+    expect(screen.getByTestId('valor-total')).toHaveTextContent('2 notas')
     expect(screen.getByTestId('valor-total')).not.toHaveTextContent('R$')
+    expect(screen.getByTestId('valor-total')).not.toHaveTextContent('indisponível')
   })
 
   it('mostra o valor total somente quando vem do servidor', async () => {
@@ -249,7 +260,33 @@ describe('DocumentExplorer — pacote (a)', () => {
     const danfe = within(dialog).getByRole('button', { name: /DANFE/i })
     expect(danfe).toBeEnabled()
     await userEvent.click(danfe)
-    await waitFor(() => expect(openDanfeMock).toHaveBeenCalledWith('2000'))
+    await waitFor(() => expect(getDanfeUrlMock).toHaveBeenCalledWith('2000'))
+    expect(await screen.findByTitle('DANFE')).toBeInTheDocument()
+  })
+
+  it('sem etiquetas criadas, o menu mostra apenas Gerenciar etiquetas', async () => {
+    tagsListMock.mockResolvedValue([])
+    renderExplorer()
+    await screen.findAllByText('1000 / 1')
+    await userEvent.click(screen.getAllByRole('checkbox', { name: 'Selecionar 1000' })[0])
+    await userEvent.click(screen.getByRole('button', { name: /Etiquetas/i }))
+    expect(await screen.findByRole('menuitem', { name: 'Gerenciar etiquetas' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Aplicar etiqueta' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Remover etiqueta' })).not.toBeInTheDocument()
+  })
+
+  it('Aplicar/Remover etiqueta só aparecem depois que uma etiqueta é selecionada', async () => {
+    renderExplorer()
+    await screen.findAllByText('1000 / 1')
+    await userEvent.click(screen.getAllByRole('checkbox', { name: 'Selecionar 1000' })[0])
+    await userEvent.click(screen.getByRole('button', { name: /Etiquetas/i }))
+    expect(await screen.findByRole('menuitemradio', { name: 'et-1' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Aplicar etiqueta' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('menuitemradio', { name: 'et-1' }))
+    expect(await screen.findByRole('menuitem', { name: 'Aplicar etiqueta' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Remover etiqueta' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Aplicar etiqueta' }))
+    await waitFor(() => expect(bulkTagMock).toHaveBeenCalledWith('co-1', expect.any(Array), ['et-1'], 'apply'))
   })
 
   it('erro de carregamento mostra botão Tentar novamente', async () => {

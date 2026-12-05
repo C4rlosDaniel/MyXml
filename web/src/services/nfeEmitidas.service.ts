@@ -104,8 +104,8 @@ export const nfeEmitidasService = {
     return apiRequest(`/nfe/emitidas/notes/${noteId}/check`)
   },
 
-  async openDanfe(noteId: string): Promise<void> {
-    // abre inline em nova aba via blob autenticado
+  /** Busca o PDF autenticado e devolve uma URL de blob para visualização inline. */
+  async getDanfeBlobUrl(noteId: string): Promise<{ url: string; revoke: () => void }> {
     const { apiBaseUrl, isMockMode } = await import('./config')
     const { supabase } = await import('./supabase')
     const headers: Record<string, string> = {}
@@ -120,8 +120,21 @@ export const nfeEmitidasService = {
       throw new Error((body && (body.detail || body.message)) || 'Não foi possível abrir o DANFE.')
     }
     const url = URL.createObjectURL(await resp.blob())
-    window.open(url, '_blank', 'noopener,noreferrer')
-    setTimeout(() => URL.revokeObjectURL(url), 60_000)
+    return { url, revoke: () => URL.revokeObjectURL(url) }
+  },
+
+  async openDanfe(noteId: string): Promise<void> {
+    // Abre a aba ainda no gesto do usuário para não ser bloqueada pelo navegador.
+    const win = window.open('', '_blank', 'noopener,noreferrer')
+    if (!win) throw new Error('Permita pop-ups para abrir o DANFE.')
+    try {
+      const { url } = await this.getDanfeBlobUrl(noteId)
+      win.location.href = url
+      setTimeout(() => URL.revokeObjectURL(url), 60_000)
+    } catch (error) {
+      win.close()
+      throw error
+    }
   },
 }
 

@@ -133,6 +133,11 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   const [lastSync, setLastSync] = useState<string | null>(null)
   const [selected, setSelected] = useState<Record<string, boolean>>({})
   const [detailItem, setDetailItem] = useState<DocumentItem | null>(null)
+  const [danfePreview, setDanfePreview] = useState<{ url: string; noteId: string } | null>(null)
+
+  useEffect(() => () => {
+    if (danfePreview) URL.revokeObjectURL(danfePreview.url)
+  }, [danfePreview])
 
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [dStatus, setDStatus] = useState(status)
@@ -150,6 +155,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   const [dTags, setDTags] = useState<string[]>(tagFilter)
 
   const [tags, setTags] = useState<Tag[]>([])
+  const [tagMenuOpen, setTagMenuOpen] = useState(false)
   const [bulkTagId, setBulkTagId] = useState('')
   const [tagManagerOpen, setTagManagerOpen] = useState(false)
   const [newTagName, setNewTagName] = useState('')
@@ -240,6 +246,10 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
     tagsService.list(selectedCompanyId).then(setTags).catch(() => setTags([]))
   }, [selectedCompanyId])
 
+  useEffect(() => {
+    if (bulkTagId && !tags.some((t) => t.id === bulkTagId)) setBulkTagId('')
+  }, [bulkTagId, tags])
+
   const load = async () => {
     if (!selectedCompanyId) return
     setLoading(true)
@@ -321,6 +331,15 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
       toast.success('ZIP gerado', `${selectedItems.length} item(ns).`)
     } catch (e: unknown) {
       toast.error('Falha ao gerar ZIP', e instanceof Error ? e.message : 'Tente novamente.')
+    }
+  }
+
+  async function previewDanfe(noteId: string) {
+    try {
+      const { url } = await nfeEmitidasService.getDanfeBlobUrl(noteId)
+      setDanfePreview({ url, noteId })
+    } catch (e: unknown) {
+      toast.error('Falha ao abrir DANFE', e instanceof Error ? e.message : 'Tente novamente.')
     }
   }
 
@@ -848,7 +867,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
               {hasServerTotal ? (
                 <>Valor total das {total} notas: {money(valorTotal!)}</>
               ) : (
-                <span title="A soma server-side só está disponível com a consulta indexada.">{total} notas · Valor total: indisponível nesta visão</span>
+                <>{total} notas</>
               )}
             </div>
           </div>
@@ -898,7 +917,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
               </DropdownMenu.Portal>
             </DropdownMenu.Root>
 
-            <DropdownMenu.Root>
+            <DropdownMenu.Root open={tagMenuOpen} onOpenChange={setTagMenuOpen}>
               <DropdownMenu.Trigger asChild>
                 <Button variant="secondary" disabled={!canExport} title={canExport ? 'Etiquetas' : 'Selecione ao menos 1 documento'}>
                   Etiquetas <ChevronDown className="ml-1 h-4 w-4" />
@@ -906,21 +925,34 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
               </DropdownMenu.Trigger>
               <DropdownMenu.Portal>
                 <DropdownMenu.Content align="start" sideOffset={6} className="surface-raised z-40 w-64 p-2 shadow">
-                  <DropdownMenu.Label className="px-2 py-1 text-xs text-[var(--ink-muted)]">Aplicar às selecionadas</DropdownMenu.Label>
-                  <DropdownMenu.RadioGroup value={bulkTagId} onValueChange={setBulkTagId}>
-                    {tags.map((t) => (
-                      <DropdownMenu.RadioItem key={t.id} value={t.id}
-                        className="flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-hover">
-                        <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: t.color || '#64748b' }} />
-                        {t.name}
-                      </DropdownMenu.RadioItem>
-                    ))}
-                  </DropdownMenu.RadioGroup>
-                  <DropdownMenu.Separator className="my-1 h-px bg-line" />
-                  <DropdownMenu.Item disabled={!bulkTagId} onSelect={() => void bulkTag('apply')}
-                    className="cursor-pointer rounded-sm px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-hover">Aplicar etiqueta</DropdownMenu.Item>
-                  <DropdownMenu.Item disabled={!bulkTagId} onSelect={() => void bulkTag('remove')}
-                    className="cursor-pointer rounded-sm px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-hover">Remover etiqueta</DropdownMenu.Item>
+                  {tags.length === 0 ? (
+                    <DropdownMenu.Item disabled className="px-2 py-1.5 text-sm text-[var(--ink-muted)]">
+                      Nenhuma etiqueta criada
+                    </DropdownMenu.Item>
+                  ) : (
+                    <>
+                      <DropdownMenu.Label className="px-2 py-1 text-xs text-[var(--ink-muted)]">Escolha a etiqueta</DropdownMenu.Label>
+                      <DropdownMenu.RadioGroup value={bulkTagId} onValueChange={setBulkTagId}>
+                        {tags.map((t) => (
+                          <DropdownMenu.RadioItem key={t.id} value={t.id}
+                            onSelect={(event) => event.preventDefault()}
+                            className="flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-hover">
+                            <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: t.color || '#64748b' }} />
+                            {t.name}
+                          </DropdownMenu.RadioItem>
+                        ))}
+                      </DropdownMenu.RadioGroup>
+                    </>
+                  )}
+                  {tags.length > 0 && bulkTagId && (
+                    <>
+                      <DropdownMenu.Separator className="my-1 h-px bg-line" />
+                      <DropdownMenu.Item onSelect={() => void bulkTag('apply')}
+                        className="cursor-pointer rounded-sm px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-hover">Aplicar etiqueta</DropdownMenu.Item>
+                      <DropdownMenu.Item onSelect={() => void bulkTag('remove')}
+                        className="cursor-pointer rounded-sm px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-hover">Remover etiqueta</DropdownMenu.Item>
+                    </>
+                  )}
                   <DropdownMenu.Separator className="my-1 h-px bg-line" />
                   <DropdownMenu.Item onSelect={openTagManager}
                     className="cursor-pointer rounded-sm px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-hover">Gerenciar etiquetas</DropdownMenu.Item>
@@ -950,8 +982,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
                     onSelect={() => {
                       const first = selectedItems.find((i) => i.documentType === 'nfe_emitida')
                       if (!first) return
-                      void nfeEmitidasService.openDanfe(first.id).catch((e: unknown) =>
-                        toast.error('Falha ao abrir DANFE', e instanceof Error ? e.message : ''))
+                      void previewDanfe(first.id)
                     }}
                     className="cursor-pointer rounded-sm px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-hover disabled:text-[var(--ink-muted)]">
                     DANFE
@@ -1071,11 +1102,8 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
                 title={cfg.danfeAvailable && detailItem.documentType === 'nfe_emitida'
                   ? 'Abrir DANFE (requer XML autorizado)'
                   : 'DANFE disponível apenas para NF-e emitida com XML'}
-                onClick={() => {
-                  void nfeEmitidasService.openDanfe(detailItem.id).catch((e: unknown) =>
-                    toast.error('Falha ao abrir DANFE', e instanceof Error ? e.message : ''))
-                }}>
-                <FileText className="mr-2 h-4 w-4" />Visualizar/Baixar DANFE
+                onClick={() => void previewDanfe(detailItem.id)}>
+                <FileText className="mr-2 h-4 w-4" />Visualizar DANFE
               </Button>
             </div>
           </div>
@@ -1123,6 +1151,26 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
             {tags.length === 0 && <p className="text-xs text-[var(--ink-muted)]">Nenhuma etiqueta cadastrada.</p>}
           </div>
         </div>
+      </Modal>
+
+      <Modal open={danfePreview !== null} onOpenChange={(open) => { if (!open) setDanfePreview(null) }}
+        title="DANFE — NF-e emitida" description="Visualização do PDF gerado a partir do XML autorizado armazenado."
+        size="lg">
+        {danfePreview && (
+          <div className="space-y-3">
+            <iframe src={danfePreview.url} title="DANFE" className="h-[65vh] w-full border-0 bg-white" />
+            <div className="flex justify-end gap-2 border-t pt-3">
+              <Button variant="secondary" onClick={() => setDanfePreview(null)}>Fechar</Button>
+              <Button onClick={() => {
+                void nfeEmitidasService.downloadDanfe(danfePreview.noteId)
+                  .then(() => toast.success('DANFE baixado'))
+                  .catch((e: unknown) => toast.error('Falha ao baixar DANFE', e instanceof Error ? e.message : ''))
+              }}>
+                <Download className="mr-2 h-4 w-4" />Baixar PDF
+              </Button>
+            </div>
+          </div>
+        )}
       </Modal>
     </Dialog.Root>
   )
