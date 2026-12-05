@@ -121,6 +121,11 @@ class DocumentoNfe:
     emitente_cnpj: str
     destinatario_cnpj: str
     situacao: str
+    emitente_nome: str = ""
+    destinatario_nome: str = ""
+    cfops: list[str] = field(default_factory=list)
+    finalidade: str = ""
+    documento_nivel: str = "completo"
 
 
 def _texto(elemento: etree._Element, tag: str) -> str:
@@ -201,12 +206,49 @@ def extrair_chave(xml: bytes) -> str:
     return encontrada.group(0).decode("ascii") if encontrada else ""
 
 
+def _extrair_cfops(inf) -> list[str]:
+    if inf is None:
+        return []
+    cfops: list[str] = []
+    for no in inf.iter():
+        if not isinstance(no.tag, str):
+            continue
+        if etree.QName(no).localname.lower() == "cfop":
+            valor = "".join(no.itertext()).strip()
+            if valor and valor not in cfops:
+                cfops.append(valor)
+    return cfops
+
+
+def _mapear_finalidade(tp_nf: str, fin_nfe: str) -> str:
+    fin = (fin_nfe or "").strip()
+    if fin == "1":
+        return "nfe_normal"
+    if fin == "2":
+        return "nfe_complementar"
+    if fin == "3":
+        return "nfe_ajuste"
+    if fin == "4":
+        return "devolucao"
+    tp = (tp_nf or "").strip()
+    if tp == "0":
+        return "entrada"
+    if tp == "1":
+        return "saida"
+    return ""
+
+
 def interpretar_documento(xml: bytes) -> DocumentoNfe:
-    """Campos usados na listagem, tolerantes a versões do schema."""
+    """Campos usados na listagem/indexacao, tolerantes a versoes do schema."""
     try:
         raiz = etree.fromstring(xml)
     except etree.XMLSyntaxError as exc:
-        raise DistribuicaoError("A SEFAZ devolveu um XML de NF-e inválido.") from exc
+        raise DistribuicaoError("A SEFAZ devolveu um XML de NF-e invalido.") from exc
+
+    nome_raiz = etree.QName(raiz).localname.lower() if isinstance(raiz.tag, str) else ""
+    eh_resumo = nome_raiz == "resnfe" or (
+        _subarvore(raiz, {"resnfe"}) is not None and _subarvore(raiz, {"infnfe"}) is None
+    )
 
     inf = _subarvore(raiz, {"infnfe"})
     if inf is None:
@@ -215,30 +257,43 @@ def interpretar_documento(xml: bytes) -> DocumentoNfe:
     total = _subarvore(inf, {"total"})
     prot = _subarvore(raiz, {"protnfe", "infprot"})
     emit = _subarvore(inf, {"emit"})
+    if emit is None:
+        emit = _subarvore(raiz, {"emit"})
     dest = _subarvore(inf, {"dest"})
+    if dest is None:
+        dest = _subarvore(raiz, {"dest"})
 
     chave = extrair_chave(xml)
     if not chave:
         chave = _campo(prot, {"chnfe"})
 
-    cstat = _campo(prot, {"cstat"})
+    cstat = _campo(prot, {"cstat"}) or _campo(raiz, {"cstatsitnfe", "cstat"})
     situacao = (
         "cancelada"
-        if cstat in {"101", "102"} or b"cancelamento" in xml.lower()
+        if cstat in {"101", "102", "135", "151", "155"} or b"cancelamento" in xml.lower()
         else "autorizada"
     )
 
+    emit_nome = _campo(emit, {"xnome"}) or _campo(raiz, {"xnome"})
+    dest_nome = _campo(dest, {"xnome"})
+    finalidade = _mapear_finalidade(_campo(ide, {"tpnf"}), _campo(ide, {"finnfe"}))
+    cfops = _extrair_cfops(inf if _subarvore(raiz, {"infnfe"}) is not None else None)
+
     return DocumentoNfe(
         chave=chave,
-        numero=_campo(ide, {"nnf"}),
-        serie=_campo(ide, {"serie"}),
-        emitida_em=_campo(ide, {"dhemi", "demi"}) or None,
-        valor=_valor(_campo(total, {"vnf"}) or _campo(inf, {"vnf"})),
-        emitente_cnpj=_cnpj(emit),
+        numero=_campo(ide, {"nnf"}) or _campo(raiz, {"nnf"}),
+        serie=_campo(ide, {"serie"}) or _campo(raiz, {"serie"}),
+        emitida_em=_campo(ide, {"dhemi", "demi"}) or _campo(raiz, {"dhemi", "demi"}) or None,
+        valor=_valor(_campo(total, {"vnf"}) or _campo(inf, {"vnf"}) or _campo(raiz, {"vnf"})),
+        emitente_cnpj=_cnpj(emit) or _cnpj(raiz),
         destinatario_cnpj=_cnpj(dest),
         situacao=situacao,
+        emitente_nome=emit_nome,
+        destinatario_nome=dest_nome,
+        cfops=cfops,
+        finalidade=finalidade,
+        documento_nivel="resumo" if eh_resumo else "completo",
     )
-
 
 class DistribuicaoClient:
     """Sessão autenticada com o A1 de uma empresa no Ambiente Nacional."""

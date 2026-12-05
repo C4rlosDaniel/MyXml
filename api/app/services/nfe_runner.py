@@ -410,29 +410,45 @@ def executar(job_id: str) -> None:
 
                 else:
                     chave = nfe_distribuicao.extrair_chave(doc.xml)
+                    xml = doc.xml
+                    documento_nivel = "completo"
+                    origem = "sefaz_distdfe"
+
                     if doc.eh_resumo:
                         if not chave:
                             erros += 1
                             log(f"[{item_nsu}] resumo sem chave de acesso")
-                            parou_em = item_nsu
-                            break
+                            # Nao interrompe lote: avanca NSU para nao travar a fila.
+                            ultimo_ok = item_nsu
+                            _salvar_estado(client, empresa, item_nsu)
+                            nsu = item_nsu + 1
+                            processados += 1
+                            atualizar_progresso(nsu, inicio, fim)
+                            continue
                         try:
                             xml = _buscar_xml(cliente, chave, _cancelado)
+                            documento_nivel = "completo"
                         except nfe_distribuicao.DistribuicaoError as exc:
+                            # Falha de consChNFe nao interrompe o lote: salva resumo e segue.
                             erros += 1
-                            log(f"[{item_nsu}] XML completo indisponível: {exc}")
-                            parou_em = item_nsu
-                            break
+                            log(f"[{item_nsu}] XML completo indisponivel ({exc}); resumo salvo para complementar depois.")
+                            xml = doc.xml
+                            documento_nivel = "resumo"
                     else:
-                        xml = doc.xml
+                        documento_nivel = "completo"
 
                     try:
                         dados = nfe_distribuicao.interpretar_documento(xml)
                     except nfe_distribuicao.DistribuicaoError as exc:
                         erros += 1
-                        log(f"[{item_nsu}] XML inválido: {exc}")
-                        parou_em = item_nsu
-                        break
+                        log(f"[{item_nsu}] XML invalido: {exc}")
+                        # Nao interrompe lote por item invalido; avanca NSU.
+                        ultimo_ok = item_nsu
+                        _salvar_estado(client, empresa, item_nsu)
+                        nsu = item_nsu + 1
+                        processados += 1
+                        atualizar_progresso(nsu, inicio, fim)
+                        continue
 
                     chave = dados.chave or chave or f"NSU-{item_nsu}"
                     caminho = f"{empresa}/nfe/{item_nsu}.xml"
@@ -442,7 +458,7 @@ def executar(job_id: str) -> None:
                             xml,
                             {"upsert": "true", "content-type": "application/xml"},
                         )
-                    except Exception as exc:  # noqa: BLE001 - Storage é infraestrutura
+                    except Exception as exc:  # noqa: BLE001 - Storage e infraestrutura
                         erros += 1
                         logger.warning(
                             "job NF-e %s: Storage falhou no NSU %s: %s",
@@ -450,9 +466,14 @@ def executar(job_id: str) -> None:
                             item_nsu,
                             exc,
                         )
-                        log(f"[{item_nsu}] não foi possível guardar o XML")
-                        parou_em = item_nsu
-                        break
+                        log(f"[{item_nsu}] nao foi possivel guardar o XML")
+                        # Nao interrompe lote: registra e segue.
+                        ultimo_ok = item_nsu
+                        _salvar_estado(client, empresa, item_nsu)
+                        nsu = item_nsu + 1
+                        processados += 1
+                        atualizar_progresso(nsu, inicio, fim)
+                        continue
 
                     linha = {
                         "company_id": empresa,
@@ -466,6 +487,7 @@ def executar(job_id: str) -> None:
                         "emitente_cnpj": dados.emitente_cnpj,
                         "destinatario_cnpj": dados.destinatario_cnpj,
                         "storage_path": caminho,
+                        "documento_nivel": documento_nivel,
                         "updated_at": _agora(),
                     }
                     por_nsu = maybe_data(
@@ -487,21 +509,72 @@ def executar(job_id: str) -> None:
                             .execute()
                         )
                     existente = por_nsu or por_chave
+
+                    def _upsert_nfe_note(payload: dict[str, object], existente_row: dict | None) -> None:
+                        try:
+                            if existente_row:
+                                client.from_("nfe_notes").update(payload).eq("id", existente_row["id"]).execute()
+                            else:
+                                client.from_("nfe_notes").insert(payload).execute()
+                        except Exception:
+                            payload2 = dict(payload)
+                            payload2.pop("documento_nivel", None)
+                            if not payload2:
+                                raise
+                            if existente_row:
+                                client.from_("nfe_notes").update(payload2).eq("id", existente_row["id"]).execute()
+                            else:
+                                client.from_("nfe_notes").insert(payload2).execute()
+
                     if existente:
                         if existente.get("situacao") == "cancelada":
                             linha["situacao"] = "cancelada"
-                        linha.pop("nsu", None)  # não muda o NSU original da nota
-                        client.from_("nfe_notes").update(linha).eq(
-                            "id", existente["id"]
-                        ).execute()
+                        linha.pop("nsu", None)  # nao muda o NSU original da nota
+                        _upsert_nfe_note(linha, existente)
                         ja_existiam += 1
                     else:
-                        client.from_("nfe_notes").insert(linha).execute()
+                        _upsert_nfe_note(linha, None)
                         baixadas += 1
 
+                    # Enriquecimento do indice (best-effort). Nao rebaixa documento_nivel.
+                    try:
+                        idx_patch = {
+                            "emitente_nome": dados.emitente_nome or None,
+                            "destinatario_nome": dados.destinatario_nome or None,
+                            "cfops": dados.cfops or [],
+                            "finalidade": dados.finalidade or None,
+                            "origem": origem,
+                            "documento_nivel": documento_nivel,
+                            "updated_at": _agora(),
+                        }
+                        if documento_nivel == "resumo":
+                            atual = maybe_data(
+                                client.from_("document_index")
+                                .select("documento_nivel")
+                                .eq("company_id", empresa)
+                                .eq("document_type", "nfe_recebida")
+                                .eq("document_key", chave)
+                                .maybe_single()
+                                .execute()
+                            )
+                            if atual and atual.get("documento_nivel") == "completo":
+                                idx_patch.pop("documento_nivel", None)
+                        if not idx_patch.get("cfops"):
+                            idx_patch.pop("cfops", None)
+                        idx_patch = {k: v for k, v in idx_patch.items() if v is not None}
+                        if idx_patch:
+                            client.from_("document_index").update(idx_patch).eq(
+                                "company_id", empresa
+                            ).eq("document_type", "nfe_recebida").eq(
+                                "document_key", chave
+                            ).execute()
+                    except Exception as exc:  # noqa: BLE001 - enriquecimento best-effort
+                        logger.warning("job NF-e %s: falha ao enriquecer indice NSU %s: %s", job_id, item_nsu, exc)
+
                     data = formatar_data(dados.emitida_em)
+                    sufixo = " (resumo)" if documento_nivel == "resumo" else ""
                     mensagem_log = (
-                        f"[{item_nsu}] baixada do dia {data}" if data else f"[{item_nsu}] baixada"
+                        f"[{item_nsu}] baixada do dia {data}{sufixo}" if data else f"[{item_nsu}] baixada{sufixo}"
                     )
 
                 # Só avança o último NSU depois que o item foi aplicado.

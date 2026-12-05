@@ -30,3 +30,8 @@ supabase/.temp/
 .DS_Store
 Thumbs.db
 *.log
+
+# Local secrets/notes (do not commit)
+token acess.txt
+*.pfx
+*.p12

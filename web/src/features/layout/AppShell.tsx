@@ -50,11 +50,14 @@ interface NavGroup {
 
 const routeLabels: Record<string, string> = {
   '/': 'Visão geral',
-  '/notas': 'Histórico das Notas',
+  '/notas': 'Busca global',
   '/baixar': 'Baixar NFC-e',
   '/empresas': 'Empresas',
   '/historico': 'Histórico de Ações',
   '/nfe': 'NF-e',
+  '/documentos/nfe': 'NF-e (consulta)',
+  '/documentos/nfce': 'NFC-e (consulta)',
+  '/documentos/nfse': 'NFS-e (consulta)',
   '/nfse': 'NFS-e',
   '/sped': 'SPED Fiscal',
   '/configuracoes': 'Configurações',
@@ -64,7 +67,7 @@ const routeLabels: Record<string, string> = {
 function getBreadcrumbs(pathname: string): string[] {
   const segments = pathname.split('/').filter(Boolean)
   if (segments.length === 0) return ['Visão geral']
-  if (segments[0] === 'notas' && segments[1]) return ['Histórico das Notas', 'Detalhe da nota']
+  if (segments[0] === 'notas' && segments[1]) return ['Busca global', 'Detalhe da nota']
   if (segments[0] === 'nfe' && segments[1]) {
     return ['NF-e', segments[1] === 'emitidas' ? 'Emitida' : 'Detalhe']
   }
@@ -126,7 +129,10 @@ export function AppShell() {
               { to: '/nfse', label: 'NFS-e', icon: Receipt },
             ],
           },
-          { to: '/notas', label: 'Histórico das Notas', icon: FileText },
+          { to: '/documentos/nfe', label: 'NF-e (consulta)', icon: FileText },
+          { to: '/documentos/nfce', label: 'NFC-e (consulta)', icon: FileText },
+          { to: '/documentos/nfse', label: 'NFS-e (consulta)', icon: FileText },
+          { to: '/notas', label: 'Busca global', icon: FileText },
           { to: '/sped', label: 'SPED Fiscal', icon: FileSpreadsheet },
           { to: '/historico', label: 'Histórico de Ações', icon: History },
         ],
@@ -381,8 +387,8 @@ export function AppShell() {
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => setPaletteOpen(true)}
-              aria-label="Abrir busca (Ctrl+K)"
+              onClick={() => navigate('/notas')}
+              aria-label="Abrir Busca global (Ctrl+K)"
               className="focus-ring flex h-9 items-center gap-2 rounded-sm border border-line bg-subtle px-3 text-sm text-txt-muted transition-colors hover:bg-hover"
             >
               <Search className="h-4 w-4" />

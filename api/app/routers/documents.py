@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 
 from datetime import datetime, timezone
+from openpyxl import Workbook
 from typing import Any
 import io, zipfile
 
@@ -411,6 +412,10 @@ def listar_documentos(
     status: str | None = Query(default=None),
     q: str | None = Query(default=None),
     date_field: str = Query(default="emitida_em"),
+    serie: str | None = Query(default=None),
+    origem: str | None = Query(default=None),
+    valor_min: float | None = Query(default=None),
+    valor_max: float | None = Query(default=None),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=15, ge=1, le=50),
     sort: str = Query(default="issue_desc"),
@@ -504,6 +509,250 @@ def listar_documentos(
     return {"items": page_items, "total": total, "page": page, "page_size": page_size}
 
 
+
+
+def _index_tipo_label(tipo: str) -> str:
+    return {
+        "nfce": "NFC-e",
+        "nfe_recebida": "NF-e recebida",
+        "nfe_emitida": "NF-e emitida",
+        "nfse": "NFS-e",
+    }.get(tipo, tipo)
+
+
+def _map_index_row(row: dict) -> dict:
+    tipo = _norm_text(row.get("document_type"))
+    return {
+        "id": str(row.get("source_id") or row.get("id") or ""),
+        "company_id": str(row.get("company_id") or ""),
+        "document_type": tipo,
+        "tipo_label": _index_tipo_label(tipo),
+        "chave": _norm_text(row.get("document_key")),
+        "numero": _norm_text(row.get("numero")),
+        "serie": _norm_text(row.get("serie")),
+        "emitida_em": _norm_dt(row.get("emitida_em")),
+        "valor": float(row.get("valor") or 0),
+        "situacao": _norm_text(row.get("situacao")) or None,
+        "emitente_cnpj": _norm_text(row.get("emitente_cnpj")),
+        "destinatario_cnpj": _norm_text(row.get("destinatario_cnpj")),
+        "emitente_nome": _norm_text(row.get("emitente_nome")),
+        "destinatario_nome": _norm_text(row.get("destinatario_nome")),
+        "storage_path": row.get("storage_path"),
+        "xml_disponivel": bool(row.get("xml_disponivel")) if row.get("xml_disponivel") is not None else bool(row.get("storage_path")),
+        "documento_nivel": _norm_text(row.get("documento_nivel")) or "completo",
+        "origem": _norm_text(row.get("origem")) or None,
+        "cfops": row.get("cfops") or [],
+        "eventos_tipos": row.get("eventos_tipos") or [],
+        "finalidade": _norm_text(row.get("finalidade")) or None,
+        "imported_at": _norm_dt(row.get("imported_at")),
+    }
+
+
+def _apply_index_filters(query, *, tipos: list[str], dt_from, dt_to, status_norm: str | None, q_norm: str, date_field_norm: str, serie: str | None = None, origem: str | None = None, valor_min: float | None = None, valor_max: float | None = None):
+    query = query.in_("document_type", tipos)
+    if status_norm:
+        query = query.eq("situacao", status_norm)
+    if serie:
+        query = query.eq("serie", serie)
+    if origem:
+        query = query.eq("origem", origem)
+    if valor_min is not None:
+        query = query.gte("valor", valor_min)
+    if valor_max is not None:
+        query = query.lte("valor", valor_max)
+    col = "created_at" if date_field_norm == "created_at" else "emitida_em"
+    if dt_from:
+        query = query.gte(col, dt_from.isoformat())
+    if dt_to:
+        query = query.lte(col, dt_to.isoformat())
+    if q_norm:
+        digits = re.sub(r"\D", "", q_norm)
+        # Busca conservadora: chave/numero exatos quando aplicavel; caso contrario ilike em search_text.
+        if digits and len(digits) >= 6:
+            # preferir chave/numero/cnpj por contains em search_text
+            query = query.ilike("search_text", f"%{digits.lower()}%")
+        else:
+            term = q_norm.lower().strip()
+            query = query.ilike("search_text", f"%{term}%")
+    return query
+
+
+@router.get("/sync-state")
+def estado_sincronizacao(
+    company_id: str = Query(..., min_length=1),
+    document_type: str = Query(..., min_length=1),
+    user: dict = Depends(get_current_user),
+) -> dict:
+    _guard()
+    client = get_supabase_admin()
+    _acesso_empresa(company_id, user, client)
+    tipo = _normalizar_tipo(document_type)
+    row = maybe_data(
+        client.from_("document_sync_state")
+        .select("company_id, document_type, last_full_sync_at, last_full_sync_status, last_full_sync_run_id, last_full_sync_result, updated_at")
+        .eq("company_id", company_id)
+        .eq("document_type", tipo)
+        .maybe_single()
+        .execute()
+    )
+    if not row:
+        return {"company_id": company_id, "document_type": tipo, "last_full_sync_at": None, "last_full_sync_status": "nunca"}
+    return row
+
+
+@router.get("/query")
+def listar_documentos_query(
+    company_id: str = Query(..., min_length=1),
+    type: list[str] = Query(default=[]),
+    tag: list[str] = Query(default=[]),
+    tag_mode: str = Query(default="any"),
+    issue_from: str | None = Query(default=None),
+    issue_to: str | None = Query(default=None),
+    status: str | None = Query(default=None),
+    q: str | None = Query(default=None),
+    date_field: str = Query(default="emitida_em"),
+    serie: str | None = Query(default=None),
+    origem: str | None = Query(default=None),
+    valor_min: float | None = Query(default=None),
+    valor_max: float | None = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=15, ge=1, le=50),
+    sort: str = Query(default="issue_desc"),
+    user: dict = Depends(get_current_user),
+) -> dict:
+    """Fase 1.6: consulta via document_index (feature flag)."""
+    if not settings.document_index_enabled:
+        raise HTTPException(status_code=404, detail="Consulta por índice desabilitada.")
+    _guard()
+    client = get_supabase_admin()
+    _acesso_empresa(company_id, user, client)
+
+    tipos = [_normalizar_tipo(t) for t in (type or [])] or ["nfce", "nfe_recebida", "nfe_emitida", "nfse"]
+    tag_mode = (tag_mode or "any").lower()
+    if tag_mode not in {"any", "all"}:
+        raise HTTPException(status_code=422, detail="Modo de etiqueta inválido.")
+    tag_ids = [str(t).strip() for t in (tag or []) if str(t).strip()]
+    dt_from = _parse_date(issue_from, fim=False)
+    dt_to = _parse_date(issue_to, fim=True)
+    status_norm = str(status).strip().lower() if status else None
+    q_norm = str(q or "").strip()
+    date_field_norm = "created_at" if str(date_field).strip().lower() == "created_at" else "emitida_em"
+
+    # Filtro por tags (mesma lógica do endpoint legado)
+    tag_match: dict[tuple[str, str], set[str]] | None = None
+    if tag_ids:
+        tag_rows = (
+            client.from_("document_tags")
+            .select("document_type, document_key, tag_id")
+            .eq("company_id", company_id)
+            .in_("tag_id", tag_ids)
+            .execute()
+            .data or []
+        )
+        tag_match = {}
+        for row in tag_rows:
+            key = (str(row.get("document_type")), str(row.get("document_key")))
+            tag_match.setdefault(key, set()).add(str(row.get("tag_id")))
+        if tag_mode == "all":
+            wanted = set(tag_ids)
+            tag_match = {k: v for k, v in tag_match.items() if wanted.issubset(v)}
+
+    # Se houver filtro por tags, precisamos restringir por chaves (conjunto).
+    # Conservador: aplica filtro após consulta base (volume atual pequeno) mas mantendo company_id no DB.
+    # Para volume maior, migrar para join/RPC.
+    base_select = "id,company_id,document_type,source_id,document_key,numero,serie,emitida_em,imported_at,valor,situacao,emitente_cnpj,emitente_nome,destinatario_cnpj,destinatario_nome,storage_path,xml_disponivel,documento_nivel,origem,cfops,eventos_tipos,finalidade"
+    qy = client.from_("document_index").select(base_select, count="exact").eq("company_id", company_id)
+    qy = _apply_index_filters(qy, tipos=tipos, dt_from=dt_from, dt_to=dt_to, status_norm=status_norm, q_norm=q_norm, date_field_norm=date_field_norm, serie=serie, origem=origem, valor_min=valor_min, valor_max=valor_max)
+
+    col = "created_at" if date_field_norm == "created_at" else "emitida_em"
+    desc = sort != "issue_asc"
+    qy = qy.order(col, desc=desc).order("id", desc=True)
+
+    # Se não há tag filter, podemos paginar no banco.
+    if tag_match is None:
+        start = (page - 1) * page_size
+        end = start + page_size - 1
+        resp = qy.range(start, end).execute()
+        rows = resp.data or []
+        total = int(resp.count or 0)
+        items = [_map_index_row(r) for r in rows]
+
+        # valor_total: soma por chunks (mesmo WHERE, simples e seguro para volume atual).
+        valor_total = 0.0
+        # soma apenas se houver resultado
+        if total > 0:
+            off = 0
+            chunk = 1000
+            while off < total and off < 50000:
+                vr = _apply_index_filters(
+                    client.from_("document_index").select("valor").eq("company_id", company_id),
+                    tipos=tipos, dt_from=dt_from, dt_to=dt_to, status_norm=status_norm, q_norm=q_norm, date_field_norm=date_field_norm, serie=serie, origem=origem, valor_min=valor_min, valor_max=valor_max,
+                ).range(off, off + chunk - 1).execute()
+                part = vr.data or []
+                if not part:
+                    break
+                for r in part:
+                    try:
+                        valor_total += float(r.get("valor") or 0)
+                    except Exception:
+                        pass
+                if len(part) < chunk:
+                    break
+                off += chunk
+    else:
+        # Tag filter: busca em chunks e filtra.
+        rows_all: list[dict] = []
+        off = 0
+        chunk = 1000
+        while off < 50000:
+            resp = qy.range(off, off + chunk - 1).execute()
+            part = resp.data or []
+            rows_all.extend(part)
+            if len(part) < chunk:
+                break
+            off += chunk
+        filtered = [r for r in rows_all if (str(r.get("document_type")), str(r.get("document_key"))) in tag_match]
+        total = len(filtered)
+        valor_total = 0.0
+        for r in filtered:
+            try:
+                valor_total += float(r.get("valor") or 0)
+            except Exception:
+                pass
+        start = (page - 1) * page_size
+        end = start + page_size
+        items = [_map_index_row(r) for r in filtered[start:end]]
+
+    # Anexar tags da página
+    if items:
+        tag_rows = (
+            client.from_("document_tags")
+            .select("document_type, document_key, tag_id, tags(id,name,color)")
+            .eq("company_id", company_id)
+            .execute()
+            .data or []
+        )
+        tag_map: dict[tuple[str, str], list[dict]] = {}
+        for row in tag_rows:
+            key = (str(row.get("document_type")), str(row.get("document_key")))
+            tag_obj = row.get("tags") or {}
+            tag_map.setdefault(key, []).append({
+                "id": str(tag_obj.get("id") or row.get("tag_id")),
+                "name": str(tag_obj.get("name") or ""),
+                "color": tag_obj.get("color"),
+            })
+        for it in items:
+            it["tags"] = tag_map.get((it["document_type"], it["chave"]), [])
+
+    return {
+        "items": items,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "valor_total": round(valor_total, 2),
+        "source": "document_index",
+    }
+
 def _buscar_storage_path(client, company_id: str, document_type: str, document_key: str) -> str | None:
     if document_type == 'nfe_emitida':
         row = maybe_data(client.from_('nfe_emitidas_notes').select('storage_path').eq('company_id', company_id).eq('chave', document_key).maybe_single().execute())
@@ -519,6 +768,75 @@ def _buscar_storage_path(client, company_id: str, document_type: str, document_k
     else:
         row = None
     return (row or {}).get('storage_path')
+
+
+def _rows_for_export(client, company_id: str, itens: list[dict[str, str]]) -> list[dict]:
+    rows = []
+    for item in itens:
+        tipo = item["document_type"]
+        chave = item["document_key"]
+        if tipo == 'nfe_emitida':
+            row = maybe_data(client.from_('nfe_emitidas_notes').select('chave,numero,serie,emitida_em,valor,situacao,emitente_cnpj,destinatario_cnpj').eq('company_id', company_id).eq('chave', chave).maybe_single().execute()) or {}
+            label='NF-e emitida'
+        elif tipo == 'nfe_recebida':
+            row = maybe_data(client.from_('nfe_notes').select('chave,numero,serie,emitida_em,valor,situacao,emitente_cnpj,destinatario_cnpj').eq('company_id', company_id).eq('chave', chave).maybe_single().execute()) or {}
+            label='NF-e recebida'
+        elif tipo == 'nfce':
+            row = maybe_data(client.from_('notes').select('chave,numero,serie,emitida_em,valor,situacao,client_name').eq('company_id', company_id).eq('chave', chave).maybe_single().execute()) or {}
+            label='NFC-e'
+        elif tipo == 'nfse':
+            row = maybe_data(client.from_('nfse_notes').select('chave,nsu,numero,serie,emitida_em,valor,situacao,prestador_cnpj,tomador_cnpj').eq('company_id', company_id).eq('chave', chave).maybe_single().execute())
+            if not row and chave.isdigit():
+                row = maybe_data(client.from_('nfse_notes').select('chave,nsu,numero,serie,emitida_em,valor,situacao,prestador_cnpj,tomador_cnpj').eq('company_id', company_id).eq('nsu', int(chave)).maybe_single().execute())
+            row = row or {}
+            label='NFS-e'
+        else:
+            row, label = {}, tipo
+        rows.append({
+            'Tipo': label,
+            'Chave/ID': row.get('chave') or row.get('nsu') or chave,
+            'Numero': row.get('numero') or '',
+            'Serie': row.get('serie') or '',
+            'Emissao': row.get('emitida_em') or '',
+            'Valor': float(row.get('valor') or 0),
+            'Situacao': row.get('situacao') or '',
+            'Emitente CNPJ': row.get('emitente_cnpj') or row.get('prestador_cnpj') or '',
+            'Destinatario CNPJ/Nome': row.get('destinatario_cnpj') or row.get('tomador_cnpj') or row.get('client_name') or '',
+        })
+    return rows
+
+
+@router.post("/export/xlsx")
+def exportar_xlsx(payload: dict, user: dict = Depends(get_current_user)) -> Response:
+    _guard()
+    client = get_supabase_admin()
+    company_id = str(payload.get("company_id", "")).strip()
+    if not company_id:
+        raise HTTPException(status_code=422, detail="Empresa nǜo informada.")
+    _acesso_empresa(company_id, user, client)
+    itens = _normalizar_items(payload)
+    if len(itens) > 500:
+        raise HTTPException(status_code=422, detail="Selecione no mǭximo 500 documentos por exporta��ǜo.")
+
+    rows = _rows_for_export(client, company_id, itens)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Documentos"
+    headers = ['Tipo','Chave/ID','Numero','Serie','Emissao','Valor','Situacao','Emitente CNPJ','Destinatario CNPJ/Nome']
+    ws.append(headers)
+    for r in rows:
+        ws.append([r.get(h, '') for h in headers])
+    # total
+    ws.append([])
+    ws.append(['', '', '', '', 'TOTAL', sum(float(r.get('Valor') or 0) for r in rows), '', '', ''])
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="documentos.xlsx"'},
+    )
 
 
 @router.post("/xml/zip")

@@ -471,6 +471,22 @@ def executar(job_id: str) -> None:
                         client.from_("nfse_notes").insert(linha).execute()
                         baixadas += 1
 
+                    # Enriquecimento do indice (best-effort).
+                    try:
+                        doc_key = (chave or str(item_nsu)).strip()
+                        idx_patch = {
+                            "emitente_cnpj": documento.prestador_cnpj or None,
+                            "destinatario_cnpj": documento.tomador_cnpj or None,
+                            "origem": "adn_nfse",
+                            "documento_nivel": "completo",
+                            "updated_at": _agora(),
+                        }
+                        idx_patch = {k: v for k, v in idx_patch.items() if v is not None}
+                        if idx_patch:
+                            client.from_("document_index").update(idx_patch).eq("company_id", empresa).eq("document_type", "nfse").eq("document_key", doc_key).execute()
+                    except Exception:
+                        pass
+
                     data = formatar_data(documento.emitida_em or item.data_geracao)
                     mensagem_log = (
                         f"[{item_nsu}] baixada do dia {data}"

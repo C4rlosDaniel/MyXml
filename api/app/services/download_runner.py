@@ -305,6 +305,16 @@ def executar(job_id: str) -> None:
                 list(lote.values()), on_conflict="company_id,chave"
             ).execute()
             persistidas += len(lote)
+            # Enriquecimento minimo do indice (best-effort; trigger ja cobre base).
+            for chave, reg in lote.items():
+                try:
+                    client.from_("document_index").update({
+                        "origem": "sefaz_nfce",
+                        "documento_nivel": "completo",
+                        "updated_at": _agora(),
+                    }).eq("company_id", str(reg.get("company_id"))).eq("document_type", "nfce").eq("document_key", str(chave)).execute()
+                except Exception:
+                    pass
 
         def _flush_seguro() -> None:
             try:

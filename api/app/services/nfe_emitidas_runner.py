@@ -350,6 +350,25 @@ def executar(job_id: str) -> None:
                 client.from_("nfe_emitidas_notes").insert(linha).execute()
                 consultadas += 1
 
+            # Enriquecimento do indice (best-effort).
+            try:
+                idx_patch = {
+                    "emitente_nome": getattr(dados, "emitente_nome", "") or None,
+                    "destinatario_nome": getattr(dados, "destinatario_nome", "") or None,
+                    "cfops": getattr(dados, "cfops", []) or [],
+                    "finalidade": getattr(dados, "finalidade", "") or None,
+                    "origem": "sefaz_consulta_chave",
+                    "documento_nivel": "completo",
+                    "updated_at": _agora(),
+                }
+                if not idx_patch.get("cfops"):
+                    idx_patch.pop("cfops", None)
+                idx_patch = {k: v for k, v in idx_patch.items() if v is not None}
+                if idx_patch:
+                    client.from_("document_index").update(idx_patch).eq("company_id", empresa).eq("document_type", "nfe_emitida").eq("document_key", chave).execute()
+            except Exception:
+                pass
+
             indice += 1
             _atualizar(
                 job_id,

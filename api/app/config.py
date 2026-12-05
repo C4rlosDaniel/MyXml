@@ -37,6 +37,9 @@ class Settings(BaseSettings):
         "https://nfe.fazenda.sp.gov.br/ws/nfeconsultaprotocolo4.asmx"
     )
 
+    # Fase 1: consulta unificada via document_index (read model). Desligado por padrao.
+    document_index_enabled: bool = False
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

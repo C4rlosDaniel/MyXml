@@ -21,6 +21,9 @@ import { NoteDetailPage } from '@/features/notas/NoteDetailPage'
 import { NotesPage } from '@/features/notas/NotesPage'
 import { SpedPage } from '@/features/sped/SpedPage'
 import { SettingsPage } from '@/features/configuracoes/SettingsPage'
+import { NfeDocumentsPage } from '@/features/documentos/NfeDocumentsPage'
+import { NfceDocumentsPage } from '@/features/documentos/NfceDocumentsPage'
+import { NfseDocumentsPage } from '@/features/documentos/NfseDocumentsPage'
 
 function Splash() {
   return (
@@ -61,6 +64,9 @@ export default function App() {
             <Route path="empresas" element={<CompaniesPage />} />
             <Route path="historico" element={<HistoryPage />} />
             <Route path="nfe" element={<NfePage />} />
+            <Route path="documentos/nfe" element={<NfeDocumentsPage />} />
+            <Route path="documentos/nfce" element={<NfceDocumentsPage />} />
+            <Route path="documentos/nfse" element={<NfseDocumentsPage />} />
             <Route path="nfe/emitidas" element={<NfeEmitidasPage />} />
             <Route path="nfse" element={<NfsePage />} />
             <Route path="sped" element={<SpedPage />} />
