@@ -49,6 +49,8 @@ export function NfeEmitidasPage() {
   const [newTagColor, setNewTagColor] = useState('#F26522')
   const [docTags, setDocTags] = useState<Tag[]>([])
   const [docTagsLoading, setDocTagsLoading] = useState(false)
+  const [checkResult, setCheckResult] = useState<{ok:boolean; resumo:string; itens:{item:string;status:string;detalhe:string}[]} | null>(null)
+  const [checking, setChecking] = useState(false)
   const timer = useRef<number | null>(null)
   const logRef = useRef<HTMLDivElement | null>(null)
   const startRef = useRef(false)
@@ -91,6 +93,7 @@ export function NfeEmitidasPage() {
   }, [companyId])
 
   useEffect(() => {
+    setCheckResult(null)
     if (!selected || !companyId) {
       setDocTags([])
       return
@@ -336,6 +339,18 @@ export function NfeEmitidasPage() {
     }
   }
 
+  const conferirNota = async (note: NfeEmitidaNote) => {
+    setChecking(true)
+    try {
+      const res = await nfeEmitidasService.check(note.id)
+      setCheckResult(res as any)
+    } catch (err) {
+      showError('Não foi possível conferir a nota', err instanceof Error ? err.message : undefined)
+    } finally {
+      setChecking(false)
+    }
+  }
+
   const columns: Column<NfeEmitidaNote>[] = [
     {
       key: 'chave',
@@ -540,6 +555,7 @@ export function NfeEmitidasPage() {
         size="md"
         footer={
           <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" loading={checking} onClick={() => selected && void conferirNota(selected)}>Conferir nota</Button>
             <Button variant="secondary" onClick={() => selected && void abrirDanfe(selected)}>Visualizar DANFE</Button>
             <Button variant="secondary" onClick={() => selected && void baixarDanfe(selected)}>Baixar DANFE</Button>
             <Button variant="secondary" onClick={() => setSelected(null)}>Fechar</Button>
@@ -560,6 +576,25 @@ export function NfeEmitidasPage() {
               <div><dt className="text-xs text-txt-muted">Valor</dt><dd className="font-semibold">{formatCurrency(selected.valor)}</dd></div>
               <div><dt className="text-xs text-txt-muted">Situação</dt><dd><StatusBadge status={selected.situacao} /></dd></div>
             </dl>
+
+            <div className="border-t border-line pt-4">
+              <p className="text-xs font-medium text-txt-muted">Conferência da nota</p>
+              {!checkResult ? (
+                <p className="mt-2 text-xs text-txt-muted">Clique em “Conferir nota” para validar chave, protocolo, CNPJ e totais localmente.</p>
+              ) : (
+                <div className="mt-2 space-y-2">
+                  {checkResult.itens.map((it, idx) => (
+                    <div key={idx} className="flex items-start justify-between gap-3 rounded-sm border border-line px-3 py-2 text-xs">
+                      <div>
+                        <p className="font-medium text-txt-primary">{it.item}</p>
+                        <p className="text-txt-muted">{it.detalhe}</p>
+                      </div>
+                      <span className={it.status === 'ok' ? 'text-green-700' : it.status === 'atencao' ? 'text-amber-700' : 'text-red-700'}>{it.status === 'ok' ? 'OK' : it.status === 'atencao' ? 'Atenção' : 'Erro'}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
 
             <div className="border-t border-line pt-4">
               <p className="text-xs font-medium text-txt-muted">Etiquetas</p>

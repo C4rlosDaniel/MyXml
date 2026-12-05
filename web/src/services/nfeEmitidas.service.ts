@@ -100,6 +100,10 @@ export const nfeEmitidasService = {
     await apiDownload(`/nfe/emitidas/notes/${noteId}/danfe?download=1`, `DANFE-${noteId}.pdf`)
   },
 
+  async check(noteId: string): Promise<{ ok: boolean; resumo: 'ok'|'atencao'|'erro'; itens: { item: string; status: 'ok'|'atencao'|'erro'; detalhe: string }[] }> {
+    return apiRequest(`/nfe/emitidas/notes/${noteId}/check`)
+  },
+
   async openDanfe(noteId: string): Promise<void> {
     // abre inline em nova aba via blob autenticado
     const { apiBaseUrl, isMockMode } = await import('./config')

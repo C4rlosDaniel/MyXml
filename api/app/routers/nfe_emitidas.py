@@ -18,6 +18,7 @@ from app.security import get_current_user
 from app.services import nfe_consulta, nfe_emitidas_runner
 from app.services.access import allowed_company_ids
 from app.services.supabase_client import get_supabase_admin, maybe_data
+from lxml import etree as _etree
 
 router = APIRouter(prefix="/nfe/emitidas", tags=["nfe"])
 
@@ -150,6 +151,108 @@ def baixar_danfe(
         headers={"Content-Disposition": f'{disposicao}; filename="{nome}"'},
     )
 
+
+
+def _dv_chave(chave43: str) -> str:
+    pesos = [2,3,4,5,6,7,8,9] * 6
+    soma = sum(int(d) * p for d, p in zip(reversed(chave43), pesos))
+    resto = soma % 11
+    dv = 0 if resto in (0, 1) else 11 - resto
+    return str(dv)
+
+
+def _check_nfe_xml(conteudo: bytes, company_cnpj: str) -> dict:
+    itens = []
+    def add(nome, status, detalhe):
+        itens.append({"item": nome, "status": status, "detalhe": detalhe})
+
+    try:
+        raiz = _etree.fromstring(conteudo)
+    except Exception:
+        add("XML bem-formado", "erro", "O XML não pôde ser lido.")
+        return {"ok": False, "resumo": "erro", "itens": itens}
+
+    add("XML bem-formado", "ok", "XML lido com sucesso.")
+
+    ns = {"nfe": "http://www.portalfiscal.inf.br/nfe"}
+    inf = raiz.find('.//nfe:infNFe', namespaces=ns)
+    if inf is None:
+        inf = raiz.find('.//infNFe')
+    chave_id = (inf.get('Id') if inf is not None else '') or ''
+    chave = re.sub(r'\D', '', chave_id.replace('NFe', ''))
+    if len(chave) == 44 and chave.isdigit():
+        dv_ok = _dv_chave(chave[:43]) == chave[-1]
+        add("Chave de acesso (44 dígitos + DV)", "ok" if dv_ok else "erro", "Chave válida." if dv_ok else "Dígito verificador da chave inválido.")
+    else:
+        add("Chave de acesso (44 dígitos + DV)", "erro", "Chave ausente ou com tamanho inválido.")
+
+    if inf is not None and chave:
+        add("Chave igual ao Id do XML", "ok" if chave_id == f"NFe{chave}" else "erro", "Id da NF-e confere com a chave." if chave_id == f"NFe{chave}" else "Id da NF-e diferente da chave.")
+    else:
+        add("Chave igual ao Id do XML", "erro", "Não foi possível comparar o Id da NF-e.")
+
+    prot = raiz.find('.//nfe:protNFe/nfe:infProt', namespaces=ns)
+    if prot is None:
+        prot = raiz.find('.//protNFe/infProt')
+    if prot is None:
+        add("Protocolo de autorização", "erro", "XML sem protocolo de autorização (protNFe).")
+        add("Status de autorização", "erro", "Sem cStat de autorização.")
+    else:
+        nprot = (prot.findtext('nfe:nProt', namespaces=ns) or prot.findtext('nProt') or '').strip()
+        cstat = (prot.findtext('nfe:cStat', namespaces=ns) or prot.findtext('cStat') or '').strip()
+        add("Protocolo de autorização", "ok" if nprot else "erro", f"Protocolo {nprot}." if nprot else "Número de protocolo ausente.")
+        add("Status de autorização", "ok" if cstat in {"100","150"} else ("atencao" if cstat else "erro"), f"cStat {cstat or 'ausente'}.")
+
+    emit_cnpj = re.sub(r'\D','', (inf.findtext('.//nfe:emit/nfe:CNPJ', namespaces=ns) if inf is not None else '') or (inf.findtext('.//emit/CNPJ') if inf is not None else '') or '')
+    emp_cnpj = re.sub(r'\D','', company_cnpj or '')
+    if not emp_cnpj:
+        add("CNPJ do emitente x empresa", "atencao", "Empresa sem CNPJ cadastrado para comparação.")
+    elif not emit_cnpj:
+        add("CNPJ do emitente x empresa", "erro", "CNPJ do emitente não encontrado no XML.")
+    elif emit_cnpj == emp_cnpj:
+        add("CNPJ do emitente x empresa", "ok", "CNPJ do emitente confere com a empresa.")
+    else:
+        add("CNPJ do emitente x empresa", "erro", f"Emitente {emit_cnpj} difere da empresa {emp_cnpj}.")
+
+    # totais básicos
+    try:
+        total = inf.find('.//nfe:total/nfe:ICMSTot/nfe:vNF', namespaces=ns) if inf is not None else None
+        if total is None and inf is not None:
+            total = inf.find('.//total/ICMSTot/vNF')
+        vnf = float((total.text or '0').replace(',', '.')) if total is not None and total.text else None
+        if vnf is None:
+            add("Totais", "atencao", "Valor total (vNF) não encontrado para conferência.")
+        else:
+            add("Totais", "ok", f"Valor total vNF={vnf:.2f}.")
+    except Exception:
+        add("Totais", "atencao", "Não foi possível validar os totais.")
+
+    resumo = "ok"
+    if any(i["status"] == "erro" for i in itens):
+        resumo = "erro"
+    elif any(i["status"] == "atencao" for i in itens):
+        resumo = "atencao"
+    return {"ok": resumo == "ok", "resumo": resumo, "itens": itens}
+
+
+@router.get("/notes/{note_id}/check")
+def conferir_nota(note_id: str, user: dict = Depends(get_current_user)) -> dict:
+    """Conferência local da NF-e emitida (sem chamadas externas)."""
+    nota = detalhar_nota(note_id, user)
+    client = get_supabase_admin()
+    empresa = maybe_data(client.from_("companies").select("cnpj").eq("id", str(nota["company_id"])).maybe_single().execute()) or {}
+    caminho = nota.get("storage_path")
+    if not caminho:
+        return {"ok": False, "resumo": "erro", "itens": [{"item": "XML armazenado", "status": "erro", "detalhe": "Esta NF-e não possui XML armazenado."}]}
+    try:
+        conteudo = client.storage.from_(settings.storage_bucket).download(str(caminho))
+    except Exception:
+        return {"ok": False, "resumo": "erro", "itens": [{"item": "XML armazenado", "status": "erro", "detalhe": "Não foi possível localizar o XML no Storage."}]}
+    resultado = _check_nfe_xml(conteudo, str(empresa.get("cnpj") or ""))
+    resultado["note_id"] = note_id
+    resultado["company_id"] = str(nota.get("company_id"))
+    resultado["chave"] = str(nota.get("chave") or "")
+    return resultado
 
 @router.post("/consultas", status_code=201)
 def iniciar_consulta(
