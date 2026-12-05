@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import re
 
+from datetime import datetime, timezone
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.config import settings
@@ -245,3 +248,252 @@ def listar_etiquetas_do_documento(
             "color": tag.get("color"),
         })
     return {"items": itens}
+
+
+def _parse_date(valor: str | None, *, fim: bool = False) -> datetime | None:
+    if not valor:
+        return None
+    v = valor.strip()
+    if not v:
+        return None
+    try:
+        # aceita YYYY-MM-DD
+        if len(v) == 10:
+            dt = datetime.fromisoformat(v)
+            if fim:
+                dt = dt.replace(hour=23, minute=59, second=59, microsecond=999999)
+            return dt.replace(tzinfo=timezone.utc)
+        dt = datetime.fromisoformat(v.replace('Z', '+00:00'))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=422, detail="Data inválida. Use AAAA-MM-DD.") from exc
+
+
+def _norm_text(valor: Any) -> str:
+    return str(valor or "").strip()
+
+
+def _norm_dt(valor: Any) -> str | None:
+    if not valor:
+        return None
+    return str(valor)
+
+
+def _match_q(item: dict, q: str) -> bool:
+    if not q:
+        return True
+    qn = re.sub(r"\D", "", q)
+    hay = " ".join([
+        _norm_text(item.get("chave")),
+        _norm_text(item.get("numero")),
+        _norm_text(item.get("serie")),
+        _norm_text(item.get("emitente_cnpj")),
+        _norm_text(item.get("destinatario_cnpj")),
+        _norm_text(item.get("emitente_nome")),
+        _norm_text(item.get("destinatario_nome")),
+    ]).lower()
+    if q.lower() in hay:
+        return True
+    if qn and qn in re.sub(r"\D", "", hay):
+        return True
+    return False
+
+
+def _map_nfe_emitida(row: dict) -> dict:
+    return {
+        "id": str(row.get("id")),
+        "company_id": str(row.get("company_id")),
+        "document_type": "nfe_emitida",
+        "tipo_label": "NF-e emitida",
+        "chave": _norm_text(row.get("chave")),
+        "numero": _norm_text(row.get("numero")),
+        "serie": _norm_text(row.get("serie")),
+        "emitida_em": _norm_dt(row.get("emitida_em")),
+        "valor": float(row.get("valor") or 0),
+        "situacao": _norm_text(row.get("situacao")) or "autorizada",
+        "emitente_cnpj": _norm_text(row.get("emitente_cnpj")),
+        "destinatario_cnpj": _norm_text(row.get("destinatario_cnpj")),
+        "emitente_nome": "",
+        "destinatario_nome": "",
+        "storage_path": row.get("storage_path"),
+        "xml_disponivel": bool(row.get("storage_path")),
+    }
+
+
+def _map_nfe_recebida(row: dict) -> dict:
+    return {
+        "id": str(row.get("id")),
+        "company_id": str(row.get("company_id")),
+        "document_type": "nfe_recebida",
+        "tipo_label": "NF-e recebida",
+        "chave": _norm_text(row.get("chave")),
+        "numero": _norm_text(row.get("numero")),
+        "serie": _norm_text(row.get("serie")),
+        "emitida_em": _norm_dt(row.get("emitida_em")),
+        "valor": float(row.get("valor") or 0),
+        "situacao": _norm_text(row.get("situacao")) or "autorizada",
+        "emitente_cnpj": _norm_text(row.get("emitente_cnpj")),
+        "destinatario_cnpj": _norm_text(row.get("destinatario_cnpj")),
+        "emitente_nome": "",
+        "destinatario_nome": "",
+        "storage_path": row.get("storage_path"),
+        "xml_disponivel": bool(row.get("storage_path")),
+    }
+
+
+def _map_nfce(row: dict) -> dict:
+    return {
+        "id": str(row.get("id")),
+        "company_id": str(row.get("company_id")),
+        "document_type": "nfce",
+        "tipo_label": "NFC-e",
+        "chave": _norm_text(row.get("chave")),
+        "numero": _norm_text(row.get("numero")),
+        "serie": _norm_text(row.get("serie")),
+        "emitida_em": _norm_dt(row.get("emitida_em")),
+        "valor": float(row.get("valor") or 0),
+        "situacao": _norm_text(row.get("situacao")) or "autorizada",
+        "emitente_cnpj": "",
+        "destinatario_cnpj": "",
+        "emitente_nome": "",
+        "destinatario_nome": _norm_text(row.get("client_name")),
+        "storage_path": row.get("storage_path"),
+        "xml_disponivel": bool(row.get("storage_path")),
+    }
+
+
+def _map_nfse(row: dict) -> dict:
+    return {
+        "id": str(row.get("id")),
+        "company_id": str(row.get("company_id")),
+        "document_type": "nfse",
+        "tipo_label": "NFS-e",
+        "chave": _norm_text(row.get("chave")) or _norm_text(row.get("nsu")),
+        "numero": _norm_text(row.get("numero")),
+        "serie": _norm_text(row.get("serie")),
+        "emitida_em": _norm_dt(row.get("emitida_em")),
+        "valor": float(row.get("valor") or 0),
+        "situacao": _norm_text(row.get("situacao")) or "autorizada",
+        "emitente_cnpj": _norm_text(row.get("prestador_cnpj")),
+        "destinatario_cnpj": _norm_text(row.get("tomador_cnpj")),
+        "emitente_nome": "",
+        "destinatario_nome": "",
+        "storage_path": row.get("storage_path"),
+        "xml_disponivel": bool(row.get("storage_path")),
+    }
+
+
+def _fetch_table(client, table: str, select: str, company_id: str, issue_from: datetime | None, issue_to: datetime | None, status: str | None) -> list[dict]:
+    q = client.from_(table).select(select).eq("company_id", company_id)
+    if status:
+        q = q.eq("situacao", status)
+    if issue_from:
+        q = q.gte("emitida_em", issue_from.isoformat())
+    if issue_to:
+        q = q.lte("emitida_em", issue_to.isoformat())
+    q = q.order("emitida_em", desc=True).limit(2000)
+    return q.execute().data or []
+
+
+@router.get("")
+def listar_documentos(
+    company_id: str = Query(..., min_length=1),
+    type: list[str] = Query(default=[]),
+    tag: list[str] = Query(default=[]),
+    tag_mode: str = Query(default="any"),
+    issue_from: str | None = Query(default=None),
+    issue_to: str | None = Query(default=None),
+    status: str | None = Query(default=None),
+    q: str | None = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=15, ge=1, le=50),
+    sort: str = Query(default="issue_desc"),
+    user: dict = Depends(get_current_user),
+) -> dict:
+    _guard()
+    client = get_supabase_admin()
+    _acesso_empresa(company_id, user, client)
+
+    tipos = [_normalizar_tipo(t) for t in (type or [])] or ["nfce", "nfe_recebida", "nfe_emitida", "nfse"]
+    tag_mode = (tag_mode or "any").lower()
+    if tag_mode not in {"any", "all"}:
+        raise HTTPException(status_code=422, detail="Modo de etiqueta inválido.")
+    tag_ids = [str(t).strip() for t in (tag or []) if str(t).strip()]
+    dt_from = _parse_date(issue_from, fim=False)
+    dt_to = _parse_date(issue_to, fim=True)
+    status_norm = str(status).strip().lower() if status else None
+    q_norm = str(q or "").strip()
+
+    tag_match: dict[tuple[str, str], set[str]] | None = None
+    if tag_ids:
+        tag_rows = (
+            client.from_("document_tags")
+            .select("document_type, document_key, tag_id")
+            .eq("company_id", company_id)
+            .in_("tag_id", tag_ids)
+            .execute()
+            .data or []
+        )
+        tag_match = {}
+        for row in tag_rows:
+            key = (str(row.get("document_type")), str(row.get("document_key")))
+            tag_match.setdefault(key, set()).add(str(row.get("tag_id")))
+        if tag_mode == "all":
+            wanted = set(tag_ids)
+            tag_match = {k: v for k, v in tag_match.items() if wanted.issubset(v)}
+
+    items: list[dict] = []
+    if "nfe_emitida" in tipos:
+        for row in _fetch_table(client, "nfe_emitidas_notes", "id, company_id, chave, numero, serie, emitida_em, valor, situacao, emitente_cnpj, destinatario_cnpj, storage_path", company_id, dt_from, dt_to, status_norm):
+            items.append(_map_nfe_emitida(row))
+    if "nfe_recebida" in tipos:
+        for row in _fetch_table(client, "nfe_notes", "id, company_id, chave, numero, serie, emitida_em, valor, situacao, emitente_cnpj, destinatario_cnpj, storage_path", company_id, dt_from, dt_to, status_norm):
+            items.append(_map_nfe_recebida(row))
+    if "nfce" in tipos:
+        for row in _fetch_table(client, "notes", "id, company_id, chave, numero, serie, emitida_em, valor, situacao, client_name, storage_path", company_id, dt_from, dt_to, status_norm):
+            items.append(_map_nfce(row))
+    if "nfse" in tipos:
+        for row in _fetch_table(client, "nfse_notes", "id, company_id, nsu, chave, numero, serie, emitida_em, valor, situacao, prestador_cnpj, tomador_cnpj, storage_path", company_id, dt_from, dt_to, status_norm):
+            items.append(_map_nfse(row))
+
+    if tag_match is not None:
+        items = [it for it in items if (it["document_type"], it["chave"]) in tag_match]
+
+    if q_norm:
+        items = [it for it in items if _match_q(it, q_norm)]
+
+    # carregar tags dos documentos da página depois de ordenar/paginar? primeiro ordenar
+    reverse = sort != "issue_asc"
+    items.sort(key=lambda it: (it.get("emitida_em") or ""), reverse=reverse)
+
+    total = len(items)
+    start = (page - 1) * page_size
+    end = start + page_size
+    page_items = items[start:end]
+
+    # anexar tags das linhas da página
+    if page_items:
+        keys = [(it["document_type"], it["chave"]) for it in page_items]
+        # buscar todas as tags da empresa e mapear (simples e confiável)
+        tag_rows = (
+            client.from_("document_tags")
+            .select("document_type, document_key, tag_id, tags(id,name,color)")
+            .eq("company_id", company_id)
+            .execute()
+            .data or []
+        )
+        tag_map: dict[tuple[str, str], list[dict]] = {}
+        for row in tag_rows:
+            key = (str(row.get("document_type")), str(row.get("document_key")))
+            tag_obj = row.get("tags") or {}
+            tag_map.setdefault(key, []).append({
+                "id": str(tag_obj.get("id") or row.get("tag_id")),
+                "name": str(tag_obj.get("name") or ""),
+                "color": tag_obj.get("color"),
+            })
+        for it in page_items:
+            it["tags"] = tag_map.get((it["document_type"], it["chave"]), [])
+
+    return {"items": page_items, "total": total, "page": page, "page_size": page_size}

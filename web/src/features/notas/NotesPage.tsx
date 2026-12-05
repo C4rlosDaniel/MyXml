@@ -1,231 +1,242 @@
-import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
-import {
-  Download,
-  FileSearch,
-  MoreHorizontal,
-  Plus,
-  Search,
-  X,
-} from 'lucide-react'
+import { Download, FileSearch, Search, Tag as TagIcon, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Button, Card, StatusBadge, Table, useToast, type Column } from '@/design-system'
+import { Button, Card, Modal, StatusBadge, Table, useToast, type Column } from '@/design-system'
 import { useCompany } from '@/features/empresas/CompanyProvider'
 import { formatChaveNfe, formatCurrency, formatDate } from '@/lib/masks'
+import { documentsService, type DocumentItem } from '@/services/documents.service'
+import { nfeEmitidasService } from '@/services/nfeEmitidas.service'
+import { nfeService } from '@/services/nfe.service'
 import { notesService } from '@/services/notes.service'
-import type { Note, NoteStatus } from '@/types'
+import { tagsService, type DocumentType, type Tag } from '@/services/tags.service'
 
-const statusOptions: { value: NoteStatus | 'todos'; label: string }[] = [
-  { value: 'todos', label: 'Todos os status' },
-  { value: 'rascunho', label: 'Rascunho' },
-  { value: 'enviada', label: 'Enviada' },
-  { value: 'autorizada', label: 'Autorizada' },
-  { value: 'rejeitada', label: 'Rejeitada' },
-  { value: 'cancelada', label: 'Cancelada' },
+const typeOptions: { value: '' | DocumentType; label: string }[] = [
+  { value: '', label: 'Todos os tipos' },
+  { value: 'nfce', label: 'NFC-e' },
+  { value: 'nfe_recebida', label: 'NF-e recebida' },
+  { value: 'nfe_emitida', label: 'NF-e emitida' },
+  { value: 'nfse', label: 'NFS-e' },
 ]
 
-const periodOptions = [
-  { value: '30', label: 'Últimos 30 dias' },
-  { value: '90', label: 'Últimos 90 dias' },
-  { value: '365', label: 'Último ano' },
-  { value: 'todos', label: 'Todo o período' },
+const statusOptions = [
+  { value: '', label: 'Todos os status' },
+  { value: 'autorizada', label: 'Autorizada' },
+  { value: 'cancelada', label: 'Cancelada' },
+  { value: 'rejeitada', label: 'Rejeitada' },
+  { value: 'enviada', label: 'Enviada' },
+  { value: 'rascunho', label: 'Rascunho' },
 ]
 
 const sortOptions = [
-  { value: 'emissao-desc', label: 'Mais recentes' },
-  { value: 'emissao-asc', label: 'Mais antigas' },
-  { value: 'valor-desc', label: 'Maior valor' },
-  { value: 'valor-asc', label: 'Menor valor' },
+  { value: 'issue_desc', label: 'Mais recentes' },
+  { value: 'issue_asc', label: 'Mais antigas' },
 ]
 
 const PAGE_SIZE_OPTIONS = [15, 30, 50] as const
+const selectClass = 'field h-10 rounded-sm px-3 text-sm text-txt-primary focus:border-accent focus:ring-2 focus:ring-accent focus:outline-none'
 
-const selectClass =
-  'field h-10 rounded-sm px-3 text-sm text-txt-primary focus:border-accent focus:ring-2 focus:ring-accent focus:outline-none'
+function tagStyle(color: string | null) {
+  return color ? { borderColor: color, color } : undefined
+}
 
 export function NotesPage() {
   const navigate = useNavigate()
-  const { success, error: showError } = useToast()
+  const { success, error: showError, info } = useToast()
   const { selectedCompany, selectedCompanyId } = useCompany()
-  const [notes, setNotes] = useState<Note[]>([])
-  const [loading, setLoading] = useState(true)
-  const [search, setSearch] = useState('')
-  const [status, setStatus] = useState<NoteStatus | 'todos'>('todos')
-  const [period, setPeriod] = useState('30')
-  const [sort, setSort] = useState('emissao-desc')
+
+  const [items, setItems] = useState<DocumentItem[]>([])
+  const [total, setTotal] = useState(0)
+  const [loading, setLoading] = useState(false)
+  const [q, setQ] = useState('')
+  const [tipo, setTipo] = useState<'' | DocumentType>('')
+  const [status, setStatus] = useState('')
+  const [issueFrom, setIssueFrom] = useState('')
+  const [issueTo, setIssueTo] = useState('')
+  const [sort, setSort] = useState<'issue_desc' | 'issue_asc'>('issue_desc')
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState<number>(15)
-  const [selected, setSelected] = useState<Set<string>>(new Set())
 
-  const baixarXml = async (noteId: string) => {
+  const [tags, setTags] = useState<Tag[]>([])
+  const [tagFilter, setTagFilter] = useState('')
+  const [tagMode, setTagMode] = useState<'any' | 'all'>('any')
+  const [selectedRows, setSelectedRows] = useState<Set<string>>(new Set())
+
+  const [tagModalDoc, setTagModalDoc] = useState<DocumentItem | null>(null)
+  const [docTags, setDocTags] = useState<Tag[]>([])
+  const [tagManagerOpen, setTagManagerOpen] = useState(false)
+  const [newTagName, setNewTagName] = useState('')
+  const [newTagColor, setNewTagColor] = useState('#F26522')
+  const [bulkTagId, setBulkTagId] = useState('')
+
+  const carregarTags = () => {
+    if (!selectedCompanyId) { setTags([]); return }
+    tagsService.list(selectedCompanyId).then(setTags).catch(() => setTags([]))
+  }
+
+  useEffect(() => { carregarTags() }, [selectedCompanyId])
+
+  const carregar = async () => {
+    if (!selectedCompanyId) { setItems([]); setTotal(0); return }
+    setLoading(true)
     try {
-      await notesService.downloadXml(noteId)
-      success('XML baixado!', 'Enviado para a pasta Downloads do navegador.')
+      const res = await documentsService.list({
+        companyId: selectedCompanyId,
+        types: tipo ? [tipo] : undefined,
+        tagIds: tagFilter ? [tagFilter] : undefined,
+        tagMode,
+        issueFrom: issueFrom || undefined,
+        issueTo: issueTo || undefined,
+        status: status || undefined,
+        q: q.trim() || undefined,
+        page,
+        pageSize,
+        sort,
+      })
+      setItems(res.items)
+      setTotal(res.total)
+    } catch (err) {
+      showError('Não foi possível carregar o histórico', err instanceof Error ? err.message : undefined)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => { void carregar() }, [selectedCompanyId, tipo, status, issueFrom, issueTo, sort, page, pageSize, tagFilter, tagMode, q])
+
+  useEffect(() => {
+    if (!tagModalDoc || !selectedCompanyId) { setDocTags([]); return }
+    tagsService.listForDocument(selectedCompanyId, tagModalDoc.documentType, tagModalDoc.chave)
+      .then(setDocTags).catch(() => setDocTags([]))
+  }, [tagModalDoc, selectedCompanyId])
+
+  const pageCount = Math.max(1, Math.ceil(total / pageSize))
+  const currentPage = Math.min(page, pageCount)
+
+  const clearFilters = () => {
+    setQ(''); setTipo(''); setStatus(''); setIssueFrom(''); setIssueTo(''); setSort('issue_desc')
+    setTagFilter(''); setTagMode('any'); setPageSize(15); setPage(1)
+  }
+
+  const toggleRow = (key: string) => {
+    setSelectedRows((cur) => {
+      const next = new Set(cur)
+      if (next.has(key)) next.delete(key); else next.add(key)
+      return next
+    })
+  }
+
+  const rowKey = (row: DocumentItem) => `${row.documentType}:${row.chave || row.id}`
+
+  const togglePage = () => {
+    const all = items.length > 0 && items.every((r) => selectedRows.has(rowKey(r)))
+    setSelectedRows((cur) => {
+      const next = new Set(cur)
+      for (const r of items) { const k = rowKey(r); if (all) next.delete(k); else next.add(k) }
+      return next
+    })
+  }
+
+  const baixarXml = async (row: DocumentItem) => {
+    try {
+      if (row.documentType === 'nfce') await notesService.downloadXml(row.id)
+      else if (row.documentType === 'nfe_emitida') await nfeEmitidasService.downloadXml(row.id)
+      else if (row.documentType === 'nfe_recebida') await nfeService.downloadXml(row.id)
+      else { info('Download de XML para NFS-e estará disponível em breve.'); return }
+      success('XML baixado!', 'Enviado para a pasta Downloads.')
     } catch (err) {
       showError('Não foi possível baixar o XML', err instanceof Error ? err.message : undefined)
     }
   }
 
-  useEffect(() => {
-    notesService.list().then((data) => {
-      setNotes(data)
-      setLoading(false)
-    })
-  }, [])
+  const criarTag = async () => {
+    if (!selectedCompanyId || !newTagName.trim()) return
+    try {
+      await tagsService.create(selectedCompanyId, newTagName.trim(), newTagColor)
+      setNewTagName('')
+      carregarTags()
+      success('Etiqueta criada!')
+    } catch (err) { showError('Não foi possível criar a etiqueta', err instanceof Error ? err.message : undefined) }
+  }
 
-  const filtered = useMemo(() => {
-    const term = search.trim().toLowerCase()
-    const cutoff = new Date()
-    if (period !== 'todos') cutoff.setDate(cutoff.getDate() - Number(period))
+  const excluirTag = async (id: string) => {
+    try { await tagsService.remove(id); carregarTags(); setDocTags((p) => p.filter((t) => t.id !== id)); success('Etiqueta excluída.') }
+    catch (err) { showError('Não foi possível excluir a etiqueta', err instanceof Error ? err.message : undefined) }
+  }
 
-    const result = notes.filter((note) => {
-      if (note.companyId !== selectedCompanyId) return false
-      if (status !== 'todos' && note.situacao !== status) return false
-      if (period !== 'todos' && new Date(note.emitidaEm) < cutoff) return false
-      if (!term) return true
-      return [note.numero, note.chave, note.clientName ?? ''].some((field) =>
-        field.toLowerCase().includes(term),
+  const alternarTagDoc = async (tagId: string) => {
+    if (!selectedCompanyId || !tagModalDoc) return
+    const aplicada = docTags.some((t) => t.id === tagId)
+    try {
+      if (aplicada) {
+        await tagsService.unapply(selectedCompanyId, tagModalDoc.documentType, tagModalDoc.chave, [tagId])
+        setDocTags((p) => p.filter((t) => t.id !== tagId))
+      } else {
+        await tagsService.apply(selectedCompanyId, tagModalDoc.documentType, tagModalDoc.chave, [tagId])
+        const tag = tags.find((t) => t.id === tagId)
+        if (tag) setDocTags((p) => [...p, tag])
+      }
+      void carregar()
+    } catch (err) { showError('Não foi possível atualizar a etiqueta', err instanceof Error ? err.message : undefined) }
+  }
+
+  const aplicarLote = async (action: 'apply' | 'remove') => {
+    if (!selectedCompanyId || !bulkTagId || selectedRows.size === 0) return
+    const selectedItems = items.filter((it) => selectedRows.has(rowKey(it)))
+    try {
+      await tagsService.bulk(
+        selectedCompanyId,
+        selectedItems.map((it) => ({ document_type: it.documentType, document_key: it.chave })),
+        [bulkTagId],
+        action,
       )
-    })
-
-    const [field, direction] = sort.split('-')
-    return result.sort((a, b) => {
-      const left = field === 'valor' ? a.valor : new Date(a.emitidaEm).getTime()
-      const right = field === 'valor' ? b.valor : new Date(b.emitidaEm).getTime()
-      return direction === 'asc' ? left - right : right - left
-    })
-  }, [notes, selectedCompanyId, search, status, period, sort])
-
-  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize))
-  const currentPage = Math.min(page, pageCount)
-  const pageRows = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize)
-
-  const toggleRow = (id: string) => {
-    setSelected((current) => {
-      const next = new Set(current)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
+      success(action === 'apply' ? 'Etiqueta aplicada em lote.' : 'Etiqueta removida em lote.')
+      setSelectedRows(new Set())
+      void carregar()
+    } catch (err) { showError('Falha na ação em lote', err instanceof Error ? err.message : undefined) }
   }
 
-  const togglePage = () => {
-    const allSelected = pageRows.every((row) => selected.has(row.id))
-    setSelected((current) => {
-      const next = new Set(current)
-      pageRows.forEach((row) => (allSelected ? next.delete(row.id) : next.add(row.id)))
-      return next
-    })
-  }
-
-  const clearFilters = () => {
-    setSearch('')
-    setStatus('todos')
-    setPeriod('30')
-    setSort('emissao-desc')
-    setPageSize(15)
-    setPage(1)
-  }
-
-  const columns: Column<Note>[] = [
+  const columns: Column<DocumentItem>[] = [
     {
-      key: 'select',
+      key: 'sel',
       header: 'Selecionar',
       headerRender: () => (
-        <input
-          type="checkbox"
-          aria-label="Selecionar todas as notas da página"
-          checked={pageRows.length > 0 && pageRows.every((row) => selected.has(row.id))}
-          onChange={togglePage}
-          className="h-4 w-4 accent-[var(--primary)]"
-        />
+        <input type="checkbox" aria-label="Selecionar página" checked={items.length > 0 && items.every((r) => selectedRows.has(rowKey(r)))} onChange={togglePage} className="h-4 w-4 accent-[var(--primary)]" />
       ),
       render: (row) => (
-        <input
-          type="checkbox"
-          aria-label={`Selecionar nota ${row.numero}`}
-          checked={selected.has(row.id)}
-          onChange={() => toggleRow(row.id)}
-          className="h-4 w-4 accent-[var(--primary)]"
-        />
+        <input type="checkbox" aria-label={`Selecionar ${row.numero || row.chave}`} checked={selectedRows.has(rowKey(row))} onChange={() => toggleRow(rowKey(row))} className="h-4 w-4 accent-[var(--primary)]" />
       ),
-      headerClassName: 'w-10',
-      cellClassName: 'w-10',
+      headerClassName: 'w-10', cellClassName: 'w-10',
     },
+    { key: 'tipo', header: 'Tipo', render: (row) => <span className="text-xs font-medium text-txt-secondary">{row.tipoLabel}</span> },
     {
-      key: 'numero',
-      header: 'Número',
-      render: (row) => (
+      key: 'numero', header: 'Número / Série', render: (row) => (
         <div>
-          <p className="tabular font-medium text-txt-primary">Nº {row.numero}</p>
-          <p className="font-mono text-xs text-txt-muted">Série {row.serie}</p>
+          <p className="tabular font-medium text-txt-primary">Nº {row.numero || '—'}</p>
+          <p className="font-mono text-xs text-txt-muted">Série {row.serie || '—'}</p>
         </div>
-      ),
+      )
+    },
+    { key: 'chave', header: 'Chave', render: (row) => <span className="font-mono text-xs tabular text-txt-muted">{formatChaveNfe(row.chave)}</span> },
+    { key: 'emissao', header: 'Emissão', render: (row) => <span className="tabular">{row.emitidaEm ? formatDate(row.emitidaEm, true) : '—'}</span> },
+    { key: 'valor', header: 'Valor', render: (row) => <span className="tabular text-right font-medium">{formatCurrency(row.valor)}</span>, headerClassName: 'text-right', cellClassName: 'text-right' },
+    { key: 'status', header: 'Situação', render: (row) => <StatusBadge status={row.situacao as any} /> },
+    {
+      key: 'tags', header: 'Etiquetas', render: (row) => (
+        <div className="flex flex-wrap gap-1">
+          {(row.tags || []).slice(0, 3).map((t) => (
+            <span key={t.id} className="rounded-full border px-2 py-0.5 text-[11px]" style={tagStyle(t.color)}>{t.name}</span>
+          ))}
+          {(row.tags || []).length > 3 && <span className="text-[11px] text-txt-muted">+{row.tags.length - 3}</span>}
+        </div>
+      )
     },
     {
-      key: 'cliente',
-      header: 'Cliente',
-      render: (row) => <span className="truncate">{row.clientName ?? '—'}</span>,
-    },
-    {
-      key: 'chave',
-      header: 'Chave de acesso',
-      render: (row) => (
-        <span className="font-mono text-xs tabular text-txt-muted">{formatChaveNfe(row.chave)}</span>
-      ),
-    },
-    {
-      key: 'valor',
-      header: 'Valor',
-      render: (row) => <span className="tabular text-right font-medium">{formatCurrency(row.valor)}</span>,
-      headerClassName: 'text-right',
-      cellClassName: 'text-right',
-    },
-    {
-      key: 'status',
-      header: 'Situação',
-      render: (row) => <StatusBadge status={row.situacao} />,
-    },
-    {
-      key: 'emissao',
-      header: 'Emissão',
-      render: (row) => <span className="tabular">{formatDate(row.emitidaEm, true)}</span>,
-    },
-    {
-      key: 'acoes',
-      header: '',
-      render: (row) => (
-        <DropdownMenu.Root>
-          <DropdownMenu.Trigger asChild>
-            <button
-              aria-label={`Ações da nota ${row.numero}`}
-              className="focus-ring rounded-sm p-1.5 text-txt-muted hover:bg-hover hover:text-txt-primary"
-            >
-              <MoreHorizontal className="h-4 w-4" />
-            </button>
-          </DropdownMenu.Trigger>
-          <DropdownMenu.Portal>
-            <DropdownMenu.Content
-              align="end"
-              sideOffset={4}
-              className="surface-raised z-50 min-w-48 p-1 shadow-md"
-            >
-              <DropdownMenu.Item
-                className="cursor-pointer rounded-sm px-3 py-2 text-sm outline-none data-[highlighted]:bg-hover"
-                onSelect={() => navigate(`/notas/${row.id}`)}
-              >
-                Ver detalhe
-              </DropdownMenu.Item>
-              <DropdownMenu.Item
-                className="flex cursor-pointer items-center gap-2 rounded-sm px-3 py-2 text-sm outline-none data-[highlighted]:bg-hover"
-                onSelect={() => void baixarXml(row.id)}
-              >
-                <Download className="h-4 w-4" /> Baixar XML
-              </DropdownMenu.Item>
-            </DropdownMenu.Content>
-          </DropdownMenu.Portal>
-        </DropdownMenu.Root>
-      ),
+      key: 'acoes', header: '', render: (row) => (
+        <div className="flex flex-wrap gap-1">
+          <Button variant="ghost" size="sm" onClick={() => setTagModalDoc(row)} aria-label="Etiquetas"><TagIcon className="h-4 w-4" /></Button>
+          <Button variant="ghost" size="sm" onClick={() => void baixarXml(row)} aria-label="Baixar XML"><Download className="h-4 w-4" /></Button>
+        </div>
+      )
     },
   ]
 
@@ -235,107 +246,57 @@ export function NotesPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-txt-primary">Histórico das Notas</h1>
           <p className="mt-1 text-sm text-txt-secondary">
-            Notas de {selectedCompany?.nomeExibicao || selectedCompany?.razaoSocial || '—'} —{' '}
-            {filtered.length} resultado(s) no período.
+            Notas de {selectedCompany?.nomeExibicao || selectedCompany?.razaoSocial || '—'} — {total} resultado(s).
           </p>
         </div>
-        <Button onClick={() => navigate('/baixar')}>
-          <Download className="h-4 w-4" /> Baixar notas
-        </Button>
+        <div className="flex gap-2">
+          <Button variant="secondary" onClick={() => setTagManagerOpen(true)}><TagIcon className="h-4 w-4" /> Etiquetas</Button>
+          <Button onClick={() => navigate('/baixar')}><Download className="h-4 w-4" /> Baixar notas</Button>
+        </div>
       </header>
 
       <Card className="mb-4 p-4">
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative min-w-[220px] flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-txt-muted" />
-            <input
-              type="search"
-              value={search}
-              onChange={(event) => {
-                setSearch(event.target.value)
-                setPage(1)
-              }}
-              placeholder="Buscar por número, chave ou cliente"
-              aria-label="Buscar notas"
-              className="field h-10 w-full pl-9 pr-3 text-sm focus:border-accent focus:ring-2 focus:ring-accent focus:outline-none"
-            />
+            <input type="search" value={q} onChange={(e) => { setQ(e.target.value); setPage(1) }} placeholder="Buscar por chave, número, emitente ou destinatário" aria-label="Buscar" className="field h-10 w-full pl-9 pr-3 text-sm focus:border-accent focus:ring-2 focus:ring-accent focus:outline-none" />
           </div>
-
-          <select
-            aria-label="Filtrar por status"
-            className={selectClass}
-            value={status}
-            onChange={(event) => {
-              setStatus(event.target.value as NoteStatus | 'todos')
-              setPage(1)
-            }}
-          >
-            {statusOptions.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
+          <select aria-label="Tipo" className={selectClass} value={tipo} onChange={(e) => { setTipo(e.target.value as '' | DocumentType); setPage(1) }}>
+            {typeOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
-
-          <select
-            aria-label="Filtrar por período"
-            className={selectClass}
-            value={period}
-            onChange={(event) => {
-              setPeriod(event.target.value)
-              setPage(1)
-            }}
-          >
-            {periodOptions.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
+          <select aria-label="Status" className={selectClass} value={status} onChange={(e) => { setStatus(e.target.value); setPage(1) }}>
+            {statusOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
-
-          <select
-            aria-label="Ordenar notas"
-            className={selectClass}
-            value={sort}
-            onChange={(event) => setSort(event.target.value)}
-          >
-            {sortOptions.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
+          <select aria-label="Etiqueta" className={selectClass} value={tagFilter} onChange={(e) => { setTagFilter(e.target.value); setPage(1) }}>
+            <option value="">Todas as etiquetas</option>
+            {tags.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
           </select>
-
-          <select
-            aria-label="Itens por página"
-            className={selectClass}
-            value={pageSize}
-            onChange={(event) => {
-              setPageSize(Number(event.target.value))
-              setPage(1)
-            }}
-          >
-            {PAGE_SIZE_OPTIONS.map((size) => (
-              <option key={size} value={size}>{size} por página</option>
-            ))}
+          <select aria-label="Modo etiqueta" className={selectClass} value={tagMode} onChange={(e) => setTagMode(e.target.value as 'any' | 'all')}>
+            <option value="any">Qualquer etiqueta</option>
+            <option value="all">Todas as etiquetas</option>
           </select>
-
-          {(search || status !== 'todos' || period !== '30' || pageSize !== 15) && (
-            <Button variant="ghost" size="sm" onClick={clearFilters}>
-              <X className="h-4 w-4" /> Limpar
-            </Button>
-          )}
+          <input type="date" aria-label="Data inicial" className={selectClass} value={issueFrom} onChange={(e) => { setIssueFrom(e.target.value); setPage(1) }} />
+          <input type="date" aria-label="Data final" className={selectClass} value={issueTo} onChange={(e) => { setIssueTo(e.target.value); setPage(1) }} />
+          <select aria-label="Ordenar" className={selectClass} value={sort} onChange={(e) => setSort(e.target.value as 'issue_desc' | 'issue_asc')}>
+            {sortOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+          <select aria-label="Itens por página" className={selectClass} value={pageSize} onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1) }}>
+            {PAGE_SIZE_OPTIONS.map((s) => <option key={s} value={s}>{s} por página</option>)}
+          </select>
+          <Button variant="ghost" size="sm" onClick={clearFilters}><X className="h-4 w-4" /> Limpar</Button>
         </div>
 
-        {selected.size > 0 && (
+        {selectedRows.size > 0 && (
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-sm border border-accent-border bg-accent-soft px-3 py-2">
-            <span className="text-sm font-medium text-primary-fg">
-              {selected.size} {selected.size === 1 ? 'nota selecionada' : 'notas selecionadas'}
-            </span>
-            <div className="flex gap-2">
-              <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>
-                Limpar seleção
-              </Button>
+            <span className="text-sm font-medium text-primary-fg">{selectedRows.size} nota(s) selecionada(s)</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <select aria-label="Etiqueta para lote" className={selectClass} value={bulkTagId} onChange={(e) => setBulkTagId(e.target.value)}>
+                <option value="">Escolha a etiqueta</option>
+                {tags.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+              </select>
+              <Button size="sm" variant="secondary" disabled={!bulkTagId} onClick={() => void aplicarLote('apply')}>Aplicar etiqueta</Button>
+              <Button size="sm" variant="ghost" disabled={!bulkTagId} onClick={() => void aplicarLote('remove')}>Remover etiqueta</Button>
+              <Button size="sm" variant="ghost" onClick={() => setSelectedRows(new Set())}>Limpar seleção</Button>
             </div>
           </div>
         )}
@@ -343,53 +304,63 @@ export function NotesPage() {
 
       <Table
         columns={columns}
-        data={pageRows}
+        data={items}
         isLoading={loading}
-        rowKey={(row) => row.id}
+        rowKey={(row) => rowKey(row)}
         empty={
           <Card className="flex flex-col items-center px-6 py-14 text-center">
-            <div className="flex h-14 w-14 items-center justify-center rounded-full bg-subtle text-txt-muted">
-              <FileSearch className="h-6 w-6" />
-            </div>
+            <div className="flex h-14 w-14 items-center justify-center rounded-full bg-subtle text-txt-muted"><FileSearch className="h-6 w-6" /></div>
             <p className="mt-4 text-sm font-semibold text-txt-primary">Nenhuma nota encontrada</p>
-            <p className="mt-1 max-w-sm text-sm text-txt-secondary">
-              Tente ajustar os filtros ou o período da consulta.
-            </p>
-            <Button variant="secondary" size="sm" className="mt-5" onClick={clearFilters}>
-              Limpar filtros
-            </Button>
+            <p className="mt-1 max-w-sm text-sm text-txt-secondary">Ajuste os filtros ou o período para ver resultados.</p>
+            <Button variant="secondary" size="sm" className="mt-5" onClick={clearFilters}>Limpar filtros</Button>
           </Card>
         }
       />
 
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-        <p className="text-xs text-txt-muted">
-          {filtered.length === 0
-            ? 'Nenhum resultado'
-            : `Exibindo ${(currentPage - 1) * pageSize + 1}–${Math.min(currentPage * pageSize, filtered.length)} de ${filtered.length}`}
-        </p>
+        <p className="text-xs text-txt-muted">{total === 0 ? 'Nenhum resultado' : `Exibindo ${(currentPage - 1) * pageSize + 1}–${Math.min(currentPage * pageSize, total)} de ${total}`}</p>
         <div className="flex items-center gap-2">
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={currentPage === 1}
-            onClick={() => setPage((value) => Math.max(1, value - 1))}
-          >
-            Anterior
-          </Button>
-          <span className="tabular text-sm text-txt-secondary">
-            {currentPage} / {pageCount}
-          </span>
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={currentPage === pageCount}
-            onClick={() => setPage((value) => Math.min(pageCount, value + 1))}
-          >
-            Próxima
-          </Button>
+          <Button variant="secondary" size="sm" disabled={currentPage === 1} onClick={() => setPage((v) => Math.max(1, v - 1))}>Anterior</Button>
+          <span className="tabular text-sm text-txt-secondary">{currentPage} / {pageCount}</span>
+          <Button variant="secondary" size="sm" disabled={currentPage === pageCount} onClick={() => setPage((v) => Math.min(pageCount, v + 1))}>Próxima</Button>
         </div>
       </div>
+
+      <Modal open={tagManagerOpen} onOpenChange={setTagManagerOpen} title="Etiquetas" description="Crie etiquetas por empresa e use no histórico das notas." size="md" footer={<Button variant="secondary" onClick={() => setTagManagerOpen(false)}>Fechar</Button>}>
+        <div className="space-y-4">
+          <div className="flex flex-wrap gap-2">
+            <input aria-label="Nome da etiqueta" className="field h-10 min-w-[180px] flex-1 px-3 text-sm" placeholder="Nome da etiqueta (ex.: Bar)" value={newTagName} onChange={(e) => setNewTagName(e.target.value)} />
+            <input aria-label="Cor da etiqueta" type="color" value={newTagColor} onChange={(e) => setNewTagColor(e.target.value)} className="h-10 w-12 rounded-sm border border-line bg-transparent p-1" />
+            <Button onClick={() => void criarTag()} disabled={!selectedCompanyId || !newTagName.trim()}>Criar</Button>
+          </div>
+          <div className="space-y-2">
+            {tags.length === 0 ? <p className="text-sm text-txt-muted">Nenhuma etiqueta criada.</p> : tags.map((tag) => (
+              <div key={tag.id} className="flex items-center justify-between gap-3 rounded-sm border border-line px-3 py-2">
+                <div className="flex items-center gap-2"><span className="h-3 w-3 rounded-full" style={{ backgroundColor: tag.color ?? 'var(--accent)' }} /><span className="text-sm text-txt-primary">{tag.name}</span></div>
+                <Button variant="ghost" size="sm" onClick={() => void excluirTag(tag.id)}>Excluir</Button>
+              </div>
+            ))}
+          </div>
+        </div>
+      </Modal>
+
+      <Modal open={tagModalDoc !== null} onOpenChange={(open) => !open && setTagModalDoc(null)} title="Etiquetas da nota" description={tagModalDoc ? `${tagModalDoc.tipoLabel} • ${tagModalDoc.numero || tagModalDoc.chave}` : ''} size="md" footer={<Button variant="secondary" onClick={() => setTagModalDoc(null)}>Fechar</Button>}>
+        {tagModalDoc && (
+          <div className="space-y-3">
+            <p className="font-mono text-xs text-txt-muted break-all">{formatChaveNfe(tagModalDoc.chave)}</p>
+            <div className="flex flex-wrap gap-2">
+              {tags.length === 0 ? <p className="text-sm text-txt-muted">Crie etiquetas primeiro.</p> : tags.map((tag) => {
+                const aplicada = docTags.some((t) => t.id === tag.id)
+                return (
+                  <button key={tag.id} type="button" onClick={() => void alternarTagDoc(tag.id)} className={`rounded-full border px-3 py-1 text-xs ${aplicada ? 'bg-accent-soft border-accent-border text-primary-fg' : 'border-line text-txt-secondary hover:bg-hover'}`}>
+                    {aplicada ? '✓ ' : '+ '}{tag.name}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   )
 }
