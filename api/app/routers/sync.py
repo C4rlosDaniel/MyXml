@@ -366,6 +366,46 @@ def list_user_certificates(user: dict = Depends(get_current_user)) -> dict:
     return {'certificates': rows}
 
 
+@router.get('/authorized-certificates')
+def list_authorized_certificates(user: dict = Depends(get_current_user)) -> dict:
+    """Lista somente certificados do perfil que já estão autorizados para busca automática (schedule enabled)."""
+    _guard()
+    client = get_supabase_admin()
+    ids = allowed_company_ids(user, client)
+    sched_q = client.from_('document_sync_schedules').select('company_id').eq('enabled', True)
+    if user.get('id'):
+        sched_q = sched_q.eq('owner_user_id', user.get('id'))
+    scheds = sched_q.execute().data or []
+    company_ids = list(dict.fromkeys(str(s.get('company_id')) for s in scheds if s.get('company_id')))
+    if not company_ids:
+        return {'certificates': []}
+    if ids is not None:
+        company_ids = [c for c in company_ids if c in ids]
+    if not company_ids:
+        return {'certificates': []}
+    rows = (
+        client.from_('company_certificates')
+        .select('company_id, cnpj, razao_social, fingerprint_sha256, valido_ate')
+        .in_('company_id', company_ids)
+        .execute()
+        .data or []
+    )
+    for r in rows:
+        if not r.get('fingerprint_sha256'):
+            r['fingerprint_sha256'] = r.get('fingerprint_sha256') or r.get('company_id') or ''
+    empresas = (
+        client.from_('companies')
+        .select('id, nome_exibicao, razao_social')
+        .in_('id', [str(r.get('company_id')) for r in rows if r.get('company_id')])
+        .execute()
+        .data or []
+    )
+    nome_por_id = {str(e.get('id')): (e.get('nome_exibicao') or e.get('razao_social') or '') for e in empresas}
+    for r in rows:
+        r['nome_exibicao'] = nome_por_id.get(str(r.get('company_id')), '') or r.get('razao_social') or ''
+    return {'certificates': rows}
+
+
 @router.post('/authorize')
 def authorize_automatic_search(payload: dict, user: dict = Depends(get_current_user)) -> dict:
     "Autorizacao do usuario comum: agenda busca automatica a cada 12 horas para os tipos do certificado."

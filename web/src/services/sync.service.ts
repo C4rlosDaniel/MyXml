@@ -85,6 +85,18 @@ export const syncService = {
     }))
   },
 
+  async listAuthorizedCertificates(): Promise<SyncCertificate[]> {
+    const r = await apiRequest<{ certificates: Record<string, unknown>[] }>('/sync/authorized-certificates')
+    return (r.certificates ?? []).map((c) => ({
+      companyId: String(c.company_id),
+      cnpj: String(c.cnpj ?? ''),
+      razaoSocial: String(c.razao_social ?? ''),
+      nomeExibicao: String(c.nome_exibicao ?? c.razao_social ?? ''),
+      fingerprintSha256: c.fingerprint_sha256 ? String(c.fingerprint_sha256) : null,
+      validoAte: c.valido_ate ? String(c.valido_ate) : null,
+    }))
+  },
+
   async authorize(companyId: string, fingerprintsSha256?: string[] | null) {
     return apiRequest<Record<string, unknown>>('/sync/authorize', {
       method: 'POST',

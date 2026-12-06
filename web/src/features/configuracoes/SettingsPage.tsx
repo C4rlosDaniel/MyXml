@@ -15,6 +15,8 @@ interface CertificateStatus {
   titular?: string
 }
 
+const AUTOMATION_ACCEPTED_KEY = 'myxml-automation-accepted'
+
 export function SettingsPage() {
   const { success, info, error: showError } = useToast()
   const { selectedCompany, selectedCompanyId } = useCompany()
@@ -23,9 +25,21 @@ export function SettingsPage() {
   const [certStatus, setCertStatus] = useState<CertificateStatus | null>(null)
   const [uploading, setUploading] = useState(false)
   const [autoSyncEnabled, setAutoSyncEnabled] = useState(false)
-  const [savingAutomation, setSavingAutomation] = useState(false)
+  // Loading separados: Ativar não desabilita Desativar e vice-versa
+  const [savingActivate, setSavingActivate] = useState(false)
+  const [savingDeactivate, setSavingDeactivate] = useState(false)
   const [settingsCertificados, setSettingsCertificados] = useState<SyncCertificate[]>([])
   const [settingsCertificateCompanyIds, setSettingsCertificateCompanyIds] = useState<string[]>([])
+  // Card de aceite dos termos (uma vez só)
+  const [showTermsCard, setShowTermsCard] = useState(false)
+  const [termsAccepted, setTermsAccepted] = useState(false)
+  const [automationAccepted, setAutomationAccepted] = useState(() => {
+    try { return localStorage.getItem(AUTOMATION_ACCEPTED_KEY) === 'true' } catch { return false }
+  })
+  // Card granular para desativar
+  const [showDisableCard, setShowDisableCard] = useState(false)
+  const [authorizedCertificates, setAuthorizedCertificates] = useState<SyncCertificate[]>([])
+  const [disableCertificateIds, setDisableCertificateIds] = useState<string[]>([])
 
   const save = () => {
     success('Configuracoes salvas.')
@@ -61,57 +75,78 @@ export function SettingsPage() {
       showError('Selecione uma empresa', 'Escolha uma empresa antes de ativar a busca automatica.')
       return
     }
-    if (autoSyncEnabled && settingsCertificateCompanyIds.length === 0) {
+    if (!autoSyncEnabled) return
+    if (settingsCertificateCompanyIds.length === 0) {
       showError('Selecione certificados', 'Escolha pelo menos um certificado para a busca automatica.')
       return
     }
-    setSavingAutomation(true)
+    // Card de aceite dos termos (uma vez só)
+    if (!automationAccepted) {
+      setTermsAccepted(false)
+      setShowTermsCard(true)
+      return
+    }
+    await autorizarCertificadosSelecionados()
+  }
+
+  async function autorizarCertificadosSelecionados() {
+    setSavingActivate(true)
     try {
-      if (autoSyncEnabled) {
-        // Autoriza a busca automática para os certificados selecionados, vinculada ao perfil
-        for (const companyId of settingsCertificateCompanyIds) {
-          const cert = settingsCertificados.find((c) => c.companyId === companyId)
-          const fps = cert?.fingerprintSha256 ? [cert.fingerprintSha256] : [companyId]
-          await syncService.authorize(companyId, fps)
-        }
-        success(
-          'Busca automatica ativada',
-          'A partir de agora o sistema vai consultar e baixar automaticamente as notas novas dos certificados selecionados, sem acao manual. Consulta Completa atualiza a lista e armazena os XMLs completos; o sistema respeita os limites da SEFAZ. Voce pode desativar a busca automatica a qualquer momento.',
-        )
-      } else {
-        await desativarAutomacao()
+      // Autoriza a busca automática para os certificados selecionados, vinculada ao perfil
+      for (const companyId of settingsCertificateCompanyIds) {
+        const cert = settingsCertificados.find((c) => c.companyId === companyId)
+        const fps = cert?.fingerprintSha256 ? [cert.fingerprintSha256] : [companyId]
+        await syncService.authorize(companyId, fps)
       }
+      success(
+        'Busca automatica ativada',
+        'A partir de agora o sistema vai consultar e baixar automaticamente as notas novas dos certificados selecionados, sem acao manual. Consulta Completa atualiza a lista e armazena os XMLs completos; o sistema respeita os limites da SEFAZ. Voce pode desativar a busca automatica a qualquer momento em Configuracoes.',
+      )
     } catch (err) {
       showError(
         'Nao foi possivel salvar',
         err instanceof Error ? err.message : undefined,
       )
     } finally {
-      setSavingAutomation(false)
+      setSavingActivate(false)
     }
   }
 
-  async function desativarAutomacao() {
-    // Revoga para as empresas dos certificados que estavam selecionados
-    const companyIds = new Set<string>(settingsCertificateCompanyIds)
-    for (const cert of settingsCertificados) {
-      if (cert.companyId) companyIds.add(cert.companyId)
-    }
-    if (selectedCompanyId) companyIds.add(selectedCompanyId)
-    for (const companyId of companyIds) {
-      await syncService.revokeAuthorize(companyId)
-    }
-    success('Busca automatica desativada', 'O sistema nao vai mais consultar e baixar automaticamente. Voce pode reativar a qualquer momento.')
+  async function confirmarAceite() {
+    if (!termsAccepted) return
+    try { localStorage.setItem(AUTOMATION_ACCEPTED_KEY, 'true') } catch { /* noop */ }
+    setAutomationAccepted(true)
+    setShowTermsCard(false)
+    await autorizarCertificadosSelecionados()
   }
 
-  async function desativarBuscaAutomatica() {
+  async function abrirDesativar() {
     if (!selectedCompanyId) {
       showError('Selecione uma empresa', 'Escolha uma empresa antes de desativar a busca automatica.')
       return
     }
-    setSavingAutomation(true)
     try {
-      await desativarAutomacao()
+      const certs = await syncService.listAuthorizedCertificates()
+      setAuthorizedCertificates(certs)
+      setDisableCertificateIds(certs.map((c) => c.companyId).filter(Boolean))
+    } catch {
+      setAuthorizedCertificates([])
+      setDisableCertificateIds([])
+    }
+    setShowDisableCard(true)
+  }
+
+  async function confirmarDesativar() {
+    setSavingDeactivate(true)
+    try {
+      for (const companyId of disableCertificateIds) {
+        await syncService.revokeAuthorize(companyId)
+      }
+      success(
+        'Busca automatica desativada',
+        'Desativada somente para os certificados selecionados. Voce pode reativar a qualquer momento em Configuracoes.',
+      )
+      setShowDisableCard(false)
       setAutoSyncEnabled(false)
     } catch (err) {
       showError(
@@ -119,7 +154,7 @@ export function SettingsPage() {
         err instanceof Error ? err.message : undefined,
       )
     } finally {
-      setSavingAutomation(false)
+      setSavingDeactivate(false)
     }
   }
 
@@ -244,7 +279,7 @@ export function SettingsPage() {
                 type="checkbox"
                 checked={autoSyncEnabled}
                 onChange={(e) => setAutoSyncEnabled(e.target.checked)}
-                disabled={savingAutomation}
+                disabled={savingActivate || savingDeactivate}
               />
             </label>
 
@@ -267,7 +302,7 @@ export function SettingsPage() {
                           <input
                             type="checkbox"
                             checked={checked}
-                            disabled={savingAutomation}
+                            disabled={savingActivate}
                             onChange={(e) => {
                               if (e.target.checked) {
                                 setSettingsCertificateCompanyIds((prev) => [...prev, id])
@@ -291,10 +326,11 @@ export function SettingsPage() {
               <Button
                 size="sm"
                 onClick={salvarAutomacao}
-                loading={savingAutomation}
+                loading={savingActivate}
                 disabled={
                   !selectedCompanyId ||
-                  savingAutomation ||
+                  savingActivate ||
+                  savingDeactivate ||
                   !autoSyncEnabled ||
                   settingsCertificateCompanyIds.length === 0
                 }
@@ -305,9 +341,9 @@ export function SettingsPage() {
               <Button
                 size="sm"
                 variant="secondary"
-                onClick={desativarBuscaAutomatica}
-                loading={savingAutomation}
-                disabled={!selectedCompanyId || savingAutomation}
+                onClick={abrirDesativar}
+                loading={savingDeactivate}
+                disabled={!selectedCompanyId || savingActivate || savingDeactivate}
               >
                 Desativar busca automatica
               </Button>
@@ -323,6 +359,66 @@ export function SettingsPage() {
           </dl>
         </Card>
       </div>
+
+      {showTermsCard && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label="Autorizar busca automatica">
+          <Card className="w-full max-w-md p-5">
+            <h2 className="text-sm font-semibold text-txt-primary">Autorizar busca automática</h2>
+            <div className="mt-3 space-y-2 text-xs text-txt-secondary">
+              <p>Ao autorizar, o sistema vai consultar e baixar automaticamente as notas novas dos certificados selecionados de 12 em 12 horas, sem ação manual.</p>
+              <p>O sistema respeita os limites da SEFAZ e não emite, cancela nem transmite notas fiscais. Apenas consulta e baixa XMLs. Você pode desativar a busca automática a qualquer momento em Configurações.</p>
+            </div>
+            <label className="mt-4 flex items-start gap-2 text-sm">
+              <input type="checkbox" checked={termsAccepted} onChange={(e) => setTermsAccepted(e.target.checked)} className="mt-0.5" />
+              <span>Li e concordo com os termos da busca automática.</span>
+            </label>
+            <div className="mt-5 flex items-center justify-end gap-2">
+              <Button size="sm" variant="secondary" onClick={() => setShowTermsCard(false)} disabled={savingActivate}>Cancelar</Button>
+              <Button size="sm" onClick={confirmarAceite} disabled={!termsAccepted || savingActivate} loading={savingActivate}>Confirmar ativação</Button>
+            </div>
+          </Card>
+        </div>
+      )}
+
+      {showDisableCard && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label="Desativar busca automatica">
+          <Card className="w-full max-w-md p-5">
+            <h2 className="text-sm font-semibold text-txt-primary">Desativar busca automática</h2>
+            <p className="mt-1 text-xs text-txt-secondary">Selecione somente os certificados que deseja desativar. Os não marcados permanecem autorizados.</p>
+            <div className="mt-3 space-y-1 max-h-48 overflow-y-auto rounded-sm border border-line p-2">
+              {authorizedCertificates.length === 0 ? (
+                <p className="text-xs text-[var(--ink-muted)]">Nenhum certificado autorizado para busca automática.</p>
+              ) : (
+                authorizedCertificates.map((cert) => {
+                  const id = cert.companyId
+                  const checked = disableCertificateIds.includes(id)
+                  return (
+                    <label key={id} className="flex items-center gap-2 text-sm py-1">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={savingDeactivate}
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            setDisableCertificateIds((prev) => [...prev, id])
+                          } else {
+                            setDisableCertificateIds((prev) => prev.filter((x) => x !== id))
+                          }
+                        }}
+                      />
+                      <span className="flex-1 truncate">{cert.nomeExibicao || cert.razaoSocial} — CNPJ {cert.cnpj}</span>
+                    </label>
+                  )
+                })
+              )}
+            </div>
+            <div className="mt-5 flex items-center justify-end gap-2">
+              <Button size="sm" variant="secondary" onClick={() => setShowDisableCard(false)} disabled={savingDeactivate}>Cancelar</Button>
+              <Button size="sm" variant="danger" onClick={confirmarDesativar} disabled={savingDeactivate || disableCertificateIds.length === 0} loading={savingDeactivate}>Confirmar desativação</Button>
+            </div>
+          </Card>
+        </div>
+      )}
     </div>
   )
 }
