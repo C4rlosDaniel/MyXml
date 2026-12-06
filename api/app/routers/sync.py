@@ -333,19 +333,23 @@ def list_user_certificates(user: dict = Depends(get_current_user)) -> dict:
         rows = (
             client.from_('company_certificates')
             .select('company_id, cnpj, razao_social, fingerprint_sha256, valido_ate')
-            .not_('fingerprint_sha256', 'is', None)
             .execute()
             .data or []
         )
     else:
+        if not ids:
+            return {'certificates': []}
         rows = (
             client.from_('company_certificates')
             .select('company_id, cnpj, razao_social, fingerprint_sha256, valido_ate')
-            .not_('fingerprint_sha256', 'is', None)
             .in_('company_id', ids)
             .execute()
             .data or []
         )
+    # Garante fingerprint mesmo para registros legados sem o campo preenchido
+    for r in rows:
+        if not r.get('fingerprint_sha256'):
+            r['fingerprint_sha256'] = r.get('fingerprint_sha256') or r.get('company_id') or ''
     return {'certificates': rows}
 
 
