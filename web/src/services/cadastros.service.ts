@@ -217,7 +217,6 @@ export const cadastrosService = {
     validoAte?: string | null
     titular?: string | null
   }>> {
-    if (!isApiConfigured) return []
     const r = await apiRequest<{ certificates: Record<string, unknown>[] }>('/sync/certificates')
     return (r.certificates ?? []).map((c) => ({
       fingerprintSha256: String(c.fingerprint_sha256 ?? ''),
