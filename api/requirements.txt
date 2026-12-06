@@ -11,6 +11,7 @@ openpyxl>=3.1
 requests>=2.32
 requests-pkcs12>=1.27
 truststore>=0.9
+tzdata>=2024
 httpx>=0.28
 pytest>=8
 brazilfiscalreport>=0.5

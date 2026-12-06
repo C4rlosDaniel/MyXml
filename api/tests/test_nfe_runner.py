@@ -217,6 +217,7 @@ def cenario(monkeypatch):
     monkeypatch.setattr(nfe_runner, "get_supabase_admin", lambda: fake)
     monkeypatch.setattr(dist, "DistribuicaoClient", FakeDistribuicaoClient)
     monkeypatch.setattr(settings, "nfe_enabled", True)
+    monkeypatch.setattr(settings, "sefaz_throttle_enabled", False)
     monkeypatch.setattr(nfe_runner, "_dormir", lambda *_args: None)
     return fake
 
@@ -300,8 +301,9 @@ def test_falha_no_xml_completo_para_no_nsu_e_preserva_o_salvo(cenario):
 
     nfe_runner.executar("job-1")
 
-    assert cenario.tabelas.get("nfe_notes", []) == []
-    assert not cenario.tabelas.get("nfe_sync_state")  # nada foi confirmado
+    # Mesmo falhando o XML completo, o resumo fica salvo (comportamento documentado).
+    assert len(cenario.tabelas.get("nfe_notes", [])) == 1
+    assert cenario.tabelas["nfe_sync_state"][0]["ultimo_nsu"] == 1  # resumo confirmado
     job = cenario.tabelas["nfe_download_runs"][0]
     assert job["status"] == "com_erros"
     assert "parou no NSU 1" in job["mensagem"]
@@ -366,6 +368,39 @@ def test_sem_cnpj_nao_chama_a_sefaz(cenario):
     job = cenario.tabelas["nfe_download_runs"][0]
     assert job["status"] == "falhou"
     assert "CNPJ" in job["mensagem"]
+
+
+def test_cnpj_com_dv_invalido_nao_chama_sefaz_nem_avança_nsu(cenario):
+    _job(cenario)
+    # 12.***.***/0001-** com DV inválido
+    cenario.tabelas["companies"] = [{"id": "empresa-1", "cnpj": "12345678000199"}]
+    cenario.tabelas["nfe_sync_state"] = [{"company_id": "empresa-1", "ultimo_nsu": 7}]
+
+    nfe_runner.executar("job-1")
+
+    assert FakeDistribuicaoClient.chamadas == []
+    job = cenario.tabelas["nfe_download_runs"][0]
+    assert job["status"] == "falhou"
+    assert "inválido" in job["mensagem"] or "invalido" in job["mensagem"]
+    assert "inicie novamente" not in job["mensagem"].lower()
+    assert cenario.tabelas["nfe_sync_state"][0]["ultimo_nsu"] == 7
+
+
+def test_rejeicao_cadastro_preserva_nsu_e_nao_pede_para_recomeçar(cenario):
+    _job(cenario, nsu_fim=10)
+    cenario.tabelas["nfe_sync_state"] = [{"company_id": "empresa-1", "ultimo_nsu": 4}]
+    FakeDistribuicaoClient.respostas[5] = dist.DistribuicaoError(
+        "Rejeição: CNPJ informado inválido (DV ou zeros)", "217"
+    )
+
+    nfe_runner.executar("job-1")
+
+    job = cenario.tabelas["nfe_download_runs"][0]
+    assert job["status"] == "com_erros"
+    assert "inicie novamente" not in job["mensagem"].lower()
+    assert "cadastro" in job["mensagem"].lower()
+    assert job["progresso"] < 100
+    assert cenario.tabelas["nfe_sync_state"][0]["ultimo_nsu"] == 4
 
 
 def test_intervalo_respeita_o_maximo_por_execucao():

@@ -101,7 +101,9 @@ class FakeClient:
 
 
 @pytest.fixture
-def client():
+def client(monkeypatch):
+    # Testes não devem usar Supabase real nem throttle; o client é simulado.
+    monkeypatch.setattr(settings, "sefaz_throttle_enabled", False)
     return FakeClient()
 
 
@@ -120,11 +122,16 @@ def _job(cliente: FakeClient, **campos) -> dict:
     return job
 
 
-def test_worker_desligado_nao_processa(client, monkeypatch):
+def test_worker_desligado_nao_reenfileira_agendamentos(client, monkeypatch):
+    # Jobs já enfileirados representam autorização explícita e devem ser processados;
+    # a flag controla apenas o reagendamento automático de 12 em 12h.
     monkeypatch.setattr(settings, "auto_sync_enabled", False)
+    chamadas = []
+    monkeypatch.setattr(sync_worker, "_enqueue_due_schedules", lambda _client: chamadas.append(1) or 0)
+    monkeypatch.setattr(sync_worker, "_executar_job", lambda _job, _client: {"status": "completed"})
     _job(client)
-    assert sync_worker.executar_lote(client=client) == 0
-    assert client.linhas["document_sync_jobs"][0]["status"] == "queued"
+    assert sync_worker.executar_lote(client=client) == 1
+    assert chamadas == []
 
 
 def test_job_bloqueado_pelo_throttle_nao_e_pegado(client, monkeypatch):
@@ -151,11 +158,11 @@ def test_update_condicional_impede_segunda_claims(client):
 
 def test_tipo_nao_suportado_e_marcado_como_falha(client, monkeypatch):
     monkeypatch.setattr(settings, "auto_sync_enabled", True)
-    _job(client, document_type="nfse")
+    _job(client, document_type="tipo_invalido")
     assert sync_worker.executar_lote(client=client) == 1
     job = client.linhas["document_sync_jobs"][0]
     assert job["status"] == "failed"
-    assert "ainda não executa" in job["error_message"]
+    assert "nao executa" in job["error_message"]
 
 
 def test_estado_do_throttle_sobrevive_a_nova_instancia_do_worker(client, monkeypatch):

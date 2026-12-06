@@ -32,6 +32,7 @@ export function NfePage() {
   const [habilitado, setHabilitado] = useState(false)
   const [running, setRunning] = useState(false)
   const [progress, setProgress] = useState(0)
+  const [jobStatus, setJobStatus] = useState('')
   const [log, setLog] = useState<string[]>([])
   const [notes, setNotes] = useState<NfeNote[]>([])
   const [selected, setSelected] = useState<NfeNote | null>(null)
@@ -143,6 +144,7 @@ export function NfePage() {
         const job = await nfeService.getJob(jobId)
         if (runId !== runIdRef.current) return
         setProgress(job.progresso ?? 0)
+        setJobStatus(String(job.status ?? ''))
         if (job.log) setLog(String(job.log).split('\n').filter(Boolean))
 
         // O servidor pausa a etapa para não estourar limites da plataforma.
@@ -346,11 +348,13 @@ export function NfePage() {
                 {log.length ? `${log.length} linha(s) de log` : 'Aguardando a consulta à SEFAZ...'}
               </p>
             </div>
-            <span className="tabular text-xs text-txt-muted">{progress}%</span>
+            <span className="tabular text-xs text-txt-muted">
+              {progress}%{(jobStatus === 'com_erros' || jobStatus === 'falhou') ? ' · falhou' : ''}
+            </span>
           </div>
           <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-line">
             <div
-              className="h-full rounded-full bg-accent transition-[width] duration-150"
+              className={`h-full rounded-full transition-[width] duration-150 ${jobStatus === 'com_erros' || jobStatus === 'falhou' ? 'bg-danger' : 'bg-accent'}`}
               style={{ width: `${progress}%` }}
               role="progressbar"
               aria-valuenow={progress}

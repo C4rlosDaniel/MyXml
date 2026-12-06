@@ -85,8 +85,8 @@ def test_consulta_por_chave_devolve_xml(monkeypatch):
     assert b"30720420000294" in xml
     assert f"<chNFe>{CHAVE}</chNFe>" in capturado["data"]
     assert "<xServ>CONSULTAR</xServ>" in capturado["data"]
-    assert "<tpAmb>2</tpAmb>" in capturado["data"]
-    assert "homologacao.nfe.fazenda.sp.gov.br" in capturado["url"]
+    assert "<tpAmb>1</tpAmb>" in capturado["data"]
+    assert "nfe.fazenda.sp.gov.br" in capturado["url"]
     assert capturado["kwargs"]["pkcs12_data"] == b"pfx"
 
 

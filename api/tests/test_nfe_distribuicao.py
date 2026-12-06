@@ -93,7 +93,7 @@ def test_dist_nsu_usa_cnpj_uf_ambiente_e_descompacta(monkeypatch):
 
     resultado = cliente.consultar(6)
 
-    assert "hom.nfe.fazenda.gov.br" in cliente.url
+    assert "www1.nfe.fazenda.gov.br" in cliente.url
     assert resultado.cstat == "138"
     assert resultado.ultimo_nsu == 7
     assert resultado.max_nsu == 9
@@ -119,7 +119,7 @@ def test_corpo_dist_nsu_esta_correto(monkeypatch):
     corpo = capturado["data"]
     assert "<CNPJ>30720420000294</CNPJ>" in corpo
     assert "<cUFAutor>35</cUFAutor>" in corpo
-    assert "<tpAmb>2</tpAmb>" in corpo
+    assert "<tpAmb>1</tpAmb>" in corpo
     assert "<ultNSU>000000000000005</ultNSU>" in corpo
     assert "<distNSU>" in corpo
 
