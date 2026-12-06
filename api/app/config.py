@@ -20,9 +20,8 @@ class Settings(BaseSettings):
     # Módulo NFS-e (ADN) — ligado por padrão; requer certificado credenciado no ADN/gov.br.
     nfse_enabled: bool = True
     nfse_adn_env: str = "homologacao"  # homologacao | producao
-    # Módulo SPED Fiscal (EFD ICMS/IPI) — geração manual no PVA.
-    # O padrão é desligado para não alterar o comportamento atual da API.
-    sped_enabled: bool = False
+    # Módulo SPED Fiscal (EFD ICMS/IPI) — geração manual no PVA. Habilitado.
+    sped_enabled: bool = True
     # Captura automática via SEFAZ permanece desligada até autorização explícita.
     sped_capture_enabled: bool = False
     # Módulo NF-e recebida (Ambiente Nacional) — somente consulta/download. Ligado por padrao.

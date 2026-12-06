@@ -98,10 +98,7 @@ export function SettingsPage() {
         const fps = cert?.fingerprintSha256 ? [cert.fingerprintSha256] : [companyId]
         await syncService.authorize(companyId, fps)
       }
-      success(
-        'Busca automatica ativada',
-        'A partir de agora o sistema vai consultar e baixar automaticamente as notas novas dos certificados selecionados, sem acao manual. Consulta Completa atualiza a lista e armazena os XMLs completos; o sistema respeita os limites da SEFAZ. Voce pode desativar a busca automatica a qualquer momento em Configuracoes.',
-      )
+      success('BUSCA AUTOMATICA ATIVADA', '')
     } catch (err) {
       showError(
         'Nao foi possivel salvar',

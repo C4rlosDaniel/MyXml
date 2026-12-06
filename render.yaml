@@ -33,6 +33,6 @@ services:
       - key: NFE_ENV
         value: homologacao
       - key: SPED_ENABLED
-        value: "false"
+        value: "true"
       - key: SPED_CAPTURE_ENABLED
         value: "false"
