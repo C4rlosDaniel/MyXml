@@ -193,8 +193,8 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
       const enq = Number(res?.enqueued_count ?? 0)
       toast.success(
         enq > 0
-          ? Agendado para  empresas. Busca imediata enfileirada (mês atual quando aplicável).
-          : Agendado para  empresas do certificado,
+          ? `Agendado para ${n} empresas. Busca imediata enfileirada (mes atual quando aplicavel).`
+          : `Agendado para ${n} empresas do certificado`,
       )
       setAgendarOpen(false)
     } catch (e: any) {

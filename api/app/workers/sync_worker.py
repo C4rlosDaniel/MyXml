@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from app.config import settings
-from app.services import download_runner, nfe_emitidas_runner, nfe_runner, sefaz_throttle, system_settings
+from app.services import download_runner, nfe_emitidas_runner, nfe_runner, nfse_runner, sefaz_throttle, system_settings
 from app.services.supabase_client import get_supabase_admin
 
 logger = logging.getLogger("myxml.sync_worker")
@@ -181,6 +181,42 @@ def _executar_nfe_emitida(job: dict, client) -> dict:
     return {"status": "completed", "result": {"run_id": str(run[0]["id"]), "kind": "nfe_emitida", "chaves": len(chaves)}}
 
 
+def _executar_nfse(job: dict, client) -> dict:
+    if not settings.nfse_enabled:
+        return {
+            "status": "failed",
+            "error_message": "NFS-e automatica desabilitada. Habilite NFSE_ENABLED e valide o provedor/certificado.",
+        }
+    empresa = str(job.get("company_id") or "")
+    nfse_runner.marcar_interrompidas(empresa)
+    em_andamento = (
+        client.from_("nfse_download_runs")
+        .select("id")
+        .eq("company_id", empresa)
+        .eq("status", "executando")
+        .limit(1)
+        .execute()
+        .data
+        or []
+    )
+    if em_andamento:
+        return {"status": "completed", "result": {"skipped": True, "reason": "ja_em_andamento", "run_id": str(em_andamento[0]["id"])}}
+
+    run = client.from_("nfse_download_runs").insert({
+        "company_id": empresa,
+        "user_id": job.get("requested_by") or job.get("owner_user_id"),
+        "status": "executando",
+        "nsu_ini": 0,
+        "nsu_fim": 0,
+        "log": "Execucao automatica (worker/agendamento).",
+    }).execute().data
+    if not run:
+        return {"status": "failed", "error_message": "Nao foi possivel criar a execucao NFS-e."}
+    sefaz_throttle.reserve(empresa, "nfse")
+    nfse_runner.executar(str(run[0]["id"]))
+    return {"status": "completed", "result": {"run_id": str(run[0]["id"]), "kind": "nfse"}}
+
+
 def _executar_job(job: dict, client=None) -> dict:
     client = client or get_supabase_admin()
     tipo = str(job.get("document_type") or "")
@@ -191,11 +227,8 @@ def _executar_job(job: dict, client=None) -> dict:
     if tipo == "nfe_emitida":
         return _executar_nfe_emitida(job, client)
     if tipo == "nfse":
-        return {
-            "status": "failed",
-            "error_message": "Automa��ǜo NFS-e ainda nǜo estǭ habilitada neste ambiente (exige provedor homologado).",
-        }
-    return {"status": "failed", "error_message": f"Worker nǜo executa o tipo {tipo}."}
+        return _executar_nfse(job, client)
+    return {"status": "failed", "error_message": f"Worker nao executa o tipo {tipo}."}
 
 
 def _auto_sync_enabled() -> bool:
