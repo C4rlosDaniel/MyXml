@@ -54,4 +54,8 @@ export const syncService = {
       method: 'DELETE',
     })
   },
+
+  async updateConfig(payload: { auto_sync_enabled?: boolean; sefaz_throttle_enabled?: boolean }) {
+    return apiRequest('/sync/config', { method: 'PUT', body: JSON.stringify(payload) })
+  },
 }

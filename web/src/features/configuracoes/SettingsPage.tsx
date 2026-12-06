@@ -1,10 +1,12 @@
 import { CheckCircle2, Save, Settings2, ShieldCheck, Upload } from 'lucide-react'
 import { useEffect, useState, type ChangeEvent } from 'react'
 import { Button, Card, Input, useToast } from '@/design-system'
+import { useAuth } from '@/features/auth/AuthProvider'
 import { useCompany } from '@/features/empresas/CompanyProvider'
 import { formatDate } from '@/lib/masks'
 import { cadastrosService } from '@/services/cadastros.service'
 import { isApiConfigured } from '@/services/config'
+import { syncService } from '@/services/sync.service'
 
 interface CertificateStatus {
   cadastrado: boolean
@@ -16,6 +18,7 @@ interface CertificateStatus {
 
 export function SettingsPage() {
   const { success, info, error: showError } = useToast()
+  const { profile } = useAuth()
   const { selectedCompany, selectedCompanyId } = useCompany()
   const [serie, setSerie] = useState(localStorage.getItem('myxml-serie') ?? '1')
   const [proximoNumero, setProximoNumero] = useState(localStorage.getItem('myxml-numero') ?? '100')
@@ -23,6 +26,10 @@ export function SettingsPage() {
   const [certPassword, setCertPassword] = useState('')
   const [certStatus, setCertStatus] = useState<CertificateStatus | null>(null)
   const [uploading, setUploading] = useState(false)
+  const [autoSyncEnabled, setAutoSyncEnabled] = useState(false)
+  const [throttleEnabled, setThrottleEnabled] = useState(false)
+  const [savingAutomation, setSavingAutomation] = useState(false)
+  const isAdmin = String(profile?.role || '').toLowerCase() === 'admin'
 
   const save = () => {
     localStorage.setItem('myxml-serie', serie)
@@ -40,6 +47,26 @@ export function SettingsPage() {
       .then(setCertStatus)
       .catch(() => setCertStatus(null))
   }, [selectedCompanyId])
+
+  useEffect(() => {
+    syncService.config().then((c) => {
+      setAutoSyncEnabled(c.autoSyncEnabled)
+      setThrottleEnabled(c.sefazThrottleEnabled)
+    }).catch(() => {})
+  }, [])
+
+  async function salvarAutomacao() {
+    if (!isAdmin) return
+    setSavingAutomation(true)
+    try {
+      await syncService.updateConfig({ auto_sync_enabled: autoSyncEnabled, sefaz_throttle_enabled: throttleEnabled })
+      success('Configuração de automação salva.')
+    } catch (err) {
+      showError('Falha ao salvar automação', err instanceof Error ? err.message : undefined)
+    } finally {
+      setSavingAutomation(false)
+    }
+  }
 
   const onCertFile = (event: ChangeEvent<HTMLInputElement>) => {
     setCertFile(event.target.files?.[0] ?? null)
@@ -152,6 +179,25 @@ export function SettingsPage() {
             <Button size="sm" loading={uploading} loadingText="Enviando..." onClick={sendCertificate}>
               <Upload className="h-4 w-4" /> Enviar certificado ao cofre
             </Button>
+          </div>
+        </Card>
+
+        <Card className="p-5">
+          <h2 className="text-sm font-semibold text-txt-primary">Automação de consultas</h2>
+          <p className="mt-1 text-xs text-txt-secondary">
+            Autorize a busca automática no sistema. A frequência respeita os limites da SEFAZ; manifestação automática permanece desativada.
+          </p>
+          <div className="mt-4 space-y-3">
+            <label className="flex items-center justify-between gap-3 text-sm">
+              <span>Ativar controle de frequência SEFAZ (throttle)</span>
+              <input type="checkbox" checked={throttleEnabled} onChange={(e) => setThrottleEnabled(e.target.checked)} disabled={!isAdmin || savingAutomation} />
+            </label>
+            <label className="flex items-center justify-between gap-3 text-sm">
+              <span>Ativar busca automática (agendamentos)</span>
+              <input type="checkbox" checked={autoSyncEnabled} onChange={(e) => setAutoSyncEnabled(e.target.checked)} disabled={!isAdmin || savingAutomation} />
+            </label>
+            <p className="text-xs text-txt-muted">Apenas admin. Após ativar, os agendamentos criados na engrenagem das consultas passam a ser executados pelo worker.</p>
+            <Button size="sm" onClick={salvarAutomacao} loading={savingAutomation} disabled={!isAdmin}>Salvar automação</Button>
           </div>
         </Card>
 

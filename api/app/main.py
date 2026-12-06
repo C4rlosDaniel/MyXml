@@ -99,3 +99,24 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     field = str(first.get("loc", ["campo"])[-1]) if first else "campo"
     message = f"O campo '{field}' está inválido. Confira e tente novamente."
     return JSONResponse(status_code=422, content={"detail": message})
+
+
+import threading
+
+
+@app.on_event("startup")
+def _start_worker_thread() -> None:
+    if settings.mock_mode:
+        return
+
+    def _loop() -> None:
+        import time as _time
+        from app.workers import sync_worker
+        while True:
+            try:
+                sync_worker.executar_lote()
+            except Exception:
+                logger.exception("worker automático falhou")
+            _time.sleep(60)
+
+    threading.Thread(target=_loop, daemon=True, name="myxml-sync-worker").start()

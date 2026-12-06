@@ -12,7 +12,7 @@ import time
 from datetime import datetime, timezone
 
 from app.config import settings
-from app.services import nfe_runner, sefaz_throttle
+from app.services import nfe_runner, sefaz_throttle, system_settings
 from app.services.supabase_client import get_supabase_admin, maybe_data
 
 logger = logging.getLogger("myxml.sync_worker")
@@ -89,9 +89,18 @@ def _executar_job(job: dict, client=None) -> dict:
     return {"status": "completed", "result": {"run_id": str(run[0]["id"])}}
 
 
+def _auto_sync_enabled() -> bool:
+    if settings.auto_sync_enabled:
+        return True
+    try:
+        return bool(system_settings.get_automation().get("auto_sync_enabled"))
+    except Exception:
+        return False
+
+
 def executar_lote(max_jobs: int = MAX_JOBS_POR_CICLO, client=None) -> int:
     """Executa até ``max_jobs`` jobs; retorna quantos foram processados."""
-    if not settings.auto_sync_enabled:
+    if not _auto_sync_enabled():
         return 0
     client = client or get_supabase_admin()
     processados = 0

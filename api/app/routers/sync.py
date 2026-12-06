@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from app.config import settings
 from app.security import get_current_user
 from app.services.access import allowed_company_ids
+from app.services import system_settings
 from app.services.supabase_client import get_supabase_admin
 
 router = APIRouter(prefix="/sync", tags=["sync"])
@@ -251,8 +252,22 @@ def cancel_schedule_bulk(
 
 @router.get('/config')
 def sync_config() -> dict:
+    cfg = system_settings.get_automation()
     return {
-        'manifestacao_enabled': settings.manifestacao_enabled,
-        'auto_sync_enabled': settings.auto_sync_enabled,
-        'sefaz_throttle_enabled': settings.sefaz_throttle_enabled,
+        'manifestacao_enabled': cfg['manifestacao_enabled'],
+        'auto_sync_enabled': cfg['auto_sync_enabled'],
+        'sefaz_throttle_enabled': cfg['sefaz_throttle_enabled'],
+    }
+
+
+@router.put('/config')
+def update_sync_config(payload: dict, user: dict = Depends(get_current_user)) -> dict:
+    role = str(user.get('role') or '').lower()
+    if role != 'admin':
+        raise HTTPException(status_code=403, detail='Apenas admin pode alterar configurações de automação.')
+    cfg = system_settings.set_automation(payload, user.get('id'))
+    return {
+        'manifestacao_enabled': cfg['manifestacao_enabled'],
+        'auto_sync_enabled': cfg['auto_sync_enabled'],
+        'sefaz_throttle_enabled': cfg['sefaz_throttle_enabled'],
     }
