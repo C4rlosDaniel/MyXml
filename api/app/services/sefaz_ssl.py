@@ -19,7 +19,6 @@ servidor da SEFAZ envia na cadeia. Nenhuma regra fiscal em ``core/`` é alterada
 from __future__ import annotations
 
 import logging
-import ssl
 from pathlib import Path
 
 import certifi
@@ -49,15 +48,16 @@ def configure() -> None:
             pkcs12_data, pkcs12_password_bytes, ssl_protocol
         )
         nativo = getattr(contexto, "_ctx", contexto)
-        if isinstance(nativo, ssl.SSLContext):
-            # certifi cobre as intermediárias comuns; sistema cobreundle adicional.
-            for cafile in (certifi.where(), "/etc/ssl/certs/ca-certificates.crt"):
-                if Path(cafile).is_file():
-                    try:
-                        nativo.load_verify_locations(cafile=cafile)
-                    except Exception:  # noqa: BLE001 - bundle opcional
-                        pass
-            nativo.load_verify_locations(cafile=str(CA_PATH))
+        # Com truststore ativo o contexto é um wrapper; carregar nele e também
+        # no ctx nativo garante que a cadeia ICP-Brasil seja encontrada no handshake.
+        for alvo in (contexto, nativo):
+            try:
+                alvo.load_verify_locations(cafile=certifi.where())
+                if Path("/etc/ssl/certs/ca-certificates.crt").is_file():
+                    alvo.load_verify_locations(cafile="/etc/ssl/certs/ca-certificates.crt")
+                alvo.load_verify_locations(cafile=str(CA_PATH))
+            except Exception:  # noqa: BLE001 - alvo/bundle indisponível
+                continue
         return contexto
 
     requests_pkcs12._create_sslcontext = _criar_contexto_com_ca

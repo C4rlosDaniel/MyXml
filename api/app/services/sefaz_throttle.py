@@ -1,12 +1,12 @@
-﻿"""Camada Ãºnica de controle de frequÃªncia das consultas Ã  SEFAZ.
+﻿"""Camada única de controle de frequência das consultas à SEFAZ.
 
 Regras oficiais (NT 2014.002 v1.40, itens 3.4 e 3.11.4; SAE-NFC-e v1.0.0):
-- cStat 137 / ultNSU == maxNSU: aguardar no mÃ­nimo 1 hora antes de nova distribuiÃ§Ã£o;
+- cStat 137 / ultNSU == maxNSU: aguardar no mínimo 1 hora antes de nova distribuição;
 - cStat 656: CNPJ bloqueado por 1 hora, com backoff e jitter crescentes;
-- consChNFe/consNSU: atÃ© 20 consultas por hora por CNPJ.
+- consChNFe/consNSU: até 20 consultas por hora por CNPJ.
 
-O estado Ã© por CNPJ da empresa consultada (company_id + tipo), nunca por certificado.
-Nenhuma chamada Ã  SEFAZ deve acontecer sem passar por check()/reserve().
+O estado é por CNPJ da empresa consultada (company_id + tipo), nunca por certificado.
+Nenhuma chamada à SEFAZ deve acontecer sem passar por check()/reserve().
 """
 
 from __future__ import annotations
@@ -28,12 +28,12 @@ TIPOS = {"nfce", "nfe_recebida", "nfe_emitida", "nfse"}
 
 
 class ThrottleBlocked(Exception):
-    """A consulta nÃ£o Ã© permitida antes de ``liberado_em``."""
+    """A consulta não é permitida antes de ``liberado_em``."""
 
     def __init__(self, liberado_em: datetime, motivo: str) -> None:
         self.liberado_em = liberado_em
         self.motivo = motivo
-        super().__init__(f"PrÃ³xima consulta liberada Ã s {_hora_local(liberado_em)}")
+        super().__init__(f"Próxima consulta liberada às {_hora_local(liberado_em)}")
 
 
 def _agora() -> datetime:
@@ -45,7 +45,7 @@ def _hora_local(valor: datetime) -> str:
         from zoneinfo import ZoneInfo
 
         return valor.astimezone(ZoneInfo("America/Sao_Paulo")).strftime("%H:%M")
-    except Exception:  # pragma: no cover - fallback determinÃ­stico
+    except Exception:  # pragma: no cover - fallback determinístico
         return valor.strftime("%H:%M")
 
 
@@ -63,7 +63,7 @@ def proxima_liberacao(
     agora: datetime | None = None,
     jitter_segundos: float | None = None,
 ) -> datetime:
-    """Calcula o prÃ³ximo instante permitido apÃ³s um cStat."""
+    """Calcula o próximo instante permitido após um cStat."""
     agora = agora or _agora()
     if cstat == "137":
         base = INTERVALO_OFICIAL + MARGEM_SEGURANCA
@@ -103,7 +103,7 @@ def _gravar(company_id: str, document_type: str, campos: dict, client=None) -> N
 
 
 def estado(company_id: str, document_type: str, client=None) -> dict:
-    """Estado atual para a UI (inclui a hora local de liberaÃ§Ã£o)."""
+    """Estado atual para a UI (inclui a hora local de liberação)."""
     if not _enabled():
         return {
             "liberado_em": None,
@@ -117,7 +117,7 @@ def estado(company_id: str, document_type: str, client=None) -> dict:
     try:
         linha = _linha(company_id, document_type, client)
     except Exception:
-        # Migration 0025 pode nÃ£o estar aplicada; nÃ£o quebrar a UI.
+        # Migration 0025 pode não estar aplicada; não quebrar a UI.
         linha = {}
     liberado = linha.get("next_allowed_at")
     try:
@@ -136,11 +136,11 @@ def estado(company_id: str, document_type: str, client=None) -> dict:
 
 
 def check(company_id: str, document_type: str, agora: datetime | None = None, client=None) -> None:
-    """Bloqueia a consulta se a janela ainda nÃ£o foi liberada."""
+    """Bloqueia a consulta se a janela ainda não foi liberada."""
     if not _enabled():
         return
     if document_type not in TIPOS:
-        raise ValueError("Tipo de documento invÃ¡lido para throttle.")
+        raise ValueError("Tipo de documento inválido para throttle.")
     linha = _linha(company_id, document_type, client)
     valor = linha.get("next_allowed_at")
     if not valor:
@@ -156,7 +156,7 @@ def check(company_id: str, document_type: str, agora: datetime | None = None, cl
 
 
 def reserve(company_id: str, document_type: str, client=None) -> None:
-    """Marca o inÃ­cio de uma tentativa."""
+    """Marca o início de uma tentativa."""
     if not _enabled():
         return
     _gravar(company_id, document_type, {"last_attempt_at": _agora().isoformat()}, client)
@@ -186,7 +186,7 @@ def registrar_resposta(
         cstat == "656" and consecutivos >= REPETICOES_656_PARA_PAUSAR
     )
     motivo = (
-        "SEFAZ bloqueou o CNPJ vÃ¡rias vezes consecutivas (656); agendamento pausado."
+        "SEFAZ bloqueou o CNPJ várias vezes consecutivas (656); agendamento pausado."
         if pausado
         else (str(cstat) if cstat else None)
     )
