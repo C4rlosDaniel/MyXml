@@ -264,7 +264,7 @@ export function SettingsPage() {
                             }}
                           />
                           <span className="flex-1 truncate">
-                            {cert.razaoSocial} — CNPJ {cert.cnpj}
+                            {cert.nomeExibicao || cert.razaoSocial} — CNPJ {cert.cnpj}
                           </span>
                         </label>
                       )

@@ -350,6 +350,19 @@ def list_user_certificates(user: dict = Depends(get_current_user)) -> dict:
     for r in rows:
         if not r.get('fingerprint_sha256'):
             r['fingerprint_sha256'] = r.get('fingerprint_sha256') or r.get('company_id') or ''
+    # Anexa nome de exibição (nome_exibicao) da empresa em Cadastros
+    company_ids = [str(r.get('company_id')) for r in rows if r.get('company_id')]
+    if company_ids:
+        empresas = (
+            client.from_('companies')
+            .select('id, nome_exibicao, razao_social')
+            .in_('id', company_ids)
+            .execute()
+            .data or []
+        )
+        nome_por_id = {str(e.get('id')): (e.get('nome_exibicao') or e.get('razao_social') or '') for e in empresas}
+        for r in rows:
+            r['nome_exibicao'] = nome_por_id.get(str(r.get('company_id')), '') or r.get('razao_social') or ''
     return {'certificates': rows}
 
 
