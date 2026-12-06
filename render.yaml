@@ -25,7 +25,7 @@ services:
       - key: ALERT_WEBHOOK_URL
         sync: false
       - key: NFSE_ENABLED
-        value: "false"
+        value: "true"
       - key: NFSE_ADN_ENV
         value: homologacao
       - key: NFE_ENABLED

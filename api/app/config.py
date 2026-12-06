@@ -17,8 +17,8 @@ class Settings(BaseSettings):
     cert_encryption_key_file: str = ""
     mock_mode: bool = True
     alert_webhook_url: str = ""
-    # Módulo NFS-e (ADN) — desligado até existir certificado credenciado.
-    nfse_enabled: bool = False
+    # Módulo NFS-e (ADN) — ligado por padrão; requer certificado credenciado no ADN/gov.br.
+    nfse_enabled: bool = True
     nfse_adn_env: str = "homologacao"  # homologacao | producao
     # Módulo SPED Fiscal (EFD ICMS/IPI) — geração manual no PVA.
     # O padrão é desligado para não alterar o comportamento atual da API.
@@ -37,12 +37,12 @@ class Settings(BaseSettings):
         "https://nfe.fazenda.sp.gov.br/ws/nfeconsultaprotocolo4.asmx"
     )
 
-    # Fase 1: consulta unificada via document_index (read model). Desligado por padrao.
-    document_index_enabled: bool = False
-    # Automacao: throttle unico de SEFAZ e busca automatica. Desligados por padrao;
-    # ligar somente em homologacao controlada (sem Ciencia automatica).
-    sefaz_throttle_enabled: bool = False
-    auto_sync_enabled: bool = False
+    # Fase 1: consulta unificada via document_index (read model). Ligado por padrao.
+    document_index_enabled: bool = True
+    # Automacao: throttle unico de SEFAZ e busca automatica. Ligados por padrao;
+    # o usuario comum ainda deve autorizar a busca automatica em seu perfil/consulta.
+    sefaz_throttle_enabled: bool = True
+    auto_sync_enabled: bool = True
     # Fase 6: Manifestacao do destinatario. NUNCA transmitir eventos quando desligado.
     manifestacao_enabled: bool = False
 
