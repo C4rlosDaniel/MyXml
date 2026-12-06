@@ -183,14 +183,19 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
     }
   }
 
-  async function salvarAgendamento() {
+    async function salvarAgendamento() {
     if (!selectedCompanyId || !tipoAgendamento) return
     // MANIFESTACAO_ENABLED desligada (padrão): sem diálogo de Ciência e nenhuma transmissão.
     setAgendarLoading(true)
     try {
       const res: any = await syncService.upsertBulk(selectedCompanyId, tipoAgendamento, agendarMode)
       const n = Number(res?.companies_count ?? agendarGroup?.companiesCount ?? 0)
-      toast.success(`Agendado para ${n} empresas do certificado`)
+      const enq = Number(res?.enqueued_count ?? 0)
+      toast.success(
+        enq > 0
+          ? Agendado para  empresas. Busca imediata enfileirada (mês atual quando aplicável).
+          : Agendado para  empresas do certificado,
+      )
       setAgendarOpen(false)
     } catch (e: any) {
       toast.error('Falha ao agendar', e?.message || String(e))

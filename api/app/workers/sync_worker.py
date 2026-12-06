@@ -1,8 +1,7 @@
-"""Consumidor da fila de sincronização (Fase 5).
+﻿"""Consumidor da fila de sincroniza��ǜo.
 
-Roda como processo separado dentro do mesmo app Fly (sem serviço pago novo).
-Respeita ``auto_sync_enabled``: desligado por padrão, inclusive em produção.
-Nenhuma execução acontece sem passar pela camada única de throttle.
+Respeita ``auto_sync_enabled``. Nenhuma execu��ǜo acontece sem passar pela
+camada ǧnica de throttle quando aplicǭvel.
 """
 
 from __future__ import annotations
@@ -10,20 +9,33 @@ from __future__ import annotations
 import logging
 import time
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 from app.config import settings
-from app.services import nfe_runner, sefaz_throttle, system_settings
-from app.services.supabase_client import get_supabase_admin, maybe_data
+from app.services import download_runner, nfe_emitidas_runner, nfe_runner, sefaz_throttle, system_settings
+from app.services.supabase_client import get_supabase_admin
 
 logger = logging.getLogger("myxml.sync_worker")
 
 STATUS_TERMINAIS = {"completed", "failed", "cancelled"}
 INTERVALO_POLL_SEGUNDOS = 15
 MAX_JOBS_POR_CICLO = 10
+SP_TZ = ZoneInfo("America/Sao_Paulo")
 
 
 def _agora() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _mes_atual_sp() -> tuple[str, str]:
+    hoje = datetime.now(SP_TZ).date()
+    inicio = hoje.replace(day=1)
+    if inicio.month == 12:
+        fim = inicio.replace(year=inicio.year + 1, month=1, day=1)
+    else:
+        fim = inicio.replace(month=inicio.month + 1, day=1)
+    fim = fim.fromordinal(fim.toordinal() - 1)
+    return inicio.isoformat(), fim.isoformat()
 
 
 def claim_job(client=None):
@@ -40,17 +52,19 @@ def claim_job(client=None):
         or []
     )
     for job in candidatos:
-        try:
-            sefaz_throttle.check(str(job["company_id"]), str(job["document_type"]))
-        except sefaz_throttle.ThrottleBlocked:
-            continue
+        tipo = str(job.get("document_type") or "")
+        if tipo in {"nfe_recebida", "nfe_emitida", "nfce", "nfse"}:
+            try:
+                sefaz_throttle.check(str(job["company_id"]), tipo)
+            except sefaz_throttle.ThrottleBlocked:
+                continue
         liberado = (
             client.from_("document_sync_jobs")
             .update({
                 "status": "running",
                 "started_at": _agora(),
                 "attempts": int(job.get("attempts") or 0) + 1,
-                "reason": "worker",
+                "reason": str(job.get("reason") or "worker"),
             })
             .eq("id", job["id"])
             .eq("status", "queued")
@@ -62,17 +76,8 @@ def claim_job(client=None):
     return None
 
 
-def _executar_job(job: dict, client=None) -> dict:
-    """Executa um job. Hoje apenas NF-e recebida é suportada pelo worker."""
-    client = client or get_supabase_admin()
-    tipo = str(job.get("document_type") or "")
+def _executar_nfe_recebida(job: dict, client) -> dict:
     empresa = str(job.get("company_id") or "")
-    if tipo != "nfe_recebida":
-        return {
-            "status": "failed",
-            "error_message": f"Worker ainda não executa o tipo {tipo}.",
-        }
-
     sefaz_throttle.reserve(empresa, "nfe_recebida")
     run = client.from_("nfe_download_runs").insert({
         "company_id": empresa,
@@ -80,13 +85,117 @@ def _executar_job(job: dict, client=None) -> dict:
         "status": "executando",
         "nsu_ini": 0,
         "nsu_fim": 0,
-        "log": "Execução agendada pelo worker.",
+        "log": "Execu��ǜo automǭtica (worker/agendamento).",
     }).execute().data
     if not run:
-        return {"status": "failed", "error_message": "Não foi possível criar a execução NF-e."}
-
+        return {"status": "failed", "error_message": "Nǜo foi poss��vel criar a execu��ǜo NF-e."}
     nfe_runner.executar(str(run[0]["id"]))
-    return {"status": "completed", "result": {"run_id": str(run[0]["id"])}}
+    return {"status": "completed", "result": {"run_id": str(run[0]["id"]), "kind": "nfe_recebida"}}
+
+
+def _executar_nfce(job: dict, client) -> dict:
+    empresa = str(job.get("company_id") or "")
+    download_runner.marcar_interrompidas(empresa)
+    em_andamento = (
+        client.from_("download_runs")
+        .select("id")
+        .eq("company_id", empresa)
+        .eq("status", "executando")
+        .limit(1)
+        .execute()
+        .data
+        or []
+    )
+    if em_andamento:
+        return {"status": "completed", "result": {"skipped": True, "reason": "jǭ_em_andamento", "run_id": str(em_andamento[0]["id"])}}
+
+    periodo_ini, periodo_fim = _mes_atual_sp()
+    run = client.from_("download_runs").insert({
+        "company_id": empresa,
+        "user_id": job.get("requested_by") or job.get("owner_user_id"),
+        "status": "executando",
+        "periodo_ini": periodo_ini,
+        "periodo_fim": periodo_fim,
+        "log": "Execu��ǜo automǭtica (worker/agendamento) - mǦs atual.",
+    }).execute().data
+    if not run:
+        return {"status": "failed", "error_message": "Nǜo foi poss��vel criar a execu��ǜo NFC-e."}
+    sefaz_throttle.reserve(empresa, "nfce")
+    download_runner.executar(str(run[0]["id"]))
+    return {"status": "completed", "result": {"run_id": str(run[0]["id"]), "kind": "nfce", "periodo_ini": periodo_ini, "periodo_fim": periodo_fim}}
+
+
+def _executar_nfe_emitida(job: dict, client) -> dict:
+    """Atualiza situação/XML de chaves emitidas já conhecidas (sem descoberta automática)."""
+    empresa = str(job.get("company_id") or "")
+    # Coleta chaves já importadas/conhecidas.
+    rows = (
+        client.from_("nfe_emitidas_notes")
+        .select("chave")
+        .eq("company_id", empresa)
+        .not_.is_("chave", "null")
+        .limit(200)
+        .execute()
+        .data
+        or []
+    )
+    chaves = [str(r.get("chave") or "").strip() for r in rows if str(r.get("chave") or "").strip()]
+    chaves = list(dict.fromkeys(chaves))
+    if not chaves:
+        return {
+            "status": "completed",
+            "result": {
+                "kind": "nfe_emitida",
+                "skipped": True,
+                "reason": "sem_chaves_importadas",
+                "message": "Nenhuma chave emitida conhecida para atualizar. Importe/consulte chaves primeiro.",
+            },
+        }
+
+    nfe_emitidas_runner.marcar_interrompidas(empresa)
+    em_andamento = (
+        client.from_("nfe_emitidas_runs")
+        .select("id")
+        .eq("company_id", empresa)
+        .eq("status", "executando")
+        .limit(1)
+        .execute()
+        .data
+        or []
+    )
+    if em_andamento:
+        return {"status": "completed", "result": {"skipped": True, "reason": "jǭ_em_andamento", "run_id": str(em_andamento[0]["id"])}}
+
+    run = client.from_("nfe_emitidas_runs").insert({
+        "company_id": empresa,
+        "user_id": job.get("requested_by") or job.get("owner_user_id"),
+        "status": "executando",
+        "chaves": chaves,
+        "total": len(chaves),
+        "log": "Execu��ǜo automǭtica (worker/agendamento) - atualiza��ǜo de chaves conhecidas.",
+    }).execute().data
+    if not run:
+        return {"status": "failed", "error_message": "Nǜo foi poss��vel criar a consulta de NF-e emitida."}
+    sefaz_throttle.reserve(empresa, "nfe_emitida")
+    nfe_emitidas_runner.executar(str(run[0]["id"]))
+    return {"status": "completed", "result": {"run_id": str(run[0]["id"]), "kind": "nfe_emitida", "chaves": len(chaves)}}
+
+
+def _executar_job(job: dict, client=None) -> dict:
+    client = client or get_supabase_admin()
+    tipo = str(job.get("document_type") or "")
+    if tipo == "nfe_recebida":
+        return _executar_nfe_recebida(job, client)
+    if tipo == "nfce":
+        return _executar_nfce(job, client)
+    if tipo == "nfe_emitida":
+        return _executar_nfe_emitida(job, client)
+    if tipo == "nfse":
+        return {
+            "status": "failed",
+            "error_message": "Automa��ǜo NFS-e ainda nǜo estǭ habilitada neste ambiente (exige provedor homologado).",
+        }
+    return {"status": "failed", "error_message": f"Worker nǜo executa o tipo {tipo}."}
 
 
 def _auto_sync_enabled() -> bool:
@@ -98,11 +207,85 @@ def _auto_sync_enabled() -> bool:
         return False
 
 
-def executar_lote(max_jobs: int = MAX_JOBS_POR_CICLO, client=None) -> int:
-    """Executa até ``max_jobs`` jobs; retorna quantos foram processados."""
-    if not _auto_sync_enabled():
-        return 0
+def _enqueue_due_schedules(client=None) -> int:
+    """Reenfileira agendamentos habilitados a cada 12h (autorizacao do usuario)."""
     client = client or get_supabase_admin()
+    try:
+        schedules = (
+            client.from_("document_sync_schedules")
+            .select("id,company_id,document_type,mode,enabled,owner_user_id")
+            .eq("enabled", True)
+            .execute()
+            .data
+            or []
+        )
+    except Exception:
+        return 0
+
+    enfileirados = 0
+    agora = datetime.now(timezone.utc)
+    for s in schedules:
+        company_id = str(s.get("company_id") or "")
+        doc_type = str(s.get("document_type") or "")
+        mode = str(s.get("mode") or "completa")
+        if not company_id or not doc_type:
+            continue
+        try:
+            recentes = (
+                client.from_("document_sync_jobs")
+                .select("id,status,created_at,finished_at")
+                .eq("company_id", company_id)
+                .eq("document_type", doc_type)
+                .order("created_at", desc=True)
+                .limit(1)
+                .execute()
+                .data
+                or []
+            )
+        except Exception:
+            recentes = []
+        if recentes:
+            r = recentes[0]
+            status = str(r.get("status") or "")
+            if status in {"queued", "running"}:
+                continue
+            ref = r.get("finished_at") or r.get("created_at")
+            try:
+                dt = datetime.fromisoformat(str(ref).replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                if (agora - dt).total_seconds() < 12 * 3600:
+                    continue
+            except Exception:
+                # sem data confiavel: nao reenfileira agressivamente
+                continue
+        try:
+            client.from_("document_sync_jobs").insert({
+                "company_id": company_id,
+                "document_type": doc_type,
+                "mode": mode,
+                "status": "queued",
+                "requested_by": s.get("owner_user_id"),
+                "reason": "schedule_12h",
+            }).execute()
+            enfileirados += 1
+        except Exception:
+            logger.exception("falha ao enfileirar agendamento 12h %s/%s", company_id, doc_type)
+    return enfileirados
+
+
+def executar_lote(max_jobs: int = MAX_JOBS_POR_CICLO, client=None, *, incluir_agendamentos: bool = False) -> int:
+    """Executa ate ``max_jobs`` jobs; retorna quantos foram processados."""
+    client = client or get_supabase_admin()
+    # Jobs enfileirados representam autorizacao/solicitacao explicita.
+    # O agendador automatico de 12h roda quando a automacao global estiver ativa
+    # ou quando explicitamente solicitado (loop).
+    if incluir_agendamentos or _auto_sync_enabled():
+        try:
+            _enqueue_due_schedules(client)
+        except Exception:
+            logger.exception("falha ao avaliar agendamentos de 12h")
+
     processados = 0
     for _ in range(max_jobs):
         job = claim_job(client)
@@ -122,10 +305,10 @@ def executar_lote(max_jobs: int = MAX_JOBS_POR_CICLO, client=None) -> int:
 
 
 def loop(intervalo: int = INTERVALO_POLL_SEGUNDOS) -> None:
-    """Loop contínuo; chamado pelo entrypoint do processo worker no Fly."""
+    """Loop continuo; chamado pelo entrypoint do processo worker no Fly."""
     while True:
         try:
-            executar_lote()
+            executar_lote(incluir_agendamentos=True)
         except Exception:  # noqa: BLE001
             logger.exception("ciclo do worker falhou")
         time.sleep(intervalo)

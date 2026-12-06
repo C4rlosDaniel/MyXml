@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -110,6 +111,67 @@ def list_jobs(company_id: str = Query(..., min_length=1), user: dict = Depends(g
         .data or []
     )
     return {"items": rows}
+
+
+def _enqueue_immediate(company_id: str, document_type: str, mode: str, requested_by: str | None, reason: str, client) -> dict | None:
+    existing = (
+        client.from_("document_sync_jobs")
+        .select("id,status")
+        .eq("company_id", company_id)
+        .eq("document_type", document_type)
+        .in_("status", ["queued", "running"])
+        .limit(1)
+        .execute()
+        .data
+        or []
+    )
+    if existing:
+        return existing[0]
+    row = {
+        "company_id": company_id,
+        "document_type": document_type,
+        "mode": mode,
+        "status": "queued",
+        "requested_by": requested_by,
+        "reason": reason,
+    }
+    res = client.from_("document_sync_jobs").insert(row).execute()
+    return (res.data or [None])[0]
+
+
+def _kick_worker() -> None:
+    def _run():
+        try:
+            from app.workers import sync_worker
+
+            sync_worker.executar_lote()
+        except Exception:
+            return
+
+    threading.Thread(target=_run, daemon=True, name="myxml-sync-kick").start()
+
+
+def _enqueue_enabled_schedules(client, *, requested_by: str | None = None, reason: str = "config_enabled") -> int:
+    rows = (
+        client.from_("document_sync_schedules")
+        .select("company_id, document_type, mode, enabled")
+        .eq("enabled", True)
+        .execute()
+        .data
+        or []
+    )
+    count = 0
+    for r in rows:
+        company_id = str(r.get("company_id") or "")
+        doc_type = str(r.get("document_type") or "")
+        if not company_id or doc_type not in DOC_TYPES:
+            continue
+        mode = str(r.get("mode") or "completa")
+        if mode not in {"completa", "resumo"}:
+            mode = "completa"
+        if _enqueue_immediate(company_id, doc_type, mode, requested_by, reason, client):
+            count += 1
+    return count
 
 
 def _horario_automatico(indice: int) -> str:
@@ -233,6 +295,82 @@ def upsert_schedule_bulk(payload: dict, user: dict = Depends(get_current_user)) 
     return {'items': salvos, 'companies_count': len(empresas)}
 
 
+
+@router.post('/authorize')
+def authorize_automatic_search(payload: dict, user: dict = Depends(get_current_user)) -> dict:
+    "Autorizacao do usuario comum: agenda busca automatica a cada 12 horas para os tipos do certificado."
+    _guard()
+    client = get_supabase_admin()
+    company_id = str(payload.get('company_id') or '').strip()
+    if not company_id:
+        raise HTTPException(status_code=422, detail='Empresa nao informada.')
+    _acesso_empresa(company_id, user, client)
+
+    # Todos os tipos suportados pelo produto (NF-e recebida/emitida, NFC-e, NFS-e).
+    tipos = ['nfe_recebida', 'nfe_emitida', 'nfce', 'nfse']
+    mode_default = str(payload.get('mode') or 'completa').strip() or 'completa'
+    if mode_default not in {'completa', 'resumo'}:
+        mode_default = 'completa'
+
+    empresas = _empresas_mesmo_certificado(company_id, user, client)
+    salvos = []
+    enfileirados = 0
+    for idx, emp in enumerate(empresas):
+        for t_idx, doc_type in enumerate(tipos):
+            mode = 'completa' if doc_type in {'nfce', 'nfse'} else mode_default
+            existente = (
+                client.from_('document_sync_schedules')
+                .select('id')
+                .eq('company_id', emp)
+                .eq('document_type', doc_type)
+                .limit(1)
+                .execute()
+                .data or []
+            )
+            row = {
+                'company_id': emp,
+                'owner_user_id': user.get('id'),
+                'scope': 'company',
+                'document_type': doc_type,
+                'mode': mode,
+                'enabled': True,
+                'run_at_time': _horario_automatico(idx * len(tipos) + t_idx),
+                'timezone': 'America/Sao_Paulo',
+                'pause_reason': None,
+            }
+            if existente:
+                res = client.from_('document_sync_schedules').update(row).eq('id', existente[0]['id']).execute()
+            else:
+                res = client.from_('document_sync_schedules').insert(row).execute()
+            if res.data:
+                salvos.extend(res.data)
+            if _enqueue_immediate(emp, doc_type, mode, user.get('id'), 'user_authorized_now', client):
+                enfileirados += 1
+
+    if enfileirados:
+        _kick_worker()
+    return {
+        'ok': True,
+        'companies_count': len(empresas),
+        'document_types': tipos,
+        'enqueued_count': enfileirados,
+        'interval_hours': 12,
+        'items': salvos,
+    }
+
+
+@router.delete('/authorize')
+def revoke_automatic_search(
+    company_id: str = Query(..., min_length=1),
+    user: dict = Depends(get_current_user),
+) -> dict:
+    _guard()
+    client = get_supabase_admin()
+    _acesso_empresa(company_id, user, client)
+    empresas = _empresas_mesmo_certificado(company_id, user, client)
+    client.from_('document_sync_schedules').update({'enabled': False, 'pause_reason': 'Autorizacao revogada pelo usuario'}).in_('company_id', empresas).execute()
+    return {'ok': True, 'companies_count': len(empresas)}
+
 @router.delete('/schedules/bulk')
 def cancel_schedule_bulk(
     company_id: str = Query(..., min_length=1),
@@ -266,8 +404,15 @@ def update_sync_config(payload: dict, user: dict = Depends(get_current_user)) ->
     if role != 'admin':
         raise HTTPException(status_code=403, detail='Apenas admin pode alterar configurações de automação.')
     cfg = system_settings.set_automation(payload, user.get('id'))
+    enfileirados = 0
+    if cfg.get('auto_sync_enabled'):
+        client = get_supabase_admin()
+        enfileirados = _enqueue_enabled_schedules(client, requested_by=user.get('id'), reason='auto_sync_enabled_now')
+        if enfileirados:
+            _kick_worker()
     return {
         'manifestacao_enabled': cfg['manifestacao_enabled'],
         'auto_sync_enabled': cfg['auto_sync_enabled'],
         'sefaz_throttle_enabled': cfg['sefaz_throttle_enabled'],
+        'enqueued_count': enfileirados,
     }
