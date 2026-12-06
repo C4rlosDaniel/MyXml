@@ -1,11 +1,11 @@
 ﻿"""Busca de NF-e recebida no Ambiente Nacional em background (somente download).
 
-Mesmo padrÃ£o do download de NFC-e e da busca de NFS-e: cada documento Ã© salvo
-na hora (Storage + banco), o Ãºltimo NSU Ã© gravado apÃ³s cada item e a execuÃ§Ã£o
-pode ser retomada de onde parou. Uma falha isolada nÃ£o apaga o que jÃ¡ foi salvo.
+Mesmo padrão do download de NFC-e e da busca de NFS-e: cada documento é salvo
+na hora (Storage + banco), o último NSU é gravado após cada item e a execução
+pode ser retomada de onde parou. Uma falha isolada não apaga o que já foi salvo.
 
-A DistribuiÃ§Ã£o DFe entrega resumos (``resNFe``); o XML completo Ã© buscado por
-``consChNFe`` â€” uma consulta, sem enviar manifestaÃ§Ã£o nem qualquer evento.
+A Distribuição DFe entrega resumos (``resNFe``); o XML completo é buscado por
+``consChNFe`` — uma consulta, sem enviar manifestação nem qualquer evento.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ import time
 from datetime import datetime, timezone
 
 from app.config import settings
-from app.services import nfe_distribuicao, sefaz_throttle
+from app.services import cnpj as cnpj_service, nfe_distribuicao, sefaz_throttle
 from app.services.supabase_client import get_supabase_admin, maybe_data
 
 logger = logging.getLogger("myxml.nfe")
@@ -30,11 +30,11 @@ SEGUNDOS_SEM_SINAL = 180
 
 
 class TempoEsgotado(Exception):
-    """A etapa atingiu o tempo mÃ¡ximo; a prÃ³xima continua de onde parou."""
+    """A etapa atingiu o tempo máximo; a próxima continua de onde parou."""
 
 
 class ExecucaoCancelada(Exception):
-    """O usuÃ¡rio encerrou a busca."""
+    """O usuário encerrou a busca."""
 
 
 def _agora() -> str:
@@ -92,7 +92,7 @@ def calcular_intervalo(
     nsu_fim: int,
     maximo: int = MAX_NSU_POR_EXECUCAO,
 ) -> tuple[int, int]:
-    """Intervalo de NSUs desta execuÃ§Ã£o, sem repetir o que jÃ¡ foi baixado."""
+    """Intervalo de NSUs desta execução, sem repetir o que já foi baixado."""
     inicio = max(int(ultimo_nsu or 0) + 1, int(nsu_ini or 0), 1)
     fim = int(nsu_fim or 0) or (inicio + TAMANHO_LOTE - 1)
     if fim < inicio:
@@ -135,7 +135,7 @@ def _consultar(
     cancelado,
     empresa: str | None = None,
 ):
-    """Duas tentativas para falhas transitÃ³rias; toda chamada passa pelo throttle."""
+    """Duas tentativas para falhas transitórias; toda chamada passa pelo throttle."""
     ultimo_erro: nfe_distribuicao.DistribuicaoError | None = None
     for tentativa in range(1, 3):
         if cancelado():
@@ -144,7 +144,7 @@ def _consultar(
             try:
                 sefaz_throttle.check(empresa, "nfe_recebida")
             except sefaz_throttle.ThrottleBlocked as bloqueio:
-                # Bloqueio local: nÃ£o Ã© resposta da SEFAZ, nÃ£o altera o estado.
+                # Bloqueio local: não é resposta da SEFAZ, não altera o estado.
                 raise nfe_distribuicao.DistribuicaoError(
                     str(bloqueio), "656"
                 ) from bloqueio
@@ -174,7 +174,7 @@ def _buscar_xml(
     cancelado,
     empresa: str | None = None,
 ) -> bytes:
-    """consChNFe Ã© somente leitura; duas tentativas e o mesmo throttle."""
+    """consChNFe é somente leitura; duas tentativas e o mesmo throttle."""
     ultimo_erro: nfe_distribuicao.DistribuicaoError | None = None
     for tentativa in range(1, 3):
         if cancelado():
@@ -241,8 +241,8 @@ def _processar_evento(client, empresa: str, doc: nfe_distribuicao.DocZip) -> boo
         client.storage.from_(settings.storage_bucket).upload(
             caminho, doc.xml, {"upsert": "true", "content-type": "application/xml"}
         )
-    except Exception as exc:  # noqa: BLE001 - o evento jÃ¡ estÃ¡ no banco
-        logger.warning("evento NSU %s nÃ£o foi guardado no Storage: %s", doc.nsu, exc)
+    except Exception as exc:  # noqa: BLE001 - o evento já está no banco
+        logger.warning("evento NSU %s não foi guardado no Storage: %s", doc.nsu, exc)
 
     client.from_("nfe_notes").update(campos).eq("id", nota["id"]).execute()
     return True
@@ -265,7 +265,7 @@ def executar(job_id: str) -> None:
         logger.error("job NF-e %s falhou: %s", job_id, mensagem)
 
     if not settings.nfe_enabled:
-        falhar("MÃ³dulo NF-e desabilitado.")
+        falhar("Módulo NF-e desabilitado.")
         return
 
     empresa = str(job["company_id"])
@@ -282,7 +282,7 @@ def executar(job_id: str) -> None:
     if any(
         not sem_sinal(linha.get("atualizado_em"), SEGUNDOS_SEM_SINAL) for linha in outro
     ):
-        falhar("JÃ¡ existe uma busca NF-e em andamento para esta empresa.")
+        falhar("Já existe uma busca NF-e em andamento para esta empresa.")
         return
 
     inicio_execucao = time.monotonic()
@@ -359,9 +359,18 @@ def executar(job_id: str) -> None:
             .maybe_single()
             .execute()
         )
-        cnpj = re.sub(r"\D", "", str((empresa_row or {}).get("cnpj") or ""))
-        if len(cnpj) != 14:
-            falhar("CNPJ da empresa nÃ£o configurado. Atualize o cadastro para buscar NF-e.")
+        cnpj = cnpj_service.normalizar((empresa_row or {}).get("cnpj"))
+        if not cnpj_service.valido(cnpj):
+            # Erro terminal de cadastro: NAO consultar a SEFAZ e NAO tocar o NSU.
+            logger.warning(
+                "job NF-e %s: CNPJ invalido (%s) para empresa %s",
+                job_id, cnpj_service.motivo_invalido(cnpj), empresa,
+            )
+            falhar(
+                "O CNPJ cadastrado para esta empresa é inválido "
+                f"({cnpj_service.motivo_invalido(cnpj)}). "
+                "Corrija em Empresas e tente novamente."
+            )
             return
 
         estado = maybe_data(
@@ -393,16 +402,17 @@ def executar(job_id: str) -> None:
 
         try:
             cliente = nfe_distribuicao.DistribuicaoClient(empresa, cnpj)
-        except Exception:  # noqa: BLE001 - certificado/configuraÃ§Ã£o
+        except Exception:  # noqa: BLE001 - certificado/configuração
             logger.exception("job NF-e %s: falha ao abrir o certificado", job_id)
             falhar(
-                "NÃ£o foi possÃ­vel abrir o certificado A1 da empresa. "
+                "Não foi possível abrir o certificado A1 da empresa. "
                 "Confira o certificado e tente novamente."
             )
             return
 
         ultimo_ok = ultimo
         parou_em: int | None = None
+        classificacao_erro = ""
         nsu = inicio
 
         while nsu <= fim:
@@ -413,9 +423,16 @@ def executar(job_id: str) -> None:
                 resposta = _consultar(cliente, nsu, _cancelado, empresa)
             except nfe_distribuicao.DistribuicaoError as exc:
                 erros += 1
-                log(f"[{nsu}] erro: {exc}")
-                if exc.cstat == "656":
+                cstat = exc.cstat or "?"
+                log(f"[{nsu}] erro (cStat {cstat}): {exc}")
+                if cstat == "656":
+                    classificacao_erro = "limite_sefaz"
                     log("# A SEFAZ pediu uma pausa maior. Aguarde antes de tentar de novo.")
+                elif cstat in nfe_distribuicao.PERMANENTES:
+                    classificacao_erro = "rejeicao_cadastro"
+                    log("# Rejeição da SEFAZ: corrija o cadastro/certificado antes de tentar.")
+                else:
+                    classificacao_erro = "transitorio"
                 parou_em = nsu
                 break
 
@@ -614,7 +631,7 @@ def executar(job_id: str) -> None:
                         f"[{item_nsu}] baixada do dia {data}{sufixo}" if data else f"[{item_nsu}] baixada{sufixo}"
                     )
 
-                # SÃ³ avanÃ§a o Ãºltimo NSU depois que o item foi aplicado.
+                # Só avança o último NSU depois que o item foi aplicado.
                 ultimo_ok = item_nsu
                 _salvar_estado(client, empresa, item_nsu)
                 nsu = item_nsu + 1
@@ -628,15 +645,30 @@ def executar(job_id: str) -> None:
                 break
 
         status_final = "concluido" if erros == 0 else "com_erros"
-        mensagem = f"{baixadas} nota(s) nova(s) atÃ© o NSU {ultimo_ok}."
+        mensagem = f"{baixadas} nota(s) nova(s) até o NSU {ultimo_ok}."
+        if erros > 0 and parou_em is None:
+            mensagem += f" A busca parou no NSU {ultimo_ok}; inicie novamente para continuar."
         if parou_em is not None:
-            mensagem += (
-                f" A busca parou no NSU {parou_em}; inicie novamente para continuar."
-            )
+            if classificacao_erro == "rejeicao_cadastro":
+                mensagem += (
+                    " A SEFAZ rejeitou os dados cadastrados. "
+                    "Corrija o cadastro/certificado em Empresas e tente novamente."
+                )
+            elif classificacao_erro == "limite_sefaz":
+                mensagem += (
+                    f" A busca parou no NSU {parou_em} por limite da SEFAZ; "
+                    "aguarde a liberação e tente novamente."
+                )
+            else:
+                mensagem += (
+                    f" A busca parou no NSU {parou_em}; inicie novamente para continuar."
+                )
+        # Em erro, a barra NAO pode mostrar 100% de sucesso.
+        progresso_final = 100 if status_final == "concluido" else progresso_atual
         _atualizar(
             job_id,
             status=status_final,
-            progresso=100,
+            progresso=progresso_final,
             baixadas=baixadas,
             ja_existiam=ja_existiam,
             erros=erros,
@@ -658,8 +690,8 @@ def executar(job_id: str) -> None:
         )
         logger.info("job NF-e %s pausado para continuar", job_id)
     except ExecucaoCancelada:
-        logger.info("job NF-e %s encerrado pelo usuÃ¡rio", job_id)
-    except Exception:  # noqa: BLE001 - traduz falha para o usuÃ¡rio
+        logger.info("job NF-e %s encerrado pelo usuário", job_id)
+    except Exception:  # noqa: BLE001 - traduz falha para o usuário
         logger.exception("job NF-e %s falhou", job_id)
         _atualizar(
             job_id,
@@ -668,7 +700,7 @@ def executar(job_id: str) -> None:
             baixadas=baixadas,
             ja_existiam=ja_existiam,
             erros=erros,
-            mensagem="NÃ£o foi possÃ­vel concluir a busca. Tente novamente em instantes.",
+            mensagem="Não foi possível concluir a busca. Tente novamente em instantes.",
             log="\n".join(linhas[-150:]),
             finished_at=_agora(),
         )

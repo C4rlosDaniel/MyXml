@@ -7,7 +7,7 @@ from postgrest.exceptions import APIError
 
 from app.config import settings
 from app.security import get_current_user
-from app.services import certificate_vault
+from app.services import certificate_vault, cnpj as cnpj_service
 from app.services.access import allowed_company_ids
 from app.services.supabase_client import get_supabase_admin, maybe_data
 from core.certificado import CertificadoInvalido, carregar
@@ -57,10 +57,15 @@ def cadastrar_empresa(payload: dict, user: dict = Depends(get_current_user)) -> 
     """
     _guard()
     client = get_supabase_admin()
-    cnpj = str(payload.get("cnpj", "")).strip()
+    cnpj = cnpj_service.normalizar(payload.get("cnpj"))
     razao = str(payload.get("razao_social", "")).strip()
     if not cnpj or not razao:
         raise HTTPException(status_code=422, detail="CNPJ e razão social são obrigatórios.")
+    if not cnpj_service.valido(cnpj):
+        raise HTTPException(
+            status_code=422,
+            detail=f"CNPJ inválido: {cnpj_service.motivo_invalido(cnpj)}.",
+        )
 
     existing = maybe_data(
         client.from_("companies").select("id").eq("cnpj", cnpj).maybe_single().execute()
@@ -171,6 +176,34 @@ async def enviar_certificado(
     except CertificadoInvalido as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    cnpj_cert = cnpj_service.normalizar(dados.cnpj)
+    if not cnpj_service.valido(cnpj_cert):
+        raise HTTPException(
+            status_code=400,
+            detail=f"CNPJ do certificado inválido: {cnpj_service.motivo_invalido(cnpj_cert)}.",
+        )
+    atual = maybe_data(
+        client.from_("companies").select("cnpj").eq("id", company_id).maybe_single().execute()
+    )
+    cnpj_cadastrado = cnpj_service.normalizar((atual or {}).get("cnpj"))
+    if cnpj_cadastrado and cnpj_cadastrado != cnpj_cert:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "O CNPJ do certificado é diferente do CNPJ cadastrado nesta empresa. "
+                "Corrija o cadastro em Empresas antes de continuar."
+            ),
+        )
+    if not cnpj_service.valido(cnpj_cadastrado):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "O CNPJ cadastrado nesta empresa é inválido "
+                f"({cnpj_service.motivo_invalido(cnpj_cadastrado)}). "
+                "Corrija em Empresas antes de continuar."
+            ),
+        )
+
     validade = dados.valido_ate.isoformat()
     certificate_vault.save(
         company_id, content, senha, dados.cnpj, dados.razao_social, validade
@@ -216,6 +249,14 @@ def atualizar_empresa(
     allowed = {k: v for k, v in payload.items() if k in {"cnpj", "razao_social", "nome_exibicao", "cert_validade"}}
     if not allowed:
         raise HTTPException(status_code=422, detail="Nenhum campo válido informado.")
+    if "cnpj" in allowed:
+        cnpj = cnpj_service.normalizar(allowed["cnpj"])
+        if not cnpj_service.valido(cnpj):
+            raise HTTPException(
+                status_code=422,
+                detail=f"CNPJ inválido: {cnpj_service.motivo_invalido(cnpj)}.",
+            )
+        allowed["cnpj"] = cnpj
     try:
         response = client.from_("companies").update(allowed).eq("id", company_id).execute()
     except APIError as exc:
