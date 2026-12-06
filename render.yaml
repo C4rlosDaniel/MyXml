@@ -29,7 +29,7 @@ services:
       - key: NFSE_ADN_ENV
         value: homologacao
       - key: NFE_ENABLED
-        value: "false"
+        value: "true"
       - key: NFE_ENV
         value: homologacao
       - key: SPED_ENABLED

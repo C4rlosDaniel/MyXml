@@ -56,19 +56,6 @@ export function SettingsPage() {
       .catch(() => setSettingsCertificados([]))
   }, [])
 
-  useEffect(() => {
-    // Verifica se busca automática está ativa para o perfil
-    const anyCompany = settingsCertificados[0]?.companyId || selectedCompanyId
-    if (!anyCompany) {
-      setAutoSyncEnabled(false)
-      return
-    }
-    syncService
-      .getGroup(anyCompany, 'nfce')
-      .then((g) => setAutoSyncEnabled(Boolean(g.schedule?.enabled)))
-      .catch(() => setAutoSyncEnabled(false))
-  }, [settingsCertificados, selectedCompanyId])
-
   async function salvarAutomacao() {
     if (!selectedCompanyId) {
       showError('Selecione uma empresa', 'Escolha uma empresa antes de ativar a busca automatica.')
