@@ -208,4 +208,24 @@ export const cadastrosService = {
     if (!isApiConfigured) return { cadastrado: false }
     return apiRequest(`/companies/${companyId}/certificate`)
   },
+
+  async listUserCertificates(): Promise<Array<{
+    fingerprintSha256: string
+    companyId: string
+    cnpj: string
+    razaoSocial: string
+    validoAte?: string | null
+    titular?: string | null
+  }>> {
+    if (!isApiConfigured) return []
+    const r = await apiRequest<{ certificates: Record<string, unknown>[] }>('/sync/certificates')
+    return (r.certificates ?? []).map((c) => ({
+      fingerprintSha256: String(c.fingerprint_sha256 ?? ''),
+      companyId: String(c.company_id ?? ''),
+      cnpj: String(c.cnpj ?? ''),
+      razaoSocial: String(c.razao_social ?? ''),
+      validoAte: c.valido_ate ? String(c.valido_ate) : null,
+      titular: c.titular ? String(c.titular) : null,
+    }))
+  },
 }

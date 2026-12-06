@@ -1,11 +1,12 @@
 ﻿import { CheckCircle2, Save, Settings2, ShieldCheck, Upload } from 'lucide-react'
 import { useEffect, useState, type ChangeEvent } from 'react'
 import { Button, Card, Input, useToast } from '@/design-system'
+import { useCertificate } from '@/features/certificados/CertificateProvider'
 import { useCompany } from '@/features/empresas/CompanyProvider'
 import { formatDate } from '@/lib/masks'
 import { cadastrosService } from '@/services/cadastros.service'
 import { isApiConfigured } from '@/services/config'
-import { syncService, type SyncCertificate } from '@/services/sync.service'
+import { syncService } from '@/services/sync.service'
 
 interface CertificateStatus {
   cadastrado: boolean
@@ -18,20 +19,21 @@ interface CertificateStatus {
 export function SettingsPage() {
   const { success, info, error: showError } = useToast()
   const { selectedCompany, selectedCompanyId } = useCompany()
-  const [serie, setSerie] = useState(localStorage.getItem('myxml-serie') ?? '1')
-  const [proximoNumero, setProximoNumero] = useState(localStorage.getItem('myxml-numero') ?? '100')
+  const {
+    selectedCertificate,
+    selectCertificate,
+    certificates,
+    refreshCertificates,
+    loading: certLoading,
+  } = useCertificate()
   const [certFile, setCertFile] = useState<File | null>(null)
   const [certPassword, setCertPassword] = useState('')
   const [certStatus, setCertStatus] = useState<CertificateStatus | null>(null)
   const [uploading, setUploading] = useState(false)
   const [autoSyncEnabled, setAutoSyncEnabled] = useState(false)
   const [savingAutomation, setSavingAutomation] = useState(false)
-  const [settingsCertificados, setSettingsCertificados] = useState<SyncCertificate[]>([])
-  const [settingsCertificateFingerprints, setSettingsCertificateFingerprints] = useState<string[]>([])
 
   const save = () => {
-    localStorage.setItem('myxml-serie', serie)
-    localStorage.setItem('myxml-numero', proximoNumero)
     success('Configuracoes salvas.')
   }
 
@@ -47,33 +49,39 @@ export function SettingsPage() {
   }, [selectedCompanyId])
 
   useEffect(() => {
-    if (!selectedCompanyId) { setAutoSyncEnabled(false); return }
-    syncService.getGroup(selectedCompanyId, 'nfce').then((g) => {
-      setAutoSyncEnabled(Boolean(g.schedule?.enabled))
-    }).catch(() => setAutoSyncEnabled(false))
-    syncService.listCertificates().then((certs) => {
-      setSettingsCertificados(certs)
-      const atual = certs.find((c) => c.companyId === selectedCompanyId)
-      setSettingsCertificateFingerprints(atual?.fingerprintSha256 ? [atual.fingerprintSha256] : [])
-    }).catch(() => setSettingsCertificados([]))
-  }, [selectedCompanyId])
+    if (!selectedCertificate) {
+      setAutoSyncEnabled(false)
+      return
+    }
+    syncService
+      .getGroup(selectedCertificate.companyId, 'nfce')
+      .then((g) => {
+        setAutoSyncEnabled(Boolean(g.schedule?.enabled))
+      })
+      .catch(() => setAutoSyncEnabled(false))
+  }, [selectedCertificate])
 
   async function salvarAutomacao() {
-    if (!selectedCompanyId) {
-      showError('Selecione uma empresa', 'Escolha uma empresa antes de ativar a busca automatica.')
+    if (!selectedCertificate) {
+      showError('Selecione um certificado', 'Escolha um certificado antes de ativar a busca automatica.')
       return
     }
     setSavingAutomation(true)
     try {
       if (autoSyncEnabled) {
-        await syncService.authorize(selectedCompanyId, settingsCertificateFingerprints)
-        success('Busca automatica ativada para os certificados selecionados.')
+        await syncService.authorize(selectedCertificate.companyId, [
+          selectedCertificate.fingerprintSha256,
+        ])
+        success('Busca automatica ativada', 'Vinculada ao certificado da sessao atual.')
       } else {
-        await syncService.revokeAuthorize(selectedCompanyId)
-        success('Busca automatica desativada para esta empresa.')
+        await syncService.revokeAuthorize(selectedCertificate.companyId)
+        success('Busca automatica desativada', 'Para o certificado da sessao atual.')
       }
     } catch (err) {
-      showError('Nao foi possivel salvar', err instanceof Error ? err.message : undefined)
+      showError(
+        'Nao foi possivel salvar',
+        err instanceof Error ? err.message : undefined,
+      )
     } finally {
       setSavingAutomation(false)
     }
@@ -108,8 +116,12 @@ export function SettingsPage() {
       setCertPassword('')
       setCertFile(null)
       setCertStatus(await cadastrosService.getCertificateStatus(selectedCompanyId))
+      void refreshCertificates()
     } catch (err) {
-      showError('Nao foi possivel enviar o certificado', err instanceof Error ? err.message : undefined)
+      showError(
+        'Nao foi possivel enviar o certificado',
+        err instanceof Error ? err.message : undefined,
+      )
     } finally {
       setUploading(false)
     }
@@ -128,16 +140,6 @@ export function SettingsPage() {
       </header>
 
       <div className="grid gap-5 lg:grid-cols-2">
-        <Card className="p-5">
-          <h2 className="text-sm font-semibold text-txt-primary">Serie e numeracao</h2>
-          <p className="mt-0.5 text-xs text-txt-secondary">Controle dos numeros usados na emissao.</p>
-          <div className="mt-4 grid gap-4 sm:grid-cols-2">
-            <Input label="Serie" value={serie} onChange={(event) => setSerie(event.target.value)} />
-            <Input label="Proximo numero" value={proximoNumero} onChange={(event) => setProximoNumero(event.target.value)} />
-          </div>
-          <Button size="sm" className="mt-5" onClick={save}><Save className="h-4 w-4" /> Salvar</Button>
-        </Card>
-
         <Card className="p-5">
           <h2 className="flex items-center gap-2 text-sm font-semibold text-txt-primary">
             <ShieldCheck className="h-4 w-4" /> Certificado digital A1
@@ -196,39 +198,43 @@ export function SettingsPage() {
         <Card className="p-5">
           <h2 className="text-sm font-semibold text-txt-primary">Busca automatica</h2>
           <p className="mt-1 text-xs text-txt-secondary">
-            Ative para buscar documentos automaticamente para os certificados selecionados do seu perfil. Voce tambem pode ativar em uma consulta especifica.
+            Ative para buscar documentos automaticamente para o certificado da sessao atual. A autorizacao fica vinculada ao certificado que voce esta usando no momento. Para usar outro certificado, saia do sistema e entre novamente com o outro certificado.
           </p>
           <div className="mt-4 space-y-3">
             <label className="flex items-center justify-between gap-3 text-sm">
               <span>Ativar busca automatica</span>
-              <input type="checkbox" checked={autoSyncEnabled} onChange={(e) => setAutoSyncEnabled(e.target.checked)} disabled={savingAutomation} />
+              <input
+                type="checkbox"
+                checked={autoSyncEnabled}
+                onChange={(e) => setAutoSyncEnabled(e.target.checked)}
+                disabled={savingAutomation || !selectedCertificate}
+              />
             </label>
-            {autoSyncEnabled && (
-              <div>
-                <label htmlFor="certificado-busca-automatica" className="mb-1 block text-xs font-medium text-txt-secondary">Certificado(s) *</label>
-                <select
-                  id="certificado-busca-automatica"
-                  className="h-10 w-full rounded-md border border-[var(--input-border)] bg-[var(--input-bg)] px-3 text-sm text-[var(--ink)]"
-                  value={settingsCertificateFingerprints[0] || ''}
-                  onChange={(e) => {
-                    const fp = e.target.value || ''
-                    setSettingsCertificateFingerprints(fp ? [fp] : [])
-                  }}
-                  disabled={savingAutomation}
-                >
-                  <option value="">Selecionar certificado cadastrado no perfil</option>
-                  {settingsCertificados.map((c) => (
-                    <option key={c.fingerprintSha256 || c.companyId} value={c.fingerprintSha256 ?? ''}>
-                      {c.razaoSocial} — CNPJ {c.cnpj}
-                    </option>
-                  ))}
-                </select>
-                {settingsCertificados.length === 0 && (
-                  <p className="mt-1 text-xs text-[var(--ink-muted)]">Nenhum certificado cadastrado para o seu perfil.</p>
-                )}
+            {selectedCertificate && (
+              <div className="rounded-sm border border-line bg-subtle p-3">
+                <p className="text-xs font-medium text-txt-secondary mb-2">Certificado da sessao</p>
+                <p className="text-sm text-txt-primary">
+                  {selectedCertificate.razaoSocial}
+                </p>
+                <p className="text-xs text-txt-muted">
+                  CNPJ {selectedCertificate.cnpj} · Válido até{' '}
+                  {selectedCertificate.validoAte ?? '—'}
+                </p>
               </div>
             )}
-            <Button size="sm" onClick={salvarAutomacao} loading={savingAutomation} disabled={!selectedCompanyId || (autoSyncEnabled && settingsCertificateFingerprints.length === 0)}>Salvar</Button>
+            {!selectedCertificate && (
+              <p className="mt-1 text-xs text-[var(--ink-muted)]">
+                Nenhum certificado selecionado na sessao.
+              </p>
+            )}
+            <Button
+              size="sm"
+              onClick={salvarAutomacao}
+              loading={savingAutomation}
+              disabled={!selectedCertificate || (autoSyncEnabled && savingAutomation)}
+            >
+              {autoSyncEnabled ? 'Desativar busca automatica' : 'Ativar busca automatica'}
+            </Button>
           </div>
         </Card>
 
