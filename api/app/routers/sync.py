@@ -396,6 +396,29 @@ def authorize_automatic_search(payload: dict, user: dict = Depends(get_current_u
             cid = str(r.get('company_id') or '')
             if cid and (ids_permitidos is None or cid in ids_permitidos):
                 empresas_alvo.append(cid)
+        # Fallback robusto: certificados legados sem fingerprint no banco.
+        # O front pode enviar fingerprint sintético (company_id); aqui casamos por company_id.
+        if not empresas_alvo:
+            fps_set = set(fingerprints)
+            comp_rows = (
+                client.from_('company_certificates')
+                .select('company_id, fingerprint_sha256')
+                .in_('company_id', fps_set | {company_id})
+                .execute()
+                .data or []
+            )
+            for r in comp_rows:
+                cid = str(r.get('company_id') or '')
+                if not cid:
+                    continue
+                real_fp = r.get('fingerprint_sha256')
+                if (cid in fps_set or (real_fp and str(real_fp) in fps_set)) and (ids_permitidos is None or cid in ids_permitidos):
+                    empresas_alvo.append(cid)
+        # Último fallback: a própria empresa já passou _acesso_empresa.
+        if not empresas_alvo and company_id:
+            ids_permitidos = allowed_company_ids(user, client)
+            if ids_permitidos is None or company_id in ids_permitidos:
+                empresas_alvo.append(company_id)
     else:
         empresas_alvo = []
 

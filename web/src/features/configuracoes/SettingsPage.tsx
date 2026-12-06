@@ -71,22 +71,48 @@ export function SettingsPage() {
         // Autoriza a busca automática para os certificados selecionados, vinculada ao perfil
         for (const companyId of settingsCertificateCompanyIds) {
           const cert = settingsCertificados.find((c) => c.companyId === companyId)
-          const fps = cert?.fingerprintSha256 ? [cert.fingerprintSha256] : []
+          const fps = cert?.fingerprintSha256 ? [cert.fingerprintSha256] : [companyId]
           await syncService.authorize(companyId, fps)
         }
-        success('Busca automatica ativada', 'Para os certificados selecionados.')
+        success(
+          'Busca automatica ativada',
+          'A partir de agora o sistema vai consultar e baixar automaticamente as notas novas dos certificados selecionados, sem acao manual. Consulta Completa atualiza a lista e armazena os XMLs completos; o sistema respeita os limites da SEFAZ. Voce pode desativar a busca automatica a qualquer momento.',
+        )
       } else {
-        // Revoga para as empresas dos certificados que estavam selecionados
-        const companyIds = new Set<string>(settingsCertificateCompanyIds)
-        for (const cert of settingsCertificados) {
-          if (cert.companyId) companyIds.add(cert.companyId)
-        }
-        if (selectedCompanyId) companyIds.add(selectedCompanyId)
-        for (const companyId of companyIds) {
-          await syncService.revokeAuthorize(companyId)
-        }
-        success('Busca automatica desativada')
+        await desativarAutomacao()
       }
+    } catch (err) {
+      showError(
+        'Nao foi possivel salvar',
+        err instanceof Error ? err.message : undefined,
+      )
+    } finally {
+      setSavingAutomation(false)
+    }
+  }
+
+  async function desativarAutomacao() {
+    // Revoga para as empresas dos certificados que estavam selecionados
+    const companyIds = new Set<string>(settingsCertificateCompanyIds)
+    for (const cert of settingsCertificados) {
+      if (cert.companyId) companyIds.add(cert.companyId)
+    }
+    if (selectedCompanyId) companyIds.add(selectedCompanyId)
+    for (const companyId of companyIds) {
+      await syncService.revokeAuthorize(companyId)
+    }
+    success('Busca automatica desativada', 'O sistema nao vai mais consultar e baixar automaticamente. Voce pode reativar a qualquer momento.')
+  }
+
+  async function desativarBuscaAutomatica() {
+    if (!selectedCompanyId) {
+      showError('Selecione uma empresa', 'Escolha uma empresa antes de desativar a busca automatica.')
+      return
+    }
+    setSavingAutomation(true)
+    try {
+      await desativarAutomacao()
+      setAutoSyncEnabled(false)
     } catch (err) {
       showError(
         'Nao foi possivel salvar',
@@ -261,19 +287,31 @@ export function SettingsPage() {
               </div>
             )}
 
-            <Button
-              size="sm"
-              onClick={salvarAutomacao}
-              loading={savingAutomation}
-              disabled={
-                !selectedCompanyId ||
-                savingAutomation ||
-                (autoSyncEnabled && settingsCertificateCompanyIds.length === 0)
-              }
-            >
-              <Save className="h-4 w-4" />
-              {autoSyncEnabled ? 'Ativar busca automatica' : 'Desativar busca automatica'}
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                onClick={salvarAutomacao}
+                loading={savingAutomation}
+                disabled={
+                  !selectedCompanyId ||
+                  savingAutomation ||
+                  !autoSyncEnabled ||
+                  settingsCertificateCompanyIds.length === 0
+                }
+              >
+                <Save className="h-4 w-4" />
+                Ativar busca automatica
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={desativarBuscaAutomatica}
+                loading={savingAutomation}
+                disabled={!selectedCompanyId || savingAutomation}
+              >
+                Desativar busca automatica
+              </Button>
+            </div>
           </div>
         </Card>
 
