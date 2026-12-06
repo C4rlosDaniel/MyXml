@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Button, Card, useToast } from '@/design-system'
 import { Upload } from 'lucide-react'
@@ -12,16 +12,11 @@ export function CertificateSelectPage() {
     selectedCertificate,
     selectCertificate,
     hasCertificate,
-    refreshCertificates,
     loading,
   } = useCertificate()
   const navigate = useNavigate()
   const { success, error: showError } = useToast()
   const [uploading, setUploading] = useState(false)
-
-  useEffect(() => {
-    void refreshCertificates()
-  }, [refreshCertificates])
 
   const handleSelect = async (fingerprint: string) => {
     selectCertificate(fingerprint)

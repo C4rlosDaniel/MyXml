@@ -54,6 +54,14 @@ export function CertificateProvider({ children }: { children: ReactNode }) {
         setSelectedFingerprint(null)
         localStorage.removeItem(STORAGE_KEY)
       }
+    } catch (err) {
+      // Se a API não estiver disponível ou o endpoint não existir, permite continuar sem certificados
+      console.warn('Não foi possível carregar certificados:', err)
+      setCertificates([])
+      if (selectedFingerprint) {
+        setSelectedFingerprint(null)
+        localStorage.removeItem(STORAGE_KEY)
+      }
     } finally {
       setLoading(false)
     }
