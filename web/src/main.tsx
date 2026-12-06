@@ -4,7 +4,6 @@ import { BrowserRouter } from 'react-router-dom'
 import App from './App'
 import { ToastProvider } from './design-system'
 import { AuthProvider } from './features/auth/AuthProvider'
-import { CertificateProvider } from './features/certificados/CertificateProvider'
 import './styles/index.css'
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
@@ -12,9 +11,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     <BrowserRouter>
       <ToastProvider>
         <AuthProvider>
-          <CertificateProvider>
-            <App />
-          </CertificateProvider>
+          <App />
         </AuthProvider>
       </ToastProvider>
     </BrowserRouter>

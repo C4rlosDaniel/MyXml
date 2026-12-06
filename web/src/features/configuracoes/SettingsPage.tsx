@@ -1,12 +1,11 @@
 ﻿import { CheckCircle2, Save, Settings2, ShieldCheck, Upload } from 'lucide-react'
 import { useEffect, useState, type ChangeEvent } from 'react'
 import { Button, Card, Input, useToast } from '@/design-system'
-import { useCertificate } from '@/features/certificados/CertificateProvider'
 import { useCompany } from '@/features/empresas/CompanyProvider'
 import { formatDate } from '@/lib/masks'
 import { cadastrosService } from '@/services/cadastros.service'
 import { isApiConfigured } from '@/services/config'
-import { syncService } from '@/services/sync.service'
+import { syncService, type SyncCertificate } from '@/services/sync.service'
 
 interface CertificateStatus {
   cadastrado: boolean
@@ -19,19 +18,14 @@ interface CertificateStatus {
 export function SettingsPage() {
   const { success, info, error: showError } = useToast()
   const { selectedCompany, selectedCompanyId } = useCompany()
-  const {
-    selectedCertificate,
-    selectCertificate,
-    certificates,
-    refreshCertificates,
-    loading: certLoading,
-  } = useCertificate()
   const [certFile, setCertFile] = useState<File | null>(null)
   const [certPassword, setCertPassword] = useState('')
   const [certStatus, setCertStatus] = useState<CertificateStatus | null>(null)
   const [uploading, setUploading] = useState(false)
   const [autoSyncEnabled, setAutoSyncEnabled] = useState(false)
   const [savingAutomation, setSavingAutomation] = useState(false)
+  const [settingsCertificados, setSettingsCertificados] = useState<SyncCertificate[]>([])
+  const [settingsCertificateCompanyIds, setSettingsCertificateCompanyIds] = useState<string[]>([])
 
   const save = () => {
     success('Configuracoes salvas.')
@@ -49,33 +43,62 @@ export function SettingsPage() {
   }, [selectedCompanyId])
 
   useEffect(() => {
-    if (!selectedCertificate) {
+    // Carrega certificados das empresas acessíveis ao perfil (cadastrados em Cadastros > Empresas)
+    syncService
+      .listCertificates()
+      .then((certs) => {
+        setSettingsCertificados(certs)
+        // Mantém apenas seleções ainda existentes
+        setSettingsCertificateCompanyIds((prev) =>
+          prev.filter((id) => certs.some((c) => c.companyId === id)),
+        )
+      })
+      .catch(() => setSettingsCertificados([]))
+  }, [])
+
+  useEffect(() => {
+    // Verifica se busca automática está ativa para o perfil
+    const anyCompany = settingsCertificados[0]?.companyId || selectedCompanyId
+    if (!anyCompany) {
       setAutoSyncEnabled(false)
       return
     }
     syncService
-      .getGroup(selectedCertificate.companyId, 'nfce')
-      .then((g) => {
-        setAutoSyncEnabled(Boolean(g.schedule?.enabled))
-      })
+      .getGroup(anyCompany, 'nfce')
+      .then((g) => setAutoSyncEnabled(Boolean(g.schedule?.enabled)))
       .catch(() => setAutoSyncEnabled(false))
-  }, [selectedCertificate])
+  }, [settingsCertificados, selectedCompanyId])
 
   async function salvarAutomacao() {
-    if (!selectedCertificate) {
-      showError('Selecione um certificado', 'Escolha um certificado antes de ativar a busca automatica.')
+    if (!selectedCompanyId) {
+      showError('Selecione uma empresa', 'Escolha uma empresa antes de ativar a busca automatica.')
+      return
+    }
+    if (autoSyncEnabled && settingsCertificateCompanyIds.length === 0) {
+      showError('Selecione certificados', 'Escolha pelo menos um certificado para a busca automatica.')
       return
     }
     setSavingAutomation(true)
     try {
       if (autoSyncEnabled) {
-        await syncService.authorize(selectedCertificate.companyId, [
-          selectedCertificate.fingerprintSha256,
-        ])
-        success('Busca automatica ativada', 'Vinculada ao certificado da sessao atual.')
+        // Autoriza a busca automática para os certificados selecionados, vinculada ao perfil
+        for (const companyId of settingsCertificateCompanyIds) {
+          const cert = settingsCertificados.find((c) => c.companyId === companyId)
+          const fps = cert?.fingerprintSha256 ? [cert.fingerprintSha256] : []
+          await syncService.authorize(companyId, fps)
+        }
+        success('Busca automatica ativada', 'Para os certificados selecionados.')
       } else {
-        await syncService.revokeAuthorize(selectedCertificate.companyId)
-        success('Busca automatica desativada', 'Para o certificado da sessao atual.')
+        // Revoga para as empresas dos certificados que estavam selecionados
+        const companyIds = new Set<string>(settingsCertificateCompanyIds)
+        for (const cert of settingsCertificados) {
+          if (cert.companyId) companyIds.add(cert.companyId)
+        }
+        if (selectedCompanyId) companyIds.add(selectedCompanyId)
+        for (const companyId of companyIds) {
+          await syncService.revokeAuthorize(companyId)
+        }
+        success('Busca automatica desativada')
       }
     } catch (err) {
       showError(
@@ -116,7 +139,8 @@ export function SettingsPage() {
       setCertPassword('')
       setCertFile(null)
       setCertStatus(await cadastrosService.getCertificateStatus(selectedCompanyId))
-      void refreshCertificates()
+      // Recarrega lista de certificados
+      syncService.listCertificates().then(setSettingsCertificados).catch(() => {})
     } catch (err) {
       showError(
         'Nao foi possivel enviar o certificado',
@@ -198,7 +222,7 @@ export function SettingsPage() {
         <Card className="p-5">
           <h2 className="text-sm font-semibold text-txt-primary">Busca automatica</h2>
           <p className="mt-1 text-xs text-txt-secondary">
-            Ative para buscar documentos automaticamente para o certificado da sessao atual. A autorizacao fica vinculada ao certificado que voce esta usando no momento. Para usar outro certificado, saia do sistema e entre novamente com o outro certificado.
+            Ative para buscar documentos automaticamente de 12 em 12 horas. Escolha quais certificados do seu perfil terao a busca automatica geral. Os certificados sao os cadastrados em Cadastros &gt; Empresas. A busca automatica fica vinculada ao seu perfil, independente da empresa que voce esta visualizando.
           </p>
           <div className="mt-4 space-y-3">
             <label className="flex items-center justify-between gap-3 text-sm">
@@ -207,33 +231,61 @@ export function SettingsPage() {
                 type="checkbox"
                 checked={autoSyncEnabled}
                 onChange={(e) => setAutoSyncEnabled(e.target.checked)}
-                disabled={savingAutomation || !selectedCertificate}
+                disabled={savingAutomation}
               />
             </label>
-            {selectedCertificate && (
-              <div className="rounded-sm border border-line bg-subtle p-3">
-                <p className="text-xs font-medium text-txt-secondary mb-2">Certificado da sessao</p>
-                <p className="text-sm text-txt-primary">
-                  {selectedCertificate.razaoSocial}
-                </p>
-                <p className="text-xs text-txt-muted">
-                  CNPJ {selectedCertificate.cnpj} · Válido até{' '}
-                  {selectedCertificate.validoAte ?? '—'}
-                </p>
+
+            {autoSyncEnabled && (
+              <div>
+                <label className="mb-1 block text-xs font-medium text-txt-secondary">
+                  Certificados para busca automatica *
+                </label>
+                {settingsCertificados.length === 0 ? (
+                  <p className="mt-1 text-xs text-[var(--ink-muted)]">
+                    Nenhum certificado cadastrado. Adicione certificados em Cadastros &gt; Empresas.
+                  </p>
+                ) : (
+                  <div className="space-y-1 max-h-48 overflow-y-auto rounded-sm border border-line p-2">
+                    {settingsCertificados.map((cert) => {
+                      const id = cert.companyId
+                      const checked = settingsCertificateCompanyIds.includes(id)
+                      return (
+                        <label key={id} className="flex items-center gap-2 text-sm py-1">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            disabled={savingAutomation}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setSettingsCertificateCompanyIds((prev) => [...prev, id])
+                              } else {
+                                setSettingsCertificateCompanyIds((prev) => prev.filter((x) => x !== id))
+                              }
+                            }}
+                          />
+                          <span className="flex-1 truncate">
+                            {cert.razaoSocial} — CNPJ {cert.cnpj}
+                          </span>
+                        </label>
+                      )
+                    })}
+                  </div>
+                )}
               </div>
             )}
-            {!selectedCertificate && (
-              <p className="mt-1 text-xs text-[var(--ink-muted)]">
-                Nenhum certificado selecionado na sessao.
-              </p>
-            )}
+
             <Button
               size="sm"
               onClick={salvarAutomacao}
               loading={savingAutomation}
-              disabled={!selectedCertificate || (autoSyncEnabled && savingAutomation)}
+              disabled={
+                !selectedCompanyId ||
+                savingAutomation ||
+                (autoSyncEnabled && settingsCertificateCompanyIds.length === 0)
+              }
             >
-              {autoSyncEnabled ? 'Desativar busca automatica' : 'Ativar busca automatica'}
+              <Save className="h-4 w-4" />
+              {autoSyncEnabled ? 'Ativar busca automatica' : 'Desativar busca automatica'}
             </Button>
           </div>
         </Card>
