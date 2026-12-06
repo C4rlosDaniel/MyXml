@@ -231,7 +231,10 @@ def get_schedule_group(
         .execute()
         .data or []
     )
-    atual = next((r for r in rows if str(r.get('company_id')) == company_id), None)
+    meu = [r for r in rows if str(r.get('owner_user_id') or '') == str(user.get('id') or '')]
+    atual = next((r for r in meu if str(r.get('company_id')) == company_id), None)
+    if atual is None and meu:
+        atual = meu[0]
     return {
         'company_id': company_id,
         'document_type': document_type,
@@ -271,6 +274,7 @@ def upsert_schedule_bulk(payload: dict, user: dict = Depends(get_current_user)) 
             .select('id')
             .eq('company_id', emp)
             .eq('document_type', doc_type)
+            .eq('owner_user_id', user.get('id'))
             .limit(1)
             .execute()
             .data or []
@@ -323,6 +327,7 @@ def authorize_automatic_search(payload: dict, user: dict = Depends(get_current_u
                 .select('id')
                 .eq('company_id', emp)
                 .eq('document_type', doc_type)
+                .eq('owner_user_id', user.get('id'))
                 .limit(1)
                 .execute()
                 .data or []
@@ -368,7 +373,10 @@ def revoke_automatic_search(
     client = get_supabase_admin()
     _acesso_empresa(company_id, user, client)
     empresas = _empresas_mesmo_certificado(company_id, user, client)
-    client.from_('document_sync_schedules').update({'enabled': False, 'pause_reason': 'Autorizacao revogada pelo usuario'}).in_('company_id', empresas).execute()
+    q = client.from_('document_sync_schedules').update({'enabled': False, 'pause_reason': 'Autorizacao revogada pelo usuario'}).in_('company_id', empresas)
+    if user.get('id'):
+        q = q.eq('owner_user_id', user.get('id'))
+    q.execute()
     return {'ok': True, 'companies_count': len(empresas)}
 
 @router.delete('/schedules/bulk')
@@ -383,8 +391,11 @@ def cancel_schedule_bulk(
     if document_type not in DOC_TYPES:
         raise HTTPException(status_code=422, detail='Tipo de documento inválido.')
     empresas = _empresas_mesmo_certificado(company_id, user, client)
-    # cancelar = desabilitar (mantém histórico)
-    client.from_('document_sync_schedules').update({'enabled': False, 'pause_reason': 'Cancelado pelo usuário'}).eq('document_type', document_type).in_('company_id', empresas).execute()
+    # cancelar = desabilitar (mantem historico) apenas para o perfil atual
+    q = client.from_('document_sync_schedules').update({'enabled': False, 'pause_reason': 'Cancelado pelo usuario'}).eq('document_type', document_type).in_('company_id', empresas)
+    if user.get('id'):
+        q = q.eq('owner_user_id', user.get('id'))
+    q.execute()
     return {'ok': True, 'companies_count': len(empresas)}
 
 
