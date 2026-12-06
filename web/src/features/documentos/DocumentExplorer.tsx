@@ -23,7 +23,7 @@ import { useCompany } from '@/features/empresas/CompanyProvider'
 import { documentsService, type DocumentItem, type DocumentsFilters, type DocumentsResponse } from '@/services/documents.service'
 import { nfeEmitidasService } from '@/services/nfeEmitidas.service'
 import { nfeService, type NfeThrottleState } from '@/services/nfe.service'
-import { syncService, type SyncScheduleGroup } from '@/services/sync.service'
+import { syncService, type SyncScheduleGroup, type SyncCertificate } from '@/services/sync.service'
 import { tagsService, type DocumentType, type Tag } from '@/services/tags.service'
 import {
   COLUMN_LABELS,
@@ -138,6 +138,8 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   const [agendarMode, setAgendarMode] = useState<'completa' | 'resumo'>('completa')
   const [agendarLoading, setAgendarLoading] = useState(false)
   const [agendarGroup, setAgendarGroup] = useState<SyncScheduleGroup | null>(null)
+  const [agendarCertificados, setAgendarCertificados] = useState<SyncCertificate[]>([])
+  const [agendarCertificateFingerprint, setAgendarCertificateFingerprint] = useState<string | null>(null)
   const [manifestacaoEnabled, setManifestacaoEnabled] = useState(false)
   const [selected, setSelected] = useState<Record<string, boolean>>({})
   const [detailItem, setDetailItem] = useState<DocumentItem | null>(null)
@@ -175,6 +177,12 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
       setAgendarGroup(grupo)
       const modoAtual = grupo.schedule?.enabled ? grupo.schedule.mode : 'completa'
       setAgendarMode(resumoDisponivel ? modoAtual : 'completa')
+      // Carrega certificados disponíveis para o perfil escolher qual autorizar.
+      const certs = await syncService.listCertificates()
+      setAgendarCertificados(certs)
+      // Preseleciona o certificado da empresa atual, se houver.
+      const atual = certs.find((c) => c.companyId === selectedCompanyId)
+      setAgendarCertificateFingerprint(atual?.fingerprintSha256 ?? null)
       setAgendarOpen(true)
     } catch (e: any) {
       toast.error('Falha ao abrir agendamento', e?.message || String(e))
@@ -188,7 +196,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
     // MANIFESTACAO_ENABLED desligada (padrão): sem diálogo de Ciência e nenhuma transmissão.
     setAgendarLoading(true)
     try {
-      const res: any = await syncService.upsertBulk(selectedCompanyId, tipoAgendamento, agendarMode)
+      const res: any = await syncService.upsertBulk(selectedCompanyId, tipoAgendamento, agendarMode, agendarCertificateFingerprint)
       const n = Number(res?.companies_count ?? agendarGroup?.companiesCount ?? 0)
       const enq = Number(res?.enqueued_count ?? 0)
       toast.success(
@@ -1265,6 +1273,33 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
           </div>
 
           <div>
+            <label htmlFor="certificado-agendamento" className="mb-1 block text-sm font-medium">Certificado *</label>
+            <select
+              id="certificado-agendamento"
+              className="h-10 w-full rounded-md border border-[var(--input-border)] bg-[var(--input-bg)] px-3 text-sm text-[var(--ink)]"
+              value={agendarCertificateFingerprint || ''}
+              onChange={(e) => {
+                const fp = e.target.value || null
+                setAgendarCertificateFingerprint(fp)
+                if (fp) {
+                  const c = agendarCertificados.find((x) => x.fingerprintSha256 === fp)
+                  if (c) setAgendarCertificateFingerprint(c.fingerprintSha256)
+                }
+              }}
+            >
+              <option value="">Selecionar certificado cadastrado no perfil</option>
+              {agendarCertificados.map((c) => (
+                <option key={c.fingerprintSha256 || c.companyId} value={c.fingerprintSha256 ?? ''}>
+                  {c.razaoSocial} — CNPJ {c.cnpj}
+                </option>
+              ))}
+            </select>
+            {agendarCertificados.length === 0 && (
+              <p className="mt-1 text-xs text-[var(--ink-muted)]">Nenhum certificado cadastrado para o seu perfil.</p>
+            )}
+          </div>
+
+          <div>
             <label htmlFor="operacao-agendamento" className="mb-1 block text-sm font-medium">Operação *</label>
             <select
               id="operacao-agendamento"
@@ -1293,8 +1328,8 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
                 Cancelar agendamento
               </button>
             )}
-            <Button onClick={salvarAgendamento} disabled={agendarLoading}>
-              {agendarGroup?.schedule?.enabled ? 'Atualizar agendamento' : 'Agendar para todas as Empresas do Certificado'}
+            <Button onClick={salvarAgendamento} disabled={agendarLoading || !agendarCertificateFingerprint}>
+              {agendarGroup?.schedule?.enabled ? 'Atualizar agendamento' : 'Autorizar busca automática para o certificado selecionado'}
             </Button>
           </div>
         </div>

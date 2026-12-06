@@ -266,6 +266,20 @@ def upsert_schedule_bulk(payload: dict, user: dict = Depends(get_current_user)) 
         if not consent or not consent.get('accepted'):
             raise HTTPException(status_code=422, detail='Consentimento obrigatório para Ciência automática.')
 
+    # O perfil pode escolher explicitamente um certificado (por fingerprint_sha256).
+    chosen_fingerprint = str(payload.get('fingerprint_sha256') or '').strip() or None
+    if chosen_fingerprint:
+        cert_row = (
+            client.from_('company_certificates')
+            .select('company_id')
+            .eq('fingerprint_sha256', chosen_fingerprint)
+            .maybe_single()
+            .execute()
+            .data
+        )
+        if cert_row:
+            company_id = str(cert_row.get('company_id') or company_id)
+
     empresas = _empresas_mesmo_certificado(company_id, user, client)
     salvos = []
     for idx, emp in enumerate(empresas):
@@ -300,6 +314,32 @@ def upsert_schedule_bulk(payload: dict, user: dict = Depends(get_current_user)) 
 
 
 
+@router.get('/certificates')
+def list_user_certificates(user: dict = Depends(get_current_user)) -> dict:
+    """Lista certificados disponíveis para o perfil do usuário."""
+    _guard()
+    client = get_supabase_admin()
+    ids = allowed_company_ids(user, client)
+    if ids is None:
+        rows = (
+            client.from_('company_certificates')
+            .select('company_id, cnpj, razao_social, fingerprint_sha256, valido_ate')
+            .not_('fingerprint_sha256', 'is', None)
+            .execute()
+            .data or []
+        )
+    else:
+        rows = (
+            client.from_('company_certificates')
+            .select('company_id, cnpj, razao_social, fingerprint_sha256, valido_ate')
+            .not_('fingerprint_sha256', 'is', None)
+            .in_('company_id', ids)
+            .execute()
+            .data or []
+        )
+    return {'certificates': rows}
+
+
 @router.post('/authorize')
 def authorize_automatic_search(payload: dict, user: dict = Depends(get_current_user)) -> dict:
     "Autorizacao do usuario comum: agenda busca automatica a cada 12 horas para os tipos do certificado."
@@ -309,6 +349,21 @@ def authorize_automatic_search(payload: dict, user: dict = Depends(get_current_u
     if not company_id:
         raise HTTPException(status_code=422, detail='Empresa nao informada.')
     _acesso_empresa(company_id, user, client)
+
+    # O perfil pode escolher explicitamente um certificado (por fingerprint_sha256).
+    # Quando nao informado, usa o certificado da empresa selecionada.
+    chosen_fingerprint = str(payload.get('fingerprint_sha256') or '').strip() or None
+    if chosen_fingerprint:
+        cert_row = (
+            client.from_('company_certificates')
+            .select('company_id')
+            .eq('fingerprint_sha256', chosen_fingerprint)
+            .maybe_single()
+            .execute()
+            .data
+        )
+        if cert_row:
+            company_id = str(cert_row.get('company_id') or company_id)
 
     # Todos os tipos suportados pelo produto (NF-e recebida/emitida, NFC-e, NFS-e).
     tipos = ['nfe_recebida', 'nfe_emitida', 'nfce', 'nfse']

@@ -1,6 +1,14 @@
 import { apiRequest } from './api.client'
 import { isApiConfigured } from './config'
 
+export interface SyncCertificate {
+  companyId: string
+  cnpj: string
+  razaoSocial: string
+  fingerprintSha256: string | null
+  validoAte: string | null
+}
+
 export interface SyncScheduleGroup {
   companyId: string
   documentType: string
@@ -42,10 +50,15 @@ export const syncService = {
     }
   },
 
-  async upsertBulk(companyId: string, documentType: string, mode: 'completa' | 'resumo') {
+  async upsertBulk(companyId: string, documentType: string, mode: 'completa' | 'resumo', fingerprintSha256?: string | null) {
     return apiRequest('/sync/schedules/bulk', {
       method: 'POST',
-      body: JSON.stringify({ company_id: companyId, document_type: documentType, mode }),
+      body: JSON.stringify({
+        company_id: companyId,
+        document_type: documentType,
+        mode,
+        ...(fingerprintSha256 ? { fingerprint_sha256: fingerprintSha256 } : {}),
+      }),
     })
   },
 
@@ -59,10 +72,24 @@ export const syncService = {
     return apiRequest('/sync/config', { method: 'PUT', body: JSON.stringify(payload) })
   },
 
-  async authorize(companyId: string) {
+  async listCertificates(): Promise<SyncCertificate[]> {
+    const r = await apiRequest<{ certificates: Record<string, unknown>[] }>('/sync/certificates')
+    return (r.certificates ?? []).map((c) => ({
+      companyId: String(c.company_id),
+      cnpj: String(c.cnpj ?? ''),
+      razaoSocial: String(c.razao_social ?? ''),
+      fingerprintSha256: c.fingerprint_sha256 ? String(c.fingerprint_sha256) : null,
+      validoAte: c.valido_ate ? String(c.valido_ate) : null,
+    }))
+  },
+
+  async authorize(companyId: string, fingerprintSha256?: string | null) {
     return apiRequest<Record<string, unknown>>('/sync/authorize', {
       method: 'POST',
-      body: JSON.stringify({ company_id: companyId }),
+      body: JSON.stringify({
+        company_id: companyId,
+        ...(fingerprintSha256 ? { fingerprint_sha256: fingerprintSha256 } : {}),
+      }),
     })
   },
 

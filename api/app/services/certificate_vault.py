@@ -103,7 +103,7 @@ def info(company_id: str) -> dict | None:
     client = get_supabase_admin()
     response = (
         client.from_("company_certificates")
-        .select("cnpj, razao_social, valido_ate, created_at, updated_at")
+        .select("cnpj, razao_social, valido_ate, created_at, updated_at, fingerprint_sha256")
         .eq("company_id", company_id)
         .maybe_single()
         .execute()
