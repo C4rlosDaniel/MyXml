@@ -261,28 +261,37 @@ def upsert_schedule_bulk(payload: dict, user: dict = Depends(get_current_user)) 
     if doc_type in {'nfce', 'nfse'} and mode == 'resumo':
         raise HTTPException(status_code=422, detail='Consulta Resumo não se aplica a este tipo.')
     if mode == 'completa' and doc_type == 'nfe_recebida' and settings.manifestacao_enabled:
-        # Manifestação só com MANIFESTACAO_ENABLED ativa; consentimento deve ser registrado pelo fluxo próprio.
         consent = payload.get('manifestacao_consent')
         if not consent or not consent.get('accepted'):
             raise HTTPException(status_code=422, detail='Consentimento obrigatório para Ciência automática.')
 
-    # O perfil pode escolher explicitamente um certificado (por fingerprint_sha256).
-    chosen_fingerprint = str(payload.get('fingerprint_sha256') or '').strip() or None
-    if chosen_fingerprint:
-        cert_row = (
-            client.from_('company_certificates')
-            .select('company_id')
-            .eq('fingerprint_sha256', chosen_fingerprint)
-            .maybe_single()
-            .execute()
-            .data
-        )
-        if cert_row:
-            company_id = str(cert_row.get('company_id') or company_id)
+    # O perfil seleciona quais certificados (fingerprints) terão busca automática.
+    fingerprints = payload.get('fingerprints_sha256')
+    if isinstance(fingerprints, str):
+        fingerprints = [fingerprints]
+    fingerprints = [str(f).strip() for f in (fingerprints or []) if str(f).strip()]
 
-    empresas = _empresas_mesmo_certificado(company_id, user, client)
+    empresas_alvo: list[str] = []
+    if fingerprints:
+        rows = (
+            client.from_('company_certificates')
+            .select('company_id, fingerprint_sha256')
+            .in_('fingerprint_sha256', fingerprints)
+            .execute()
+            .data or []
+        )
+        ids_permitidos = allowed_company_ids(user, client)
+        for r in rows:
+            cid = str(r.get('company_id') or '')
+            if cid and (ids_permitidos is None or cid in ids_permitidos):
+                empresas_alvo.append(cid)
+    else:
+        # Sem certificados selecionados: nada é autorizado.
+        empresas_alvo = []
+
+    empresas_alvo = list(dict.fromkeys(empresas_alvo))
     salvos = []
-    for idx, emp in enumerate(empresas):
+    for idx, emp in enumerate(empresas_alvo):
         existente = (
             client.from_('document_sync_schedules')
             .select('id')
@@ -310,7 +319,7 @@ def upsert_schedule_bulk(payload: dict, user: dict = Depends(get_current_user)) 
             res = client.from_('document_sync_schedules').insert(row).execute()
         if res.data:
             salvos.extend(res.data)
-    return {'items': salvos, 'companies_count': len(empresas)}
+    return {'items': salvos, 'companies_count': len(empresas_alvo)}
 
 
 
@@ -350,20 +359,30 @@ def authorize_automatic_search(payload: dict, user: dict = Depends(get_current_u
         raise HTTPException(status_code=422, detail='Empresa nao informada.')
     _acesso_empresa(company_id, user, client)
 
-    # O perfil pode escolher explicitamente um certificado (por fingerprint_sha256).
-    # Quando nao informado, usa o certificado da empresa selecionada.
-    chosen_fingerprint = str(payload.get('fingerprint_sha256') or '').strip() or None
-    if chosen_fingerprint:
-        cert_row = (
+    # O perfil seleciona quais certificados (fingerprints) terão busca automática.
+    fingerprints = payload.get('fingerprints_sha256')
+    if isinstance(fingerprints, str):
+        fingerprints = [fingerprints]
+    fingerprints = [str(f).strip() for f in (fingerprints or []) if str(f).strip()]
+
+    empresas_alvo: list[str] = []
+    if fingerprints:
+        rows = (
             client.from_('company_certificates')
-            .select('company_id')
-            .eq('fingerprint_sha256', chosen_fingerprint)
-            .maybe_single()
+            .select('company_id, fingerprint_sha256')
+            .in_('fingerprint_sha256', fingerprints)
             .execute()
-            .data
+            .data or []
         )
-        if cert_row:
-            company_id = str(cert_row.get('company_id') or company_id)
+        ids_permitidos = allowed_company_ids(user, client)
+        for r in rows:
+            cid = str(r.get('company_id') or '')
+            if cid and (ids_permitidos is None or cid in ids_permitidos):
+                empresas_alvo.append(cid)
+    else:
+        empresas_alvo = []
+
+    empresas_alvo = list(dict.fromkeys(empresas_alvo))
 
     # Todos os tipos suportados pelo produto (NF-e recebida/emitida, NFC-e, NFS-e).
     tipos = ['nfe_recebida', 'nfe_emitida', 'nfce', 'nfse']
@@ -371,10 +390,9 @@ def authorize_automatic_search(payload: dict, user: dict = Depends(get_current_u
     if mode_default not in {'completa', 'resumo'}:
         mode_default = 'completa'
 
-    empresas = _empresas_mesmo_certificado(company_id, user, client)
     salvos = []
     enfileirados = 0
-    for idx, emp in enumerate(empresas):
+    for idx, emp in enumerate(empresas_alvo):
         for t_idx, doc_type in enumerate(tipos):
             mode = 'completa' if doc_type in {'nfce', 'nfse'} else mode_default
             existente = (
@@ -411,7 +429,7 @@ def authorize_automatic_search(payload: dict, user: dict = Depends(get_current_u
         _kick_worker()
     return {
         'ok': True,
-        'companies_count': len(empresas),
+        'companies_count': len(empresas_alvo),
         'document_types': tipos,
         'enqueued_count': enfileirados,
         'interval_hours': 12,
