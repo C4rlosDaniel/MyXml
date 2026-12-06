@@ -5,7 +5,7 @@ import { useCompany } from '@/features/empresas/CompanyProvider'
 import { formatDate } from '@/lib/masks'
 import { cadastrosService } from '@/services/cadastros.service'
 import { isApiConfigured } from '@/services/config'
-import { syncService } from '@/services/sync.service'
+import { syncService, type SyncCertificate } from '@/services/sync.service'
 
 interface CertificateStatus {
   cadastrado: boolean
@@ -26,6 +26,8 @@ export function SettingsPage() {
   const [uploading, setUploading] = useState(false)
   const [autoSyncEnabled, setAutoSyncEnabled] = useState(false)
   const [savingAutomation, setSavingAutomation] = useState(false)
+  const [settingsCertificados, setSettingsCertificados] = useState<SyncCertificate[]>([])
+  const [settingsCertificateFingerprints, setSettingsCertificateFingerprints] = useState<string[]>([])
 
   const save = () => {
     localStorage.setItem('myxml-serie', serie)
@@ -49,6 +51,11 @@ export function SettingsPage() {
     syncService.getGroup(selectedCompanyId, 'nfce').then((g) => {
       setAutoSyncEnabled(Boolean(g.schedule?.enabled))
     }).catch(() => setAutoSyncEnabled(false))
+    syncService.listCertificates().then((certs) => {
+      setSettingsCertificados(certs)
+      const atual = certs.find((c) => c.companyId === selectedCompanyId)
+      setSettingsCertificateFingerprints(atual?.fingerprintSha256 ? [atual.fingerprintSha256] : [])
+    }).catch(() => setSettingsCertificados([]))
   }, [selectedCompanyId])
 
   async function salvarAutomacao() {
@@ -59,8 +66,8 @@ export function SettingsPage() {
     setSavingAutomation(true)
     try {
       if (autoSyncEnabled) {
-        await syncService.authorize(selectedCompanyId)
-        success('Busca automatica ativada para esta empresa.')
+        await syncService.authorize(selectedCompanyId, settingsCertificateFingerprints)
+        success('Busca automatica ativada para os certificados selecionados.')
       } else {
         await syncService.revokeAuthorize(selectedCompanyId)
         success('Busca automatica desativada para esta empresa.')
@@ -189,14 +196,39 @@ export function SettingsPage() {
         <Card className="p-5">
           <h2 className="text-sm font-semibold text-txt-primary">Busca automatica</h2>
           <p className="mt-1 text-xs text-txt-secondary">
-            Ative para buscar documentos automaticamente para a empresa selecionada. Voce tambem pode ativar em uma consulta especifica.
+            Ative para buscar documentos automaticamente para os certificados selecionados do seu perfil. Voce tambem pode ativar em uma consulta especifica.
           </p>
           <div className="mt-4 space-y-3">
             <label className="flex items-center justify-between gap-3 text-sm">
               <span>Ativar busca automatica</span>
               <input type="checkbox" checked={autoSyncEnabled} onChange={(e) => setAutoSyncEnabled(e.target.checked)} disabled={savingAutomation} />
             </label>
-            <Button size="sm" onClick={salvarAutomacao} loading={savingAutomation} disabled={!selectedCompanyId}>Salvar</Button>
+            {autoSyncEnabled && (
+              <div>
+                <label htmlFor="certificado-busca-automatica" className="mb-1 block text-xs font-medium text-txt-secondary">Certificado(s) *</label>
+                <select
+                  id="certificado-busca-automatica"
+                  className="h-10 w-full rounded-md border border-[var(--input-border)] bg-[var(--input-bg)] px-3 text-sm text-[var(--ink)]"
+                  value={settingsCertificateFingerprints[0] || ''}
+                  onChange={(e) => {
+                    const fp = e.target.value || ''
+                    setSettingsCertificateFingerprints(fp ? [fp] : [])
+                  }}
+                  disabled={savingAutomation}
+                >
+                  <option value="">Selecionar certificado cadastrado no perfil</option>
+                  {settingsCertificados.map((c) => (
+                    <option key={c.fingerprintSha256 || c.companyId} value={c.fingerprintSha256 ?? ''}>
+                      {c.razaoSocial} — CNPJ {c.cnpj}
+                    </option>
+                  ))}
+                </select>
+                {settingsCertificados.length === 0 && (
+                  <p className="mt-1 text-xs text-[var(--ink-muted)]">Nenhum certificado cadastrado para o seu perfil.</p>
+                )}
+              </div>
+            )}
+            <Button size="sm" onClick={salvarAutomacao} loading={savingAutomation} disabled={!selectedCompanyId || (autoSyncEnabled && settingsCertificateFingerprints.length === 0)}>Salvar</Button>
           </div>
         </Card>
 

@@ -50,14 +50,14 @@ export const syncService = {
     }
   },
 
-  async upsertBulk(companyId: string, documentType: string, mode: 'completa' | 'resumo', fingerprintSha256?: string | null) {
+  async upsertBulk(companyId: string, documentType: string, mode: 'completa' | 'resumo', fingerprintsSha256?: string[] | null) {
     return apiRequest('/sync/schedules/bulk', {
       method: 'POST',
       body: JSON.stringify({
         company_id: companyId,
         document_type: documentType,
         mode,
-        ...(fingerprintSha256 ? { fingerprint_sha256: fingerprintSha256 } : {}),
+        ...(fingerprintsSha256 && fingerprintsSha256.length > 0 ? { fingerprints_sha256: fingerprintsSha256 } : {}),
       }),
     })
   },
@@ -83,12 +83,12 @@ export const syncService = {
     }))
   },
 
-  async authorize(companyId: string, fingerprintSha256?: string | null) {
+  async authorize(companyId: string, fingerprintsSha256?: string[] | null) {
     return apiRequest<Record<string, unknown>>('/sync/authorize', {
       method: 'POST',
       body: JSON.stringify({
         company_id: companyId,
-        ...(fingerprintSha256 ? { fingerprint_sha256: fingerprintSha256 } : {}),
+        ...(fingerprintsSha256 && fingerprintsSha256.length > 0 ? { fingerprints_sha256: fingerprintsSha256 } : {}),
       }),
     })
   },

@@ -139,7 +139,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   const [agendarLoading, setAgendarLoading] = useState(false)
   const [agendarGroup, setAgendarGroup] = useState<SyncScheduleGroup | null>(null)
   const [agendarCertificados, setAgendarCertificados] = useState<SyncCertificate[]>([])
-  const [agendarCertificateFingerprint, setAgendarCertificateFingerprint] = useState<string | null>(null)
+  const [agendarCertificateFingerprints, setAgendarCertificateFingerprints] = useState<string[]>([])
   const [manifestacaoEnabled, setManifestacaoEnabled] = useState(false)
   const [selected, setSelected] = useState<Record<string, boolean>>({})
   const [detailItem, setDetailItem] = useState<DocumentItem | null>(null)
@@ -182,7 +182,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
       setAgendarCertificados(certs)
       // Preseleciona o certificado da empresa atual, se houver.
       const atual = certs.find((c) => c.companyId === selectedCompanyId)
-      setAgendarCertificateFingerprint(atual?.fingerprintSha256 ?? null)
+      setAgendarCertificateFingerprints(atual?.fingerprintSha256 ? [atual.fingerprintSha256] : [])
       setAgendarOpen(true)
     } catch (e: any) {
       toast.error('Falha ao abrir agendamento', e?.message || String(e))
@@ -196,7 +196,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
     // MANIFESTACAO_ENABLED desligada (padrão): sem diálogo de Ciência e nenhuma transmissão.
     setAgendarLoading(true)
     try {
-      const res: any = await syncService.upsertBulk(selectedCompanyId, tipoAgendamento, agendarMode, agendarCertificateFingerprint)
+      const res: any = await syncService.upsertBulk(selectedCompanyId, tipoAgendamento, agendarMode, agendarCertificateFingerprints)
       const n = Number(res?.companies_count ?? agendarGroup?.companiesCount ?? 0)
       const enq = Number(res?.enqueued_count ?? 0)
       toast.success(
@@ -1277,14 +1277,10 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
             <select
               id="certificado-agendamento"
               className="h-10 w-full rounded-md border border-[var(--input-border)] bg-[var(--input-bg)] px-3 text-sm text-[var(--ink)]"
-              value={agendarCertificateFingerprint || ''}
+              value={agendarCertificateFingerprints[0] || ''}
               onChange={(e) => {
-                const fp = e.target.value || null
-                setAgendarCertificateFingerprint(fp)
-                if (fp) {
-                  const c = agendarCertificados.find((x) => x.fingerprintSha256 === fp)
-                  if (c) setAgendarCertificateFingerprint(c.fingerprintSha256)
-                }
+                const fp = e.target.value || ''
+                setAgendarCertificateFingerprints(fp ? [fp] : [])
               }}
             >
               <option value="">Selecionar certificado cadastrado no perfil</option>
@@ -1328,7 +1324,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
                 Cancelar agendamento
               </button>
             )}
-            <Button onClick={salvarAgendamento} disabled={agendarLoading || !agendarCertificateFingerprint}>
+            <Button onClick={salvarAgendamento} disabled={agendarLoading || agendarCertificateFingerprints.length === 0}>
               {agendarGroup?.schedule?.enabled ? 'Atualizar agendamento' : 'Autorizar busca automática para o certificado selecionado'}
             </Button>
           </div>
