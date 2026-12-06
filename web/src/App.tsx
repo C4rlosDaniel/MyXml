@@ -14,7 +14,6 @@ import { DashboardPage } from '@/features/dashboard/DashboardPage'
 import { DownloadGuardProvider } from '@/features/download/DownloadGuard'
 import { DownloadPage } from '@/features/download/DownloadPage'
 import { CompanyProvider } from '@/features/empresas/CompanyProvider'
-import { CertificateProvider } from '@/features/certificados/CertificateProvider'
 import { HistoryPage } from '@/features/historico/HistoryPage'
 import { AppShell } from '@/features/layout/AppShell'
 import { NfeEmitidasPage } from '@/features/nfe/NfeEmitidasPage'
@@ -58,8 +57,7 @@ export default function App() {
 
   return (
     <DownloadGuardProvider>
-      <CertificateProvider>
-        <CompanyProvider>
+      <CompanyProvider>
           {(!selectedCertificate || certLoading) && (
             <CertificateSelectPage />
           )}
@@ -89,7 +87,6 @@ export default function App() {
             </Routes>
           )}
         </CompanyProvider>
-      </CertificateProvider>
     </DownloadGuardProvider>
   )
 }
