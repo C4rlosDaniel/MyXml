@@ -1,12 +1,13 @@
 ﻿import {
-  ArrowDownRight,
-  ArrowUpRight,
+  AlertTriangle,
   Building2,
   CheckCircle2,
   Clock3,
   Download,
   FileText,
-  XCircle,
+  Receipt,
+  RefreshCw,
+  ShieldCheck,
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -14,81 +15,51 @@ import { Button, Card, StatusBadge, Table, type Column } from '@/design-system'
 import { useCompany } from '@/features/empresas/CompanyProvider'
 import { useCountUp } from '@/hooks/useCountUp'
 import { formatCurrency, formatDate } from '@/lib/masks'
+import { cadastrosService } from '@/services/cadastros.service'
 import { documentsService, type DocumentItem } from '@/services/documents.service'
+import type { DocumentType } from '@/services/tags.service'
+import { syncService } from '@/services/sync.service'
 
-type Format = 'number' | 'currency'
+interface CertificateInfo {
+  cadastrado: boolean
+  cnpj?: string
+  razaoSocial?: string
+  validade?: string
+  titular?: string
+}
 
-interface Kpi {
+interface SyncInfo {
+  lastFullSyncAt: string | null
+  status: string | null
+}
+
+const TIPOS: Array<{ key: DocumentType; label: string; icon: typeof FileText }> = [
+  { key: 'nfe_recebida', label: 'NF-e recebida', icon: FileText },
+  { key: 'nfe_emitida', label: 'NF-e emitida', icon: FileText },
+  { key: 'nfce', label: 'NFC-e', icon: Receipt },
+  { key: 'nfse', label: 'NFS-e', icon: Receipt },
+]
+
+function StatCard({ label, value, hint, icon: Icon, tone = 'default' }: {
   label: string
-  value: number
-  format: Format
-  delta: number
-  invert?: boolean
+  value: string
+  hint?: string
   icon: typeof FileText
-  spark: number[]
-}
-
-function Sparkline({ points }: { points: number[] }) {
-  const safe = points.length >= 2 ? points : [0, 0]
-  const min = Math.min(...safe)
-  const max = Math.max(...safe)
-  const range = max - min || 1
-  const coords = safe
-    .map((point, index) => {
-      const x = (index / Math.max(safe.length - 1, 1)) * 100
-      const y = 28 - ((point - min) / range) * 24
-      return `${x},${y}`
-    })
-    .join(' ')
-
-  return (
-    <svg viewBox="0 0 100 32" className="h-8 w-24" preserveAspectRatio="none" aria-hidden="true">
-      <polyline points={coords} fill="none" stroke="currentColor" strokeWidth="2" vectorEffect="non-scaling-stroke" />
-    </svg>
-  )
-}
-
-function KpiCard({ kpi }: { kpi: Kpi }) {
-  const animated = useCountUp(kpi.value)
-  const isGood = kpi.invert ? kpi.delta < 0 : kpi.delta > 0
-  const Icon = kpi.icon
-
+  tone?: 'default' | 'success' | 'warning'
+}) {
+  const color = tone === 'success' ? 'text-success-fg' : tone === 'warning' ? 'text-warning-fg' : 'text-primary-fg'
   return (
     <Card className="p-5">
       <div className="flex items-start justify-between gap-3">
-        <span className="text-xs font-medium text-txt-secondary">{kpi.label}</span>
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-subtle text-txt-muted">
+        <span className="text-xs font-medium text-txt-secondary">{label}</span>
+        <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-subtle ${color}`}>
           <Icon className="h-4 w-4" />
         </span>
       </div>
-      <p className="tabular mt-3 text-2xl font-semibold tracking-tight text-txt-primary">
-        {kpi.format === 'currency'
-          ? formatCurrency(animated)
-          : Math.round(animated).toLocaleString('pt-BR')}
-      </p>
-      <div className="mt-3 flex items-end justify-between gap-2">
-        <span className={`inline-flex items-center gap-1 text-xs font-medium ${isGood ? 'text-success-fg' : 'text-danger-fg'}`}>
-          {kpi.delta > 0 ? <ArrowUpRight className="h-3.5 w-3.5" /> : <ArrowDownRight className="h-3.5 w-3.5" />}
-          {Math.abs(kpi.delta)}% <span className="font-normal text-txt-muted">vs. mes anterior</span>
-        </span>
-        <span className={isGood ? 'text-success' : 'text-danger'}>
-          <Sparkline points={kpi.spark} />
-        </span>
-      </div>
+      <p className="tabular mt-3 text-2xl font-semibold tracking-tight text-txt-primary">{value}</p>
+      {hint && <p className="mt-1 text-xs text-txt-muted">{hint}</p>}
     </Card>
   )
-}
-
-function sameMonth(date: string | null | undefined, reference: Date) {
-  if (!date) return false
-  const value = new Date(date)
-  if (Number.isNaN(value.getTime())) return false
-  return value.getMonth() === reference.getMonth() && value.getFullYear() === reference.getFullYear()
-}
-
-function variation(current: number, previous: number) {
-  if (previous === 0) return current > 0 ? 100 : 0
-  return Math.round(((current - previous) / previous) * 100)
 }
 
 function normalizeStatus(s: string) {
@@ -100,12 +71,22 @@ function normalizeStatus(s: string) {
   return v || 'enviada'
 }
 
+function diasParaVencer(validade?: string | null): number | null {
+  if (!validade) return null
+  const v = new Date(validade)
+  if (Number.isNaN(v.getTime())) return null
+  return Math.ceil((v.getTime() - Date.now()) / (24 * 60 * 60 * 1000))
+}
+
 export function DashboardPage() {
   const navigate = useNavigate()
   const { selectedCompany, selectedCompanyId } = useCompany()
   const [docs, setDocs] = useState<DocumentItem[]>([])
   const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(true)
+  const [certInfo, setCertInfo] = useState<CertificateInfo | null>(null)
+  const [syncInfo, setSyncInfo] = useState<Partial<Record<DocumentType, SyncInfo>>>({})
+  const [autoSync, setAutoSync] = useState(false)
 
   useEffect(() => {
     let ativo = true
@@ -116,76 +97,55 @@ export function DashboardPage() {
       return
     }
     setLoading(true)
-    documentsService
-      .list({ companyId: selectedCompanyId, page: 1, pageSize: 200, sort: 'issue_desc' })
-      .then((res) => {
-        if (!ativo) return
-        setDocs(res.items)
-        setTotal(res.total)
-        setLoading(false)
-      })
-      .catch(() => {
-        if (!ativo) return
-        setDocs([])
-        setTotal(0)
-        setLoading(false)
-      })
-    return () => {
-      ativo = false
-    }
+    Promise.all([
+      documentsService.list({ companyId: selectedCompanyId, page: 1, pageSize: 1000, sort: 'issue_desc' }),
+      cadastrosService.getCertificateStatus(selectedCompanyId).catch(() => null),
+      syncService.config().catch(() => null),
+      ...TIPOS.map((t) => documentsService.getSyncState(selectedCompanyId, t.key).catch(() => ({ lastFullSyncAt: null, status: null }))),
+    ]).then(([res, cert, cfg, ...syncs]) => {
+      if (!ativo) return
+      setDocs(res.items)
+      setTotal(res.total)
+      setCertInfo(cert)
+      setAutoSync(Boolean(cfg?.autoSyncEnabled))
+      const map: Partial<Record<DocumentType, SyncInfo>> = {}
+      TIPOS.forEach((t, i) => { map[t.key] = syncs[i] as SyncInfo })
+      setSyncInfo(map)
+      setLoading(false)
+    }).catch(() => {
+      if (!ativo) return
+      setDocs([])
+      setTotal(0)
+      setLoading(false)
+    })
+    return () => { ativo = false }
   }, [selectedCompanyId])
 
-  const kpis = useMemo<Kpi[]>(() => {
-    const now = new Date()
-    const previousMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1)
-    const current = docs.filter((d) => sameMonth(d.emitidaEm, now))
-    const previous = docs.filter((d) => sameMonth(d.emitidaEm, previousMonth))
+  const valorTotal = useMemo(
+    () => docs.reduce((acc, d) => acc + (Number(d.valor) || 0), 0),
+    [docs],
+  )
 
-    const sum = (list: DocumentItem[]) => list.reduce((acc, d) => acc + (Number(d.valor) || 0), 0)
-    const byStatus = (list: DocumentItem[], statuses: string[]) =>
-      list.filter((d) => statuses.includes(normalizeStatus(d.situacao))).length
-    const spark = (list: DocumentItem[]) => {
-      const values = list.slice(0, 10).map((d) => Number(d.valor) || 0).reverse()
-      return values.length >= 2 ? values : [0, 0]
-    }
-
-    return [
-      {
-        label: 'Documentos no mes',
-        value: current.length,
-        format: 'number',
-        delta: variation(current.length, previous.length),
-        icon: FileText,
-        spark: spark(current),
-      },
-      {
-        label: 'Valor total no mes',
-        value: sum(current),
-        format: 'currency',
-        delta: variation(sum(current), sum(previous)),
-        icon: CheckCircle2,
-        spark: spark(current),
-      },
-      {
-        label: 'Pendentes',
-        value: byStatus(current, ['enviada']),
-        format: 'number',
-        delta: variation(byStatus(current, ['enviada']), byStatus(previous, ['enviada'])),
-        invert: true,
-        icon: Clock3,
-        spark: spark(current.filter((d) => normalizeStatus(d.situacao) === 'enviada')),
-      },
-      {
-        label: 'Rejeitadas/Canceladas',
-        value: byStatus(current, ['rejeitada', 'cancelada']),
-        format: 'number',
-        delta: variation(byStatus(current, ['rejeitada', 'cancelada']), byStatus(previous, ['rejeitada', 'cancelada'])),
-        invert: true,
-        icon: XCircle,
-        spark: spark(current.filter((d) => ['rejeitada', 'cancelada'].includes(normalizeStatus(d.situacao)))),
-      },
-    ]
+  const typeCounts = useMemo(() => {
+    const counts = { nfe_recebida: 0, nfe_emitida: 0, nfce: 0, nfse: 0 } as Record<DocumentType, number>
+    for (const d of docs) counts[d.documentType] = (counts[d.documentType] || 0) + 1
+    return counts
   }, [docs])
+
+  const situacaoCounts = useMemo(() => {
+    const counts: Record<string, number> = {}
+    for (const d of docs) {
+      const s = normalizeStatus(d.situacao)
+      counts[s] = (counts[s] || 0) + 1
+    }
+    return counts
+  }, [docs])
+
+  const dias = diasParaVencer(certInfo?.validade)
+  const certVencido = dias !== null && dias < 0
+  const certProximo = dias !== null && dias >= 0 && dias <= 30
+
+  const animatedTotal = useCountUp(total)
 
   const columns: Column<DocumentItem>[] = [
     { key: 'tipo', header: 'Tipo', render: (row) => <span className="font-medium text-txt-primary">{row.tipoLabel || row.documentType}</span> },
@@ -199,12 +159,6 @@ export function DashboardPage() {
     { key: 'status', header: 'Situacao', render: (row) => <StatusBadge status={normalizeStatus(row.situacao) as any} /> },
     { key: 'emissao', header: 'Emissao', render: (row) => <span className="tabular">{row.emitidaEm ? formatDate(row.emitidaEm, true) : '—'}</span> },
   ]
-
-  const typeCounts = useMemo(() => {
-    const counts = { nfe_recebida: 0, nfe_emitida: 0, nfce: 0, nfse: 0 } as Record<string, number>
-    for (const d of docs) counts[d.documentType] = (counts[d.documentType] || 0) + 1
-    return counts
-  }, [docs])
 
   if (!selectedCompany) {
     return (
@@ -234,22 +188,56 @@ export function DashboardPage() {
           <h1 className="text-2xl font-semibold tracking-tight text-txt-primary">Visao geral</h1>
           <p className="mt-1 text-sm text-txt-secondary">
             {loading ? (
-              'Atualizando dados da empresa...'
+              'Atualizando dados reais da empresa...'
             ) : (
               <>
-                Dados reais de <strong className="font-semibold text-txt-primary">{selectedCompany.nomeExibicao || selectedCompany.razaoSocial}</strong> ({total.toLocaleString('pt-BR')} documentos)
+                Resumo de <strong className="font-semibold text-txt-primary">{selectedCompany.nomeExibicao || selectedCompany.razaoSocial}</strong> · {selectedCompany.cnpj || certInfo?.cnpj || '—'}
               </>
             )}
           </p>
         </div>
-        <Button onClick={() => navigate('/documentos/nfe')}>
-          <Download className="h-4 w-4" /> Ver documentos
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="secondary" onClick={() => navigate('/configuracoes')}>
+            <RefreshCw className="h-4 w-4" /> Atualizar / Configurar
+          </Button>
+          <Button onClick={() => navigate('/documentos/nfe')}>
+            <Download className="h-4 w-4" /> Ver documentos
+          </Button>
+        </div>
       </header>
 
       <section aria-label="Indicadores" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {kpis.map((kpi) => <KpiCard key={kpi.label} kpi={kpi} />)}
+        <StatCard label="Documentos no sistema" value={Math.round(animatedTotal).toLocaleString('pt-BR')} hint="Total real carregado" icon={FileText} />
+        <StatCard label="Valor total" value={formatCurrency(valorTotal)} hint="Soma dos documentos carregados" icon={CheckCircle2} />
+        <StatCard
+          label="Busca automatica"
+          value={autoSync ? 'Ativa' : 'Inativa'}
+          hint={autoSync ? 'Consultas automaticas de 12 em 12h' : 'Ative em Configuracoes'}
+          icon={RefreshCw}
+          tone={autoSync ? 'success' : 'warning'}
+        />
+        <StatCard
+          label="Certificado A1"
+          value={certInfo?.cadastrado ? (certVencido ? 'Vencido' : 'Ativo') : 'Nao cadastrado'}
+          hint={dias !== null ? `Vence em ${dias} dia(s)` : certInfo?.cadastrado ? 'Validade nao informada' : 'Cadastre em Cadastros'}
+          icon={ShieldCheck}
+          tone={!certInfo?.cadastrado || certVencido ? 'warning' : certProximo ? 'warning' : 'success'}
+        />
       </section>
+
+      {(certVencido || certProximo) && (
+        <div className="mt-4 flex items-start gap-3 rounded-sm border border-warning-border bg-warning-soft p-4 text-sm text-warning-fg">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <div>
+            <p className="font-semibold">Certificado digital A1</p>
+            <p className="mt-1 text-xs">
+              {certVencido
+                ? 'O certificado esta vencido. Atualize o certificado em Cadastros > Empresas para continuar consultando.'
+                : 'O certificado vence em breve. Atualize o certificado em Cadastros > Empresas para nao perder as consultas.'}
+            </p>
+          </div>
+        </div>
+      )}
 
       <section className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-3">
         <Card className="p-5 lg:col-span-2">
@@ -276,17 +264,83 @@ export function DashboardPage() {
         </Card>
 
         <Card className="p-5">
-          <h2 className="text-sm font-semibold text-txt-primary">Resumo da empresa</h2>
-          <p className="mt-0.5 text-xs text-txt-muted">Dados vinculados ao sistema.</p>
+          <h2 className="text-sm font-semibold text-txt-primary">Empresa do certificado</h2>
+          <p className="mt-0.5 text-xs text-txt-muted">Dados reais vinculados ao certificado A1.</p>
           <dl className="mt-4 space-y-2 text-sm text-txt-secondary">
-            <div className="flex justify-between"><dt>Empresa</dt><dd className="truncate pl-2 font-medium text-txt-primary">{selectedCompany.nomeExibicao || selectedCompany.razaoSocial}</dd></div>
-            <div className="flex justify-between"><dt>CNPJ</dt><dd className="font-medium text-txt-primary">{selectedCompany.cnpj || '—'}</dd></div>
-            <div className="flex justify-between"><dt>Validade do certificado</dt><dd className="font-medium text-txt-primary">{selectedCompany.certValidade ? formatDate(selectedCompany.certValidade) : '—'}</dd></div>
-            <div className="flex justify-between"><dt>NF-e recebidas</dt><dd className="tabular font-medium text-txt-primary">{typeCounts.nfe_recebida || 0}</dd></div>
-            <div className="flex justify-between"><dt>NF-e emitidas</dt><dd className="tabular font-medium text-txt-primary">{typeCounts.nfe_emitida || 0}</dd></div>
-            <div className="flex justify-between"><dt>NFC-e</dt><dd className="tabular font-medium text-txt-primary">{typeCounts.nfce || 0}</dd></div>
-            <div className="flex justify-between"><dt>NFS-e</dt><dd className="tabular font-medium text-txt-primary">{typeCounts.nfse || 0}</dd></div>
+            <div className="flex justify-between gap-2"><dt>Nome de exibicao</dt><dd className="truncate pl-2 font-medium text-txt-primary">{selectedCompany.nomeExibicao || '—'}</dd></div>
+            <div className="flex justify-between gap-2"><dt>Razao social</dt><dd className="truncate pl-2 font-medium text-txt-primary">{certInfo?.razaoSocial || selectedCompany.razaoSocial || '—'}</dd></div>
+            <div className="flex justify-between gap-2"><dt>CNPJ</dt><dd className="font-medium text-txt-primary">{selectedCompany.cnpj || certInfo?.cnpj || '—'}</dd></div>
+            <div className="flex justify-between gap-2"><dt>Titular</dt><dd className="truncate pl-2 font-medium text-txt-primary">{certInfo?.titular || '—'}</dd></div>
+            <div className="flex justify-between gap-2"><dt>Validade</dt><dd className="font-medium text-txt-primary">{certInfo?.validade ? formatDate(certInfo.validade) : selectedCompany.certValidade ? formatDate(selectedCompany.certValidade) : '—'}</dd></div>
           </dl>
+        </Card>
+      </section>
+
+      <section className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <Card className="p-5">
+          <h2 className="text-sm font-semibold text-txt-primary">Documentos por tipo</h2>
+          <p className="mt-0.5 text-xs text-txt-muted">Contagem real no sistema.</p>
+          <div className="mt-4 space-y-3">
+            {TIPOS.map((t) => {
+              const count = typeCounts[t.key] || 0
+              const pct = total > 0 ? Math.round((count / total) * 100) : 0
+              const Icon = t.icon
+              return (
+                <div key={t.key}>
+                  <div className="flex items-center justify-between gap-2 text-sm">
+                    <span className="flex items-center gap-2 text-txt-secondary"><Icon className="h-3.5 w-3.5" />{t.label}</span>
+                    <span className="tabular font-medium text-txt-primary">{count.toLocaleString('pt-BR')} <span className="text-xs font-normal text-txt-muted">({pct}%)</span></span>
+                  </div>
+                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-subtle">
+                    <div className="h-full rounded-full bg-accent" style={{ width: `${pct}%` }} />
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </Card>
+
+        <Card className="p-5">
+          <h2 className="text-sm font-semibold text-txt-primary">Ultima consulta completa</h2>
+          <p className="mt-0.5 text-xs text-txt-muted">Atualizacao de cada tipo de documento.</p>
+          <dl className="mt-4 space-y-2 text-sm text-txt-secondary">
+            {TIPOS.map((t) => {
+              const info = syncInfo[t.key]
+              return (
+                <div key={t.key} className="flex flex-wrap justify-between gap-2 border-b border-line py-1.5 last:border-0">
+                  <dt>{t.label}</dt>
+                  <dd className="flex items-center gap-1.5 font-medium text-txt-primary">
+                    {info?.lastFullSyncAt ? (
+                      <><CheckCircle2 className="h-3.5 w-3.5 text-success-fg" />{formatDate(info.lastFullSyncAt, true)}</>
+                    ) : (
+                      <><Clock3 className="h-3.5 w-3.5 text-txt-muted" />Nunca</>
+                    )}
+                  </dd>
+                </div>
+              )
+            })}
+          </dl>
+        </Card>
+      </section>
+
+      <section className="mt-6">
+        <Card className="p-5">
+          <h2 className="text-sm font-semibold text-txt-primary">Situacao dos documentos</h2>
+          <p className="mt-0.5 text-xs text-txt-muted">Distribuicao real das notas carregadas.</p>
+          <div className="mt-4 flex flex-wrap gap-3">
+            {Object.entries(situacaoCounts).length === 0 ? (
+              <p className="text-xs text-txt-muted">Sem dados de situacao.</p>
+            ) : (
+              Object.entries(situacaoCounts)
+                .sort((a, b) => b[1] - a[1])
+                .map(([situacao, count]) => (
+                  <div key={situacao} className="min-w-[140px] rounded-sm border border-line p-3">
+                    <StatusBadge status={situacao as any} />
+                    <p className="tabular mt-2 text-lg font-semibold text-txt-primary">{count.toLocaleString('pt-BR')}</p>
+                  </div>
+                ))
+            )}
+          </div>
         </Card>
       </section>
     </div>

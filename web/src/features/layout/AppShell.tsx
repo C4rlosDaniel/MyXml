@@ -2,7 +2,6 @@ import * as Dialog from '@radix-ui/react-dialog'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
-  Bell,
   Building2,
   ChevronDown,
   ChevronLeft,
@@ -392,21 +391,6 @@ export function AppShell() {
               <span className={cn('h-1.5 w-1.5 rounded-full', isMockMode ? 'bg-warning' : 'bg-success')} />
               {isMockMode ? 'Homologação' : 'Produção'}
             </span>
-
-            <DropdownMenu.Root>
-              <DropdownMenu.Trigger asChild>
-                <button aria-label="Notificações" className="focus-ring relative rounded-sm p-2 text-txt-secondary hover:bg-hover">
-                  <Bell className="h-4 w-4" />
-                  <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-accent" />
-                </button>
-              </DropdownMenu.Trigger>
-              <DropdownMenu.Portal>
-                <DropdownMenu.Content align="end" sideOffset={6} className="surface-raised z-50 w-72 p-3 shadow-md">
-                  <p className="text-sm font-semibold text-txt-primary">Notificações</p>
-                  <p className="mt-2 text-xs text-txt-muted">Nenhuma notificação nova.</p>
-                </DropdownMenu.Content>
-              </DropdownMenu.Portal>
-            </DropdownMenu.Root>
 
             <DropdownMenu.Root>
               <DropdownMenu.Trigger asChild>
