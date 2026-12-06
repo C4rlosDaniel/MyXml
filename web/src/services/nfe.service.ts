@@ -92,6 +92,45 @@ export const nfeService = {
     return apiRequest('/nfe/config')
   },
 
+  async certificateCheck(companyId: string): Promise<{
+    cadastrado: boolean
+    valido: boolean
+    podeConsultar: boolean
+    podeConsultarEmitidas: boolean
+    cnpj?: string
+    titular?: string
+    emissor?: string
+    validoAte?: string
+    diasParaVencer?: number
+    vencido?: boolean
+    ambienteConfigurado?: string
+    ambienteDetectado?: string
+    ambienteCompativel?: boolean
+    comunicaComSefaz?: boolean
+    mensagemSefaz?: string
+    mensagem?: string
+  }> {
+    const r = await apiRequest<Record<string, unknown>>(`/nfe/certificate-check?company_id=${encodeURIComponent(companyId)}`)
+    return {
+      cadastrado: Boolean(r.cadastrado),
+      valido: Boolean(r.valido),
+      podeConsultar: Boolean(r.pode_consultar),
+      podeConsultarEmitidas: Boolean(r.pode_consultar_emitidas),
+      cnpj: r.cnpj ? String(r.cnpj) : undefined,
+      titular: r.titular ? String(r.titular) : undefined,
+      emissor: r.emissor ? String(r.emissor) : undefined,
+      validoAte: r.valido_ate ? String(r.valido_ate) : undefined,
+      diasParaVencer: r.dias_para_vencer != null ? Number(r.dias_para_vencer) : undefined,
+      vencido: Boolean(r.vencido),
+      ambienteConfigurado: r.ambiente_configurado ? String(r.ambiente_configurado) : undefined,
+      ambienteDetectado: r.ambiente_detectado ? String(r.ambiente_detectado) : undefined,
+      ambienteCompativel: Boolean(r.ambiente_compativel),
+      comunicaComSefaz: Boolean(r.comunica_com_sefaz),
+      mensagemSefaz: r.mensagem_sefaz ? String(r.mensagem_sefaz) : undefined,
+      mensagem: r.mensagem ? String(r.mensagem) : undefined,
+    }
+  },
+
   async throttle(companyId: string): Promise<NfeThrottleState> {
     if (!isApiConfigured || !companyId) {
       return { liberadoEm: null, liberadoAs: null, bloqueado: false, ultimoCstat: null, consecutive656: 0, motivo: null, pausado: false }

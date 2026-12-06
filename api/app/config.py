@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     sped_capture_enabled: bool = False
     # Módulo NF-e recebida (Ambiente Nacional) — somente consulta/download. Ligado por padrao.
     nfe_enabled: bool = True
-    nfe_env: str = "homologacao"  # homologacao | producao
+    nfe_env: str = "producao"  # homologacao | producao
     nfe_cuf_autor: str = "35"  # UF do autor (35 = SP)
     # Consulta de NF-e emitida (autorizador da UF) — por chave de acesso.
     nfe_consulta_url_homologacao: str = (

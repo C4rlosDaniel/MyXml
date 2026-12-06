@@ -1,31 +1,33 @@
-"""Confiança TLS para a SEFAZ-SP em qualquer sistema operacional.
+"""Confiança TLS para a SEFAZ em qualquer sistema operacional.
 
-O servidor da SEFAZ-SP apresenta uma cadeia ancorada na
+O servidor da SEFAZ apresenta uma cadeia ancorada na
 ``Autoridade Certificadora Raiz Brasileira v10`` (ICP-Brasil). Essa raiz NÃO
 está no bundle ``certifi`` nem no pacote ``ca-certificates`` do Debian, mas
 está no repositório de certificados do Windows.
 
 Por isso o aplicativo desktop funciona: ``truststore.inject_into_ssl()``
-(em ``core/sefaz_nfce.py``) faz o Python usar o repositório do Windows, que
-contém a raiz ICP-Brasil. Na Fly (Linux) o ``truststore`` aponta para o
-repositório do sistema, que não tem essa raiz, e o handshake falha com
-``CERTIFICATE_VERIFY_FAILED: unable to get local issuer certificate``.
+faz o Python usar o repositório do Windows, que contém a raiz ICP-Brasil. No
+Linux (Render) o repositório do sistema não tem essa raiz e o handshake falha
+com ``CERTIFICATE_VERIFY_FAILED: unable to get local issuer certificate``.
 
 A correção abaixo é apenas de infraestrutura: garantimos que o ``SSLContext``
-criado pelo ``requests_pkcs12`` carregue explicitamente a raiz ICP-Brasil v10.
-Nenhuma regra fiscal em ``core/`` é alterada.
+criado pelo ``requests_pkcs12`` carregue explicitamente a raiz ICP-Brasil v10,
+mantendo também as CAs padrão (certifi + sistema) para as intermediárias que o
+servidor da SEFAZ envia na cadeia. Nenhuma regra fiscal em ``core/`` é alterada.
 """
 
 from __future__ import annotations
 
 import logging
+import ssl
 from pathlib import Path
 
+import certifi
 import requests_pkcs12
 
 logger = logging.getLogger("myxml.sefaz_ssl")
 
-# Está dentro de app/ para ser copiado para a imagem automaticamente (COPY app ./app).
+# Fica dentro de app/ para ser copiado para a imagem (COPY app ./app).
 CA_PATH = Path(__file__).resolve().parent.parent / "certs" / "icp_brasil_v10.pem"
 
 _configurado = False
@@ -42,11 +44,20 @@ def configure() -> None:
     criar_contexto_original = requests_pkcs12._create_sslcontext
 
     def _criar_contexto_com_ca(pkcs12_data, pkcs12_password_bytes, ssl_protocol):
+        # Mantém o contexto padrão (certifi + sistema) e acrescenta a raiz ICP-Brasil.
         contexto = criar_contexto_original(
             pkcs12_data, pkcs12_password_bytes, ssl_protocol
         )
-        # Funciona tanto no SSLContext nativo quanto no do truststore (delega).
-        contexto.load_verify_locations(cafile=str(CA_PATH))
+        nativo = getattr(contexto, "_ctx", contexto)
+        if isinstance(nativo, ssl.SSLContext):
+            # certifi cobre as intermediárias comuns; sistema cobreundle adicional.
+            for cafile in (certifi.where(), "/etc/ssl/certs/ca-certificates.crt"):
+                if Path(cafile).is_file():
+                    try:
+                        nativo.load_verify_locations(cafile=cafile)
+                    except Exception:  # noqa: BLE001 - bundle opcional
+                        pass
+            nativo.load_verify_locations(cafile=str(CA_PATH))
         return contexto
 
     requests_pkcs12._create_sslcontext = _criar_contexto_com_ca

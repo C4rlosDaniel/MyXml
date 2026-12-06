@@ -31,7 +31,7 @@ services:
       - key: NFE_ENABLED
         value: "true"
       - key: NFE_ENV
-        value: homologacao
+        value: producao
       - key: SPED_ENABLED
         value: "true"
       - key: SPED_CAPTURE_ENABLED

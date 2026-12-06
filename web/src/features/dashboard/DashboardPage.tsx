@@ -16,6 +16,7 @@ import { useCompany } from '@/features/empresas/CompanyProvider'
 import { useCountUp } from '@/hooks/useCountUp'
 import { formatCurrency, formatDate } from '@/lib/masks'
 import { cadastrosService } from '@/services/cadastros.service'
+import { nfeService } from '@/services/nfe.service'
 import { documentsService, type DocumentItem } from '@/services/documents.service'
 import type { DocumentType } from '@/services/tags.service'
 import { syncService } from '@/services/sync.service'
@@ -87,6 +88,8 @@ export function DashboardPage() {
   const [certInfo, setCertInfo] = useState<CertificateInfo | null>(null)
   const [syncInfo, setSyncInfo] = useState<Partial<Record<DocumentType, SyncInfo>>>({})
   const [autoSync, setAutoSync] = useState(false)
+  const [certCheck, setCertCheck] = useState<Awaited<ReturnType<typeof nfeService.certificateCheck>> | null>(null)
+  const [checkingCert, setCheckingCert] = useState(false)
 
   useEffect(() => {
     let ativo = true
@@ -97,22 +100,59 @@ export function DashboardPage() {
       return
     }
     setLoading(true)
-    Promise.all([
-      documentsService.list({ companyId: selectedCompanyId, page: 1, pageSize: 1000, sort: 'issue_desc' }),
-      cadastrosService.getCertificateStatus(selectedCompanyId).catch(() => null),
-      syncService.config().catch(() => null),
-      ...TIPOS.map((t) => documentsService.getSyncState(selectedCompanyId, t.key).catch(() => ({ lastFullSyncAt: null, status: null }))),
-    ]).then(([res, cert, cfg, ...syncs]) => {
+    setCertCheck(null)
+
+    // Busca todos os documentos em páginas de 50 (limite do servidor),
+    // vinculados à empresa do certificado (CNPJ do A1) quando possível.
+    async function carregar() {
+      const [cert, cfg] = await Promise.all([
+        nfeService.certificateCheck(selectedCompanyId!).catch(() => null),
+        syncService.config().catch(() => null),
+      ])
       if (!ativo) return
-      setDocs(res.items)
-      setTotal(res.total)
-      setCertInfo(cert)
+      setCertCheck(cert)
       setAutoSync(Boolean(cfg?.autoSyncEnabled))
+
+      let companyId = selectedCompanyId!
+      const certCnpj = cert?.cnpj
+      if (certCnpj) {
+        const companies = await cadastrosService.listCompanies().catch(() => [])
+        const match = companies.find((c) => c.cnpj === certCnpj)
+        if (match) companyId = match.id
+      }
+      if (!ativo) return
+
+      const [first, certStatus, ...syncs] = await Promise.all([
+        documentsService.list({ companyId, page: 1, pageSize: 50, sort: 'issue_desc' }),
+        cadastrosService.getCertificateStatus(companyId).catch(() => null),
+        ...TIPOS.map((t) => documentsService.getSyncState(companyId, t.key).catch(() => ({ lastFullSyncAt: null, status: null }))),
+      ])
+      if (!ativo) return
+
+      let itens = first.items
+      const totalReal = first.total
+      const paginas = Math.ceil(totalReal / 50)
+      if (paginas > 1) {
+        const restantes = await Promise.all(
+          Array.from({ length: paginas - 1 }, (_, i) =>
+            documentsService.list({ companyId, page: i + 2, pageSize: 50, sort: 'issue_desc' })
+              .catch(() => ({ items: [], total: totalReal, page: i + 2, pageSize: 50 })),
+          ),
+        )
+        if (!ativo) return
+        itens = [...itens, ...restantes.flatMap((r) => r.items)]
+      }
+
+      setDocs(itens)
+      setTotal(totalReal)
+      setCertInfo(certStatus)
       const map: Partial<Record<DocumentType, SyncInfo>> = {}
       TIPOS.forEach((t, i) => { map[t.key] = syncs[i] as SyncInfo })
       setSyncInfo(map)
       setLoading(false)
-    }).catch(() => {
+    }
+
+    carregar().catch(() => {
       if (!ativo) return
       setDocs([])
       setTotal(0)
@@ -120,6 +160,19 @@ export function DashboardPage() {
     })
     return () => { ativo = false }
   }, [selectedCompanyId])
+
+  async function verificarCertificado() {
+    if (!selectedCompanyId) return
+    setCheckingCert(true)
+    try {
+      const r = await nfeService.certificateCheck(selectedCompanyId)
+      setCertCheck(r)
+    } catch {
+      setCertCheck(null)
+    } finally {
+      setCheckingCert(false)
+    }
+  }
 
   const valorTotal = useMemo(
     () => docs.reduce((acc, d) => acc + (Number(d.valor) || 0), 0),
@@ -269,10 +322,18 @@ export function DashboardPage() {
           <dl className="mt-4 space-y-2 text-sm text-txt-secondary">
             <div className="flex justify-between gap-2"><dt>Nome de exibicao</dt><dd className="truncate pl-2 font-medium text-txt-primary">{selectedCompany.nomeExibicao || '—'}</dd></div>
             <div className="flex justify-between gap-2"><dt>Razao social</dt><dd className="truncate pl-2 font-medium text-txt-primary">{certInfo?.razaoSocial || selectedCompany.razaoSocial || '—'}</dd></div>
-            <div className="flex justify-between gap-2"><dt>CNPJ</dt><dd className="font-medium text-txt-primary">{selectedCompany.cnpj || certInfo?.cnpj || '—'}</dd></div>
+            <div className="flex justify-between gap-2"><dt>CNPJ</dt><dd className="font-medium text-txt-primary">{certInfo?.cnpj || selectedCompany.cnpj || '—'}</dd></div>
             <div className="flex justify-between gap-2"><dt>Titular</dt><dd className="truncate pl-2 font-medium text-txt-primary">{certInfo?.titular || '—'}</dd></div>
             <div className="flex justify-between gap-2"><dt>Validade</dt><dd className="font-medium text-txt-primary">{certInfo?.validade ? formatDate(certInfo.validade) : selectedCompany.certValidade ? formatDate(selectedCompany.certValidade) : '—'}</dd></div>
+            <div className="flex justify-between gap-2"><dt>Ambiente</dt><dd className="font-medium text-txt-primary">{certCheck?.ambienteDetectado || '—'}</dd></div>
+            <div className="flex justify-between gap-2"><dt>NF-e emitida/recebida</dt><dd className={`font-medium ${certCheck?.podeConsultar ? 'text-success-fg' : 'text-warning-fg'}`}>{certCheck ? (certCheck.podeConsultar ? 'Disponivel' : 'Indisponivel') : '—'}</dd></div>
           </dl>
+          {certCheck?.mensagemSefaz && (
+            <p className="mt-2 break-words text-[11px] text-txt-muted" title={certCheck.mensagemSefaz}>SEFAZ: {certCheck.mensagemSefaz.slice(0, 120)}</p>
+          )}
+          <Button size="sm" variant="secondary" className="mt-4 w-full" onClick={verificarCertificado} loading={checkingCert}>
+            <ShieldCheck className="h-4 w-4" /> Verificar certificado para NF-e
+          </Button>
         </Card>
       </section>
 

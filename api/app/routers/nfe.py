@@ -14,9 +14,11 @@ from fastapi.responses import Response
 from app.config import settings
 from app.schemas.license import MessageOut
 from app.security import get_current_user
-from app.services import nfe_runner, sefaz_throttle
+from app.services import nfe_distribuicao, nfe_runner, sefaz_throttle
 from app.services.access import allowed_company_ids
+from app.services.certificate_vault import load as carregar_certificado_cofre
 from app.services.supabase_client import get_supabase_admin, maybe_data
+from core.certificado import CertificadoInvalido, carregar as ler_certificado
 
 router = APIRouter(prefix="/nfe", tags=["nfe"])
 
@@ -42,6 +44,68 @@ def _acesso(empresa: str, user: dict, client) -> None:
 @router.get("/config")
 def config_nfe(_user: dict = Depends(get_current_user)) -> dict:
     return {"habilitado": settings.nfe_enabled, "ambiente": settings.nfe_env}
+
+
+@router.get("/certificate-check")
+def verificar_certificado_nfe(
+    company_id: str = Query(..., min_length=1),
+    user: dict = Depends(get_current_user),
+) -> dict:
+    """Diagnostica o A1 da empresa para NF-e: validade, emissor e ambiente provável.
+
+    Não expõe senha nem arquivo do certificado. Identifica também se o emissor
+    aponta para certificado de homologação (AC SEFAZ) ou de produção (ICP-Brasil
+    comercial), e testa a comunicação com a SEFAZ no ambiente configurado.
+    """
+    _acesso(company_id, user, get_supabase_admin())
+    try:
+        pfx, senha = carregar_certificado_cofre(company_id)
+        dados = ler_certificado(pfx, senha)
+    except (LookupError, CertificadoInvalido, Exception) as exc:  # noqa: BLE001
+        return {
+            "cadastrado": False,
+            "valido": False,
+            "pode_consultar": False,
+            "mensagem": f"Não foi possível abrir o certificado A1: {exc}",
+        }
+
+    emissor = dados.emissor or ""
+    provavel_homologacao = "sefaz" in emissor.lower() or "homologa" in emissor.lower()
+    ambiente_detectado = "homologacao" if provavel_homologacao else "producao"
+    vencido = dados.vencido
+    comunica = False
+    mensagem_sefaz = ""
+    try:
+        cliente = nfe_distribuicao.DistribuicaoClient(company_id, dados.cnpj)
+        resposta = cliente.consultar(0)
+        comunica = resposta.cstat in {"137", "138", "589"} or resposta.cstat == ""
+        mensagem_sefaz = f"cStat {resposta.cstat}" if resposta.cstat else "resposta recebida"
+    except Exception as exc:  # noqa: BLE001
+        mensagem_sefaz = str(exc)
+
+    return {
+        "cadastrado": True,
+        "cnpj": dados.cnpj,
+        "titular": dados.titular,
+        "emissor": emissor,
+        "valido_de": dados.valido_de.isoformat(),
+        "valido_ate": dados.valido_ate.isoformat(),
+        "dias_para_vencer": dados.dias_para_vencer,
+        "vencido": vencido,
+        "tem_chave_privada": dados.tem_chave_privada,
+        "ambiente_configurado": settings.nfe_env,
+        "ambiente_detectado": ambiente_detectado,
+        "ambiente_compativel": ambiente_detectado == settings.nfe_env,
+        "comunica_com_sefaz": comunica,
+        "pode_consultar": (
+            not vencido
+            and dados.tem_chave_privada
+            and comunica
+            and ambiente_detectado == settings.nfe_env
+        ),
+        "pode_consultar_emitidas": not vencido and dados.tem_chave_privada,
+        "mensagem_sefaz": mensagem_sefaz,
+    }
 
 
 @router.get("/throttle")

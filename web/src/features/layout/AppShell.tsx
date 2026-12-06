@@ -6,7 +6,6 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Command,
   Download,
   FileSpreadsheet,
   FileText,
@@ -28,7 +27,6 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { Logo } from '@/components/Logo'
 import { Button } from '@/design-system'
 import { cn } from '@/lib/utils'
-import { isMockMode } from '@/services/config'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { useDownloadGuard } from '@/features/download/DownloadGuard'
 import { useCompany } from '@/features/empresas/CompanyProvider'
@@ -366,32 +364,6 @@ export function AppShell() {
           </div>
 
           <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => navigate('/notas')}
-              aria-label="Abrir Busca global (Ctrl+K)"
-              className="focus-ring flex h-9 items-center gap-2 rounded-sm border border-line bg-subtle px-3 text-sm text-txt-muted transition-colors hover:bg-hover"
-            >
-              <Search className="h-4 w-4" />
-              <span className="hidden lg:inline">Buscar...</span>
-              <kbd className="hidden items-center gap-0.5 rounded-sm border border-line bg-surface px-1.5 py-0.5 text-[10px] lg:flex">
-                <Command className="h-2.5 w-2.5" /> K
-              </kbd>
-            </button>
-
-            <span
-              className={cn(
-                'hidden items-center gap-1.5 rounded-sm border px-2 py-1 text-xs font-medium sm:inline-flex',
-                isMockMode
-                  ? 'border-warning-border bg-warning-soft text-warning-fg'
-                  : 'border-success-border bg-success-soft text-success-fg',
-              )}
-              title="Ambiente configurado"
-            >
-              <span className={cn('h-1.5 w-1.5 rounded-full', isMockMode ? 'bg-warning' : 'bg-success')} />
-              {isMockMode ? 'Homologação' : 'Produção'}
-            </span>
-
             <DropdownMenu.Root>
               <DropdownMenu.Trigger asChild>
                 <Button variant="ghost" size="sm" className="hidden gap-2 lg:inline-flex">
