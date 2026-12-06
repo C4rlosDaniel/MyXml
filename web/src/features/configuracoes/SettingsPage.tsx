@@ -1,7 +1,6 @@
 ﻿import { CheckCircle2, Save, Settings2, ShieldCheck, Upload } from 'lucide-react'
 import { useEffect, useState, type ChangeEvent } from 'react'
 import { Button, Card, Input, useToast } from '@/design-system'
-import { useAuth } from '@/features/auth/AuthProvider'
 import { useCompany } from '@/features/empresas/CompanyProvider'
 import { formatDate } from '@/lib/masks'
 import { cadastrosService } from '@/services/cadastros.service'
@@ -18,7 +17,6 @@ interface CertificateStatus {
 
 export function SettingsPage() {
   const { success, info, error: showError } = useToast()
-  useAuth()
   const { selectedCompany, selectedCompanyId } = useCompany()
   const [serie, setSerie] = useState(localStorage.getItem('myxml-serie') ?? '1')
   const [proximoNumero, setProximoNumero] = useState(localStorage.getItem('myxml-numero') ?? '100')
