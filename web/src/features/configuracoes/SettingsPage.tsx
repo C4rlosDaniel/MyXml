@@ -1,4 +1,4 @@
-import { CheckCircle2, Save, Settings2, ShieldCheck, Upload } from 'lucide-react'
+﻿import { CheckCircle2, Save, Settings2, ShieldCheck, Upload } from 'lucide-react'
 import { useEffect, useState, type ChangeEvent } from 'react'
 import { Button, Card, Input, useToast } from '@/design-system'
 import { useAuth } from '@/features/auth/AuthProvider'
@@ -18,7 +18,7 @@ interface CertificateStatus {
 
 export function SettingsPage() {
   const { success, info, error: showError } = useToast()
-  const { profile } = useAuth()
+  useAuth()
   const { selectedCompany, selectedCompanyId } = useCompany()
   const [serie, setSerie] = useState(localStorage.getItem('myxml-serie') ?? '1')
   const [proximoNumero, setProximoNumero] = useState(localStorage.getItem('myxml-numero') ?? '100')
@@ -27,14 +27,12 @@ export function SettingsPage() {
   const [certStatus, setCertStatus] = useState<CertificateStatus | null>(null)
   const [uploading, setUploading] = useState(false)
   const [autoSyncEnabled, setAutoSyncEnabled] = useState(false)
-  const [throttleEnabled, setThrottleEnabled] = useState(false)
   const [savingAutomation, setSavingAutomation] = useState(false)
-  const isAdmin = String(profile?.role || '').toLowerCase() === 'admin'
 
   const save = () => {
     localStorage.setItem('myxml-serie', serie)
     localStorage.setItem('myxml-numero', proximoNumero)
-    success('Configurações salvas.')
+    success('Configuracoes salvas.')
   }
 
   useEffect(() => {
@@ -49,20 +47,28 @@ export function SettingsPage() {
   }, [selectedCompanyId])
 
   useEffect(() => {
-    syncService.config().then((c) => {
-      setAutoSyncEnabled(c.autoSyncEnabled)
-      setThrottleEnabled(c.sefazThrottleEnabled)
-    }).catch(() => {})
-  }, [])
+    if (!selectedCompanyId) { setAutoSyncEnabled(false); return }
+    syncService.getGroup(selectedCompanyId, 'nfce').then((g) => {
+      setAutoSyncEnabled(Boolean(g.schedule?.enabled))
+    }).catch(() => setAutoSyncEnabled(false))
+  }, [selectedCompanyId])
 
   async function salvarAutomacao() {
-    if (!isAdmin) return
+    if (!selectedCompanyId) {
+      showError('Selecione uma empresa', 'Escolha uma empresa antes de ativar a busca automatica.')
+      return
+    }
     setSavingAutomation(true)
     try {
-      await syncService.updateConfig({ auto_sync_enabled: autoSyncEnabled, sefaz_throttle_enabled: throttleEnabled })
-      success('Configuração de automação salva.')
+      if (autoSyncEnabled) {
+        await syncService.authorize(selectedCompanyId)
+        success('Busca automatica ativada para esta empresa.')
+      } else {
+        await syncService.revokeAuthorize(selectedCompanyId)
+        success('Busca automatica desativada para esta empresa.')
+      }
     } catch (err) {
-      showError('Falha ao salvar automação', err instanceof Error ? err.message : undefined)
+      showError('Nao foi possivel salvar', err instanceof Error ? err.message : undefined)
     } finally {
       setSavingAutomation(false)
     }
@@ -86,7 +92,7 @@ export function SettingsPage() {
       return
     }
     if (!isApiConfigured) {
-      info('O envio de certificados estará disponível em instantes.')
+      info('O envio de certificados estara disponivel em instantes.')
       return
     }
 
@@ -98,7 +104,7 @@ export function SettingsPage() {
       setCertFile(null)
       setCertStatus(await cadastrosService.getCertificateStatus(selectedCompanyId))
     } catch (err) {
-      showError('Não foi possível enviar o certificado', err instanceof Error ? err.message : undefined)
+      showError('Nao foi possivel enviar o certificado', err instanceof Error ? err.message : undefined)
     } finally {
       setUploading(false)
     }
@@ -111,18 +117,18 @@ export function SettingsPage() {
           <Settings2 className="h-4 w-4" />
         </span>
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-txt-primary">Configurações</h1>
-          <p className="mt-1 text-sm text-txt-secondary">Numeração, certificado e preferências.</p>
+          <h1 className="text-2xl font-semibold tracking-tight text-txt-primary">Configuracoes</h1>
+          <p className="mt-1 text-sm text-txt-secondary">Certificado e preferencias da sua conta.</p>
         </div>
       </header>
 
       <div className="grid gap-5 lg:grid-cols-2">
         <Card className="p-5">
-          <h2 className="text-sm font-semibold text-txt-primary">Série e numeração</h2>
-          <p className="mt-0.5 text-xs text-txt-secondary">Controle dos números usados na emissão.</p>
+          <h2 className="text-sm font-semibold text-txt-primary">Serie e numeracao</h2>
+          <p className="mt-0.5 text-xs text-txt-secondary">Controle dos numeros usados na emissao.</p>
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
-            <Input label="Série" value={serie} onChange={(event) => setSerie(event.target.value)} />
-            <Input label="Próximo número" value={proximoNumero} onChange={(event) => setProximoNumero(event.target.value)} />
+            <Input label="Serie" value={serie} onChange={(event) => setSerie(event.target.value)} />
+            <Input label="Proximo numero" value={proximoNumero} onChange={(event) => setProximoNumero(event.target.value)} />
           </div>
           <Button size="sm" className="mt-5" onClick={save}><Save className="h-4 w-4" /> Salvar</Button>
         </Card>
@@ -132,7 +138,7 @@ export function SettingsPage() {
             <ShieldCheck className="h-4 w-4" /> Certificado digital A1
           </h2>
           <p className="mt-1 text-xs text-txt-secondary">
-            O certificado é enviado e guardado em cofre criptografado no servidor.
+            O certificado e enviado e guardado em cofre criptografado no servidor.
           </p>
 
           <div className="mt-4 rounded-sm border border-line bg-subtle p-4">
@@ -152,7 +158,7 @@ export function SettingsPage() {
               </div>
             ) : (
               <p className="mt-3 text-xs text-txt-muted">
-                Certificado não cadastrado para a empresa selecionada.
+                Certificado nao cadastrado para a empresa selecionada.
               </p>
             )}
           </div>
@@ -183,21 +189,16 @@ export function SettingsPage() {
         </Card>
 
         <Card className="p-5">
-          <h2 className="text-sm font-semibold text-txt-primary">Automação de consultas</h2>
+          <h2 className="text-sm font-semibold text-txt-primary">Busca automatica</h2>
           <p className="mt-1 text-xs text-txt-secondary">
-            Autorize a busca automática no sistema. A frequência respeita os limites da SEFAZ; manifestação automática permanece desativada.
+            Ative para buscar documentos automaticamente para a empresa selecionada. Voce tambem pode ativar em uma consulta especifica.
           </p>
           <div className="mt-4 space-y-3">
             <label className="flex items-center justify-between gap-3 text-sm">
-              <span>Ativar controle de frequência SEFAZ (throttle)</span>
-              <input type="checkbox" checked={throttleEnabled} onChange={(e) => setThrottleEnabled(e.target.checked)} disabled={!isAdmin || savingAutomation} />
+              <span>Ativar busca automatica</span>
+              <input type="checkbox" checked={autoSyncEnabled} onChange={(e) => setAutoSyncEnabled(e.target.checked)} disabled={savingAutomation} />
             </label>
-            <label className="flex items-center justify-between gap-3 text-sm">
-              <span>Ativar busca automática (agendamentos)</span>
-              <input type="checkbox" checked={autoSyncEnabled} onChange={(e) => setAutoSyncEnabled(e.target.checked)} disabled={!isAdmin || savingAutomation} />
-            </label>
-            <p className="text-xs text-txt-muted">Apenas admin. Após ativar, os agendamentos criados na engrenagem das consultas passam a ser executados pelo worker.</p>
-            <Button size="sm" onClick={salvarAutomacao} loading={savingAutomation} disabled={!isAdmin}>Salvar automação</Button>
+            <Button size="sm" onClick={salvarAutomacao} loading={savingAutomation} disabled={!selectedCompanyId}>Salvar</Button>
           </div>
         </Card>
 

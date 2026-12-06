@@ -58,4 +58,17 @@ export const syncService = {
   async updateConfig(payload: { auto_sync_enabled?: boolean; sefaz_throttle_enabled?: boolean }) {
     return apiRequest('/sync/config', { method: 'PUT', body: JSON.stringify(payload) })
   },
+
+  async authorize(companyId: string) {
+    return apiRequest<Record<string, unknown>>('/sync/authorize', {
+      method: 'POST',
+      body: JSON.stringify({ company_id: companyId }),
+    })
+  },
+
+  async revokeAuthorize(companyId: string) {
+    return apiRequest<Record<string, unknown>>(`/sync/authorize?company_id=${encodeURIComponent(companyId)}`, {
+      method: 'DELETE',
+    })
+  },
 }

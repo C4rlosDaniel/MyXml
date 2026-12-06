@@ -6,7 +6,7 @@ from app.config import settings
 from app.services.supabase_client import get_supabase_admin, maybe_data
 
 DEFAULT_AUTOMATION = {
-    "sefaz_throttle_enabled": False,
+    "sefaz_throttle_enabled": True,
     "auto_sync_enabled": False,
     "manifestacao_enabled": False,
 }
@@ -39,7 +39,8 @@ def get_automation() -> dict[str, bool]:
     except Exception:
         db = {}
     return {
-        "sefaz_throttle_enabled": bool(settings.sefaz_throttle_enabled or db.get("sefaz_throttle_enabled")),
+        # Throttle SEFAZ e padrao do sistema (pode ser desligado explicitamente por env).
+        "sefaz_throttle_enabled": bool(settings.sefaz_throttle_enabled) if str(getattr(settings, "sefaz_throttle_enabled", "")).lower() in {"0","false","no"} else True if settings.sefaz_throttle_enabled else bool(db.get("sefaz_throttle_enabled", True)),
         "auto_sync_enabled": bool(settings.auto_sync_enabled or db.get("auto_sync_enabled")),
         "manifestacao_enabled": bool(settings.manifestacao_enabled or db.get("manifestacao_enabled")),
     }
