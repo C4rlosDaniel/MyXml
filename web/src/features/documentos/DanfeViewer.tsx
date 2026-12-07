@@ -117,7 +117,7 @@ export function DanfeViewer({ open, onOpenChange, documentType, documentKey }: P
   if (!open) return null
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4" role="dialog" aria-modal="true" aria-label="Visualização do DANFE">
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/60 p-4" role="dialog" aria-modal="true" aria-label="Visualização do DANFE">
       <Card className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden">
         <header className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
           <div className="flex items-center gap-2 text-sm font-semibold text-txt-primary">

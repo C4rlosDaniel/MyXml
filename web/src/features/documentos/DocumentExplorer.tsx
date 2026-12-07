@@ -348,6 +348,8 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
 
   function abrirDanfe(item: DocumentItem) {
     if (!['nfce', 'nfe_recebida', 'nfe_emitida'].includes(item.documentType)) return
+    // Fecha o modal de detalhes para o DANFE abrir por cima, sem sobreposição.
+    setDetailItem(null)
     setDanfeViewer({ documentType: item.documentType as DanfeTipo, documentKey: item.chave })
   }
 
