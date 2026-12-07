@@ -1,6 +1,6 @@
 ﻿MYXML - FUNCIONALIDADES DO SISTEMA (estado atual)
-Atualizado em: 05/12/2026
-Versão de referência: pacote (a) das telas de consulta, publicado em producao no mesmo dia.
+Atualizado em: 06/12/2026
+Versão de referência: commit 5287d6a em produção (Render live + Vercel READY).
 
 =====================================================================
 0) CONDICOES GERAIS (configuracao, flags e limites)
@@ -8,16 +8,14 @@ Versão de referência: pacote (a) das telas de consulta, publicado em producao 
 - Arquitetura: React/Vite (front), FastAPI (API), Supabase/Postgres + Storage (dados e XMLs).
 - Producao: https://myxml.myfly.store (front via Vercel; API via Render, auto-deploy da branch main).
 - Autenticacao: Supabase Auth. Sessao e permissões verificadas no back-end; isolamento por empresa.
-- Flag DOCUMENT_INDEX_ENABLED = DESLIGADA (default). Consequentemente:
-  . /documents/query responde 404 e o front usa o endpoint legado /documents;
-  . nao ha valor_total calculado no servidor;
-  . filtros que dependem do indice ficam desabilitados na interface;
-  . busca por campo (q_field) e enviada na URL/requisicao, mas nao filtra no servidor.
-- Flag MANIFESTACAO_ENABLED = DESLIGADA (default). Nao ha transmissao de eventos a SEFAZ.
-- Modulos adicionais (ex.: NFE_ENABLED / NFSE_ENABLED) dependem de configuracao e certificado A1 valido.
+- Flags em produção: DOCUMENT_INDEX_ENABLED=true (consulta unificada ativa), SEFAZ_THROTTLE_ENABLED=true, AUTO_SYNC_ENABLED=true (busca automática ativa, agendamentos por perfil ligados), MANIFESTACAO_ENABLED=false, NFE_ENABLED=true (NFE_ENV=producao), NFSE_ENABLED=true (NFSE_ADN_ENV=homologacao), SPED_ENABLED=true (SPED_CAPTURE_ENABLED=false).
+- system_settings (key automation): auto_sync_enabled=true, manifestacao_enabled=false, sefaz_throttle_enabled=true.
+- Consulta: /documents (legado, page_size máximo 50) e /documents/query (índice ativo; q_field, filtros e valor_total).
+- Flag MANIFESTACAO_ENABLED = DESLIGADA. Nao ha transmissao de eventos a SEFAZ nem Ciência da Operação (210210).
+- Flags ligadas por pedido explícito do usuário para tornar o sistema funcional; manifestação continua desligada.
 - Escopo do produto: ONLY consulta / baixa / organizacao de documentos fiscais.
   O sistema NAO emite, NAO cancela e NAO transmite notas fiscais.
-- base de dados observada em producao: NFC-e com 607 notas reais; NF-e recebida, NF-e emitida e NFS-e sem dados reais.
+- base de dados observada em producao: document_index com 705 documentos, todos NFC-e, 705 com XML, 0 em Resumo; NF-e recebida, NF-e emitida e NFS-e sem dados reais.
 
 =====================================================================
 1) ACESSO E SEGURANCA
@@ -33,11 +31,12 @@ Versão de referência: pacote (a) das telas de consulta, publicado em producao 
 =====================================================================
 2) EMPRESAS E CERTIFICADO DIGITAL
 =====================================================================
-- Cadastro e gestao de empresas (CNPJ, razao social, nome de exibicao).
-- Upload de certificado digital A1 (.pfx) com validacao no servidor.
-- Certificado/senha armazenados de forma criptografada (cofre).
-- Consulta de status do certificado por empresa.
-- Seletor global de empresa no topo; todas as telas respeitam a empresa selecionada.
+- Cadastro e gestao de empresas (CNPJ, razao social, nome de exibicao) com validacao de CNPJ (14 digitos, nao zerado, DV valido) antes de salvar.
+- Upload de certificado digital A1 (.pfx) com validacao no servidor; aviso specifico quando o CNPJ do certificado diverge do cadastro.
+- Certificado/senha armazenados de forma criptografada (cofre) com fingerprint_sha256.
+- Consulta de status do certificado por empresa e diagnostico de ambiente (GET /nfe/certificate-check).
+- CNPJs em producao: Vila 30720420000103 (DV valido), Empório 30720420000294, Lanchonete 07.053.106/0001-00.
+- Seletor global de empresa no topo; todas as telas respeitam a empresa selecionada. Sininho e badge de ambiente removidos do topo.
 
 =====================================================================
 3) DASHBOARD
@@ -82,8 +81,7 @@ Componente unico (DocumentExplorer) configurado por tipo; nao ha barras copiadas
 5.3) Faixa de periodo e total
 - "Periodo de emissao: Ultimos 90 dias" (padrao) com opcoes 30/60/90 dias, Tudo e Personalizado (De/Até so no Personalizado).
 - Periodo padrao NAO e filtro ativo: nao gera chip, nao conta no botao Filtros e nao dispara "Limpar filtros".
-- A direita: "Valor total das N notas: R$ X" somente quando o servidor fornece valor_total (consulta indexada ligada).
-  Com a flag desligada: exibe apenas "N notas", sem somar a pagina e sem exibir valor estimado.
+- A direita: "Valor total das N notas: R$ X" quando o servidor fornece valor_total (consulta indexada ligada em producao). Se o servidor nao fornecer, exibe apenas "N notas" sem somar a pagina.
 
 5.4) Chips e Limpar filtros
 - Chips removiveis aparecem somente quando ha filtro diferente do padrao.
@@ -163,11 +161,18 @@ Componente unico (DocumentExplorer) configurado por tipo; nao ha barras copiadas
 - Exibe status, periodo, quantidades e informacoes da execucao.
 
 =====================================================================
-12) DANFE (NF-e emitida)
+12) DANFE / DANFCE (NFC-e, NF-e recebida e NF-e emitida)
 =====================================================================
-- Geracao local a partir do XML autorizado armazenado.
-- Nao depende de servico externo pago e nao salva PDF no banco/storage.
-- Bloqueia geracao quando o XML nao existe ou nao esta autorizado.
+- Geracao local a partir do XML autorizado armazenado (protocolo/cStat 100 ou 150, ou nProt).
+- Biblioteca brazilfiscalreport 1.5.0 (LGPL-3.0, ya instalada): Danfe (modelo 55) e Danfce (modelo 65, cupom de 80 mm).
+- Nao depende de servico externo pago e NAO salva PDF no banco nem no Storage.
+- QR Code e URL de consulta oficial vem de infNFeSupl/qrCode e urlChave do proprio XML; nao sao recalculados.
+- Visor unico DanfeViewer: cupom web, Imprimir (CSS 80 mm/A4), Baixar PDF, Abrir consulta oficial (noopener noreferrer), deep link por chave; abre por cima do modal de detalhes (z-60).
+- Contingencia (tpEmis=9): aviso/watermark DANFE EM CONTINGENCIA.
+- Resumo: bloqueado com "DANFE indisponivel: nota em resumo, sem XML completo"; sem Ciencia automatica.
+- XML removido pela retencao de 100 dias: bloqueado com mensagem clara.
+- Lote: DANFE (ZIP de PDFs) com limite de 50; notas sem XML sao listadas em _nao_gerados.txt sem falhar o lote.
+- Endpoints: GET /documents/danfe/dados, GET /documents/danfe/pdf, POST /documents/danfe/zip (isolamento por empresa).
 
 =====================================================================
 13) ARMAZENAMENTO E RETENCAO
@@ -184,28 +189,26 @@ Componente unico (DocumentExplorer) configurado por tipo; nao ha barras copiadas
 - Identidade logica: (company_id, document_type, document_key). Triggers + backfill aplicados.
 - Regras: documento_nivel nunca rebaixa; enriquecimento preservado; situacao nula quando desconhecida.
 - document_sync_state guarda ultima consulta completa/status por empresa/tipo; NSU/max_nsu permanecem nas tabelas de sync.
-- Endpoints: GET /documents/query (flag desligada), GET /documents/sync-state, POST /documents/export/xlsx.
-- Rotas legadas /documents permanecem intactas e sao usadas enquanto a flag estiver desligada.
+- Endpoints: GET /documents/query (flag ligada), GET /documents/sync-state, POST /documents/export/xlsx, POST /documents/xml/zip, endpoints de DANFE (secao 12).
+- Rotas legadas /documents permanecem intactas e continuam disponíveis. Dashboard pagina em lotes de 50 para carregar todos os documentos.
 
 =====================================================================
 =====================================================================
-15) AGENDAMENTO E AUTOMACAO (base implementada, FLAGS DESLIGADAS)
+15) BUSCA AUTOMATICA (somente em Configuracoes)
 =====================================================================
 - Tabelas document_sync_schedules e document_sync_jobs (migration 0023).
-- API /sync/schedules, /sync/jobs, /sync/schedules/group, /sync/schedules/bulk, /sync/config.
-- Modal "Agendamento de Consultas Diárias" (engrenagem no DocumentExplorer), conforme especificação:
-  título/texto/caixa explicativa (Consulta Completa recomendada / Consulta Resumo), campo "Operação *",
-  botão "Agendar para todas as Empresas do Certificado"; sem horário/escopo/interruptor de Ciência.
-  Modo edição: "Atualizar agendamento" e link discreto "Cancelar agendamento".
-- Escopo: empresas do mesmo certificado A1 (fingerprint SHA-256 no upload; backfill por script server-side).
-- Horário automático escalonado pelo sistema; throttle SEFAZ por CNPJ (camada única) em código.
-- Worker/consumidor da fila implementado (nfe_recebida); execução quando AUTO_SYNC_ENABLED=true (env ou Configurações no sistema).
+- API /sync/config, /sync/schedules, /sync/schedules/group, /sync/schedules/bulk, /sync/jobs, /sync/authorize (POST/DELETE), /sync/authorized-certificates.
+- Busca automatica fica UNICAMENTE em Configuracoes; sem modal/engrenagem nas telas de consulta.
+- Usuario escolhe quais certificados cadastrados no perfil terao busca automatica (multipla escolha; nome de exibicao da empresa em Cadastros).
+- Aceite dos termos uma vez (localStorage myxml-automation-accepted) antes de ativar; toast "BUSCA AUTOMATICA ATIVADA" (titulo unico, botao X).
+- Desativacao granular: card lista somente certificados autorizados; revoga apenas os selecionados.
+- Horario automatico escalonado pelo sistema; throttle SEFAZ por CNPJ (camada unica), sem campo de horario na UI.
+- Worker/consumidor da fila implementado para os 4 tipos; executa quando AUTO_SYNC_ENABLED=true e reenfileira agendamentos a cada 12h.
 - API inicia thread do worker no startup (poll ~60s), sem processo separado.
-- Configurações (admin): toggles para ativar throttle e busca automática no sistema (system_settings).
-- Flags padrão/desligadas em produção: SEFAZ_THROTTLE_ENABLED=false, AUTO_SYNC_ENABLED=false.
+- Flags em producao: SEFAZ_THROTTLE_ENABLED=true, AUTO_SYNC_ENABLED=true (ligadas por pedido do usuario); MANIFESTACAO_ENABLED=false.
 
 =====================================================================
-16) THROTTLE SEFAZ (implementado, DESLIGADO por padrão)
+16) THROTTLE SEFAZ (implementado, LIGADO em producao)
 =====================================================================
 - Migration 0025: tabela sefaz_throttle_state (por company_id + tipo) + fingerprint_sha256 em certificados + pause_reason.
 - Regras: 137/ultNSU==maxNSU aguardam intervalo mínimo (60 min + margem); 656 bloqueia com backoff/jitter; pausa após repetições.
@@ -233,20 +236,21 @@ Componente unico (DocumentExplorer) configurado por tipo; nao ha barras copiadas
 =====================================================================
 19) ESTADO DE VALIDACAO E PUBLICACAO
 =====================================================================
-- Web: typecheck e Vitest aprovados (19 testes). API: testes de throttle/worker aprovados (11); suíte ampla com 1 falha pré-existente conhecida (nfe_runner).
-- Reconciliação prod (read-only): notes=607 = document_index_nfce=607; demais tipos 0.
-- Deploys: 8d88754, fef343e, 9cad2c6, 695207a, 7078bbf publicados (Vercel prod + Render live em main).
-- Migrations aplicadas em prod: 0025, 0026 e 0027 (aditivas/segurança; automação pode ser ligada pelo admin no sistema).
-- Flags em produção: DOCUMENT_INDEX_ENABLED=false, SEFAZ_THROTTLE_ENABLED=false, AUTO_SYNC_ENABLED=false, MANIFESTACAO_ENABLED=false.
+- Web: typecheck e Vitest aprovados (19 testes). API: 122 testes pytest aprovados; nenhuma falha conhecida.
+- Reconciliação prod (read-only): document_index=705, todos nfce, 705 com XML, 0 resumo; demais tipos 0.
+- Deploy atual: commit 5287d6a — Render live (dep-dcb08mks728c739h7hkg) e Vercel READY (dpl_4zknEC265jMA1wnJJb8jH48aMeWA), mesmo hash em main.
+- Bundle verificado: DANFCE - NFC-e, Consulta oficial, DANFE (ZIP de PDFs), BUSCA AUTOMATICA ATIVADA.
+- Migrations aplicadas em prod: 0025, 0026 e 0027.
+- Flags em produção: DOCUMENT_INDEX_ENABLED=true, SEFAZ_THROTTLE_ENABLED=true, AUTO_SYNC_ENABLED=true, MANIFESTACAO_ENABLED=false, NFE_ENABLED=true (producao), NFSE_ENABLED=true, SPED_ENABLED=true.
 
 =====================================================================
 20) NAO IMPLEMENTADO / DEPENDE DE LIBERACAO
 =====================================================================
-- Ativação de DOCUMENT_INDEX_ENABLED (requer paridade funcional completa).
-- Automação ativa para NF-e recebida já pode ser ligada pelo admin em Configurações (worker roda na API). Homologação recomendada.
-- Transmissão 210210 (Ciência) — requer MANIFESTACAO_ENABLED + consentimento + homologação.
-- Backfill de fingerprint de certificados existentes (rodar script no ambiente com CERT_VAULT_SECRET).
-- Visão central Configurações > Agendamentos e Histórico de Ações.
+- Transmissão 210210 (Ciência) — requer MANIFESTACAO_ENABLED + consentimento formal + homologação. Nao ativar automaticamente.
+- Backfill de fingerprint de certificados existentes (somente se houver registro sem o campo; sem expor segredo).
+- Credenciamento NFS-e no ADN/gov.br (NFSE_ADN_ENV=homologacao) nao verificado; NFSE_ENABLED=true depende de credencial valida.
+- Rotacionar service role key do Supabase exibido acidentalmente em log de diagnostico e remover token acess.txt local.
+- Validar na interface: DANFE de NF-e recebida com XML de terceiros e lote ZIP ate 50; NF-e recebida real com certificado da filial 0002 (teste letra B autorizado).
 - /notas migrado para barra/DocumentExplorer único; ⌘K com resultados de documentos.
 - q_field/valor_total/ordenação por Valor ativos no front dependem de DOCUMENT_INDEX_ENABLED.
 - Papel_cnpj, eventos_tipos completos, Excel server-side genérico completo.
