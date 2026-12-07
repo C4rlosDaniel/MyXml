@@ -14,6 +14,7 @@ from fastapi.responses import Response
 
 from app.config import settings
 from app.security import get_current_user
+from app.services import danfe_service
 from app.services.access import allowed_company_ids
 from app.services.supabase_client import get_supabase_admin, maybe_data
 
@@ -887,4 +888,128 @@ def baixar_xml_zip(payload: dict, user: dict = Depends(get_current_user)) -> Res
         content=buf.getvalue(),
         media_type="application/zip",
         headers={"Content-Disposition": 'attachment; filename="documentos-xml.zip"'},
+    )
+
+
+def _danfe_doc(company_id: str, document_type: str, document_key: str, user: dict) -> dict:
+    _acesso_empresa(company_id, user, get_supabase_admin())
+    return danfe_service.localizar_documento(company_id, document_type, document_key) or {}
+
+
+def _erro_danfe(exc: danfe_service.DanfeIndisponivel) -> HTTPException:
+    codigo = {
+        "nao_encontrado": 404,
+        "xml_ausente": 404,
+        "resumo": 409,
+        "nao_autorizado": 409,
+        "xml_invalido": 422,
+    }.get(exc.classe, 409)
+    return HTTPException(status_code=codigo, detail=str(exc))
+
+
+@router.get("/danfe/dados")
+def danfe_dados(
+    company_id: str = Query(..., min_length=1),
+    document_type: str = Query(..., min_length=1),
+    document_key: str = Query(..., min_length=1),
+    user: dict = Depends(get_current_user),
+) -> dict:
+    """Dados do cupom/DANFE lidos do XML armazenado, sem PDF persistido."""
+    _guard()
+    tipo = _normalizar_tipo(document_type)
+    if tipo not in danfe_service.TIPOS_CO_XML:
+        raise HTTPException(status_code=422, detail="DANFE indisponível para este tipo.")
+    chave = _normalizar_chave(document_key)
+    doc = _danfe_doc(company_id, tipo, chave, user)
+    try:
+        conteudo = danfe_service.carregar_xml(doc)
+        danfe_service.validar_autorizado(conteudo)
+        dados = danfe_service.dados_cupom(conteudo) if tipo == "nfce" else {
+            "modelo": "55",
+            "chave": chave,
+            "numero": str(doc.get("numero") or ""),
+            "serie": str(doc.get("serie") or ""),
+            "emitida_em": doc.get("emitida_em"),
+        }
+    except danfe_service.DanfeIndisponivel as exc:
+        raise _erro_danfe(exc) from exc
+    return {
+        "companyId": company_id,
+        "documentType": tipo,
+        "documentKey": chave,
+        "nivel": doc.get("documento_nivel") or "completo",
+        **dados,
+    }
+
+
+@router.get("/danfe/pdf")
+def danfe_pdf(
+    company_id: str = Query(..., min_length=1),
+    document_type: str = Query(..., min_length=1),
+    document_key: str = Query(..., min_length=1),
+    download: bool = Query(default=False),
+    user: dict = Depends(get_current_user),
+) -> Response:
+    """Gera o PDF sob demanda a partir do XML autorizado. Nunca grava o PDF."""
+    _guard()
+    tipo = _normalizar_tipo(document_type)
+    if tipo not in danfe_service.TIPOS_CO_XML:
+        raise HTTPException(status_code=422, detail="DANFE indisponível para este tipo.")
+    chave = _normalizar_chave(document_key)
+    doc = _danfe_doc(company_id, tipo, chave, user)
+    try:
+        conteudo = danfe_service.carregar_xml(doc)
+        pdf = danfe_service.gerar_pdf(conteudo, "65" if tipo == "nfce" else "55")
+    except danfe_service.DanfeIndisponivel as exc:
+        raise _erro_danfe(exc) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail="Não foi possível gerar o DANFE.") from exc
+    disposicao = "attachment" if download else "inline"
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'{disposicao}; filename="DANFE-{chave}.pdf"'},
+    )
+
+
+@router.post("/danfe/zip")
+def danfe_zip(payload: dict, user: dict = Depends(get_current_user)) -> Response:
+    """ZIP de PDFs gerados sob demanda; limite de 50 por lote."""
+    _guard()
+    client = get_supabase_admin()
+    company_id = str(payload.get("company_id", "")).strip()
+    if not company_id:
+        raise HTTPException(status_code=422, detail="Empresa não informada.")
+    _acesso_empresa(company_id, user, client)
+    itens = _normalizar_items(payload)
+    if len(itens) > danfe_service.LIMITE_LOTE:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Selecione no máximo {danfe_service.LIMITE_LOTE} documentos por lote de DANFE.",
+        )
+
+    buf = io.BytesIO()
+    faltando: list[str] = []
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for item in itens:
+            tipo = item["document_type"]
+            chave = item["document_key"]
+            if tipo not in danfe_service.TIPOS_CO_XML:
+                faltando.append(f"{tipo}:{chave} (tipo sem DANFE)")
+                continue
+            doc = danfe_service.localizar_documento(company_id, tipo, chave) or {}
+            try:
+                conteudo = danfe_service.carregar_xml(doc)
+                pdf = danfe_service.gerar_pdf(conteudo, "65" if tipo == "nfce" else "55")
+                zf.writestr(f"DANFE-{tipo}-{chave}.pdf", pdf)
+            except danfe_service.DanfeIndisponivel as exc:
+                faltando.append(f"{tipo}:{chave} ({exc.classe})")
+        if faltando:
+            zf.writestr("_nao_gerados.txt", "DANFE não gerado para:\n" + "\n".join(faltando))
+
+    buf.seek(0)
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="danfes.zip"'},
     )

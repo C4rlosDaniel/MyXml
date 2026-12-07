@@ -1,0 +1,254 @@
+﻿MYXML - FUNCIONALIDADES DO SISTEMA (estado atual)
+Atualizado em: 05/12/2026
+Versão de referência: pacote (a) das telas de consulta, publicado em producao no mesmo dia.
+
+=====================================================================
+0) CONDICOES GERAIS (configuracao, flags e limites)
+=====================================================================
+- Arquitetura: React/Vite (front), FastAPI (API), Supabase/Postgres + Storage (dados e XMLs).
+- Producao: https://myxml.myfly.store (front via Vercel; API via Render, auto-deploy da branch main).
+- Autenticacao: Supabase Auth. Sessao e permissões verificadas no back-end; isolamento por empresa.
+- Flag DOCUMENT_INDEX_ENABLED = DESLIGADA (default). Consequentemente:
+  . /documents/query responde 404 e o front usa o endpoint legado /documents;
+  . nao ha valor_total calculado no servidor;
+  . filtros que dependem do indice ficam desabilitados na interface;
+  . busca por campo (q_field) e enviada na URL/requisicao, mas nao filtra no servidor.
+- Flag MANIFESTACAO_ENABLED = DESLIGADA (default). Nao ha transmissao de eventos a SEFAZ.
+- Modulos adicionais (ex.: NFE_ENABLED / NFSE_ENABLED) dependem de configuracao e certificado A1 valido.
+- Escopo do produto: ONLY consulta / baixa / organizacao de documentos fiscais.
+  O sistema NAO emite, NAO cancela e NAO transmite notas fiscais.
+- base de dados observada em producao: NFC-e com 607 notas reais; NF-e recebida, NF-e emitida e NFS-e sem dados reais.
+
+=====================================================================
+1) ACESSO E SEGURANCA
+=====================================================================
+- Login com e-mail e senha (Supabase Auth).
+- Perfis de acesso: ADMIN e CONTADOR.
+- Licencas por usuario: pendente / ativo / bloqueado / expirado, com validade e gestao pelo administrador.
+- Admin pode criar usuarios e licencas pelo painel.
+- Admin pode definir limite de empresas com certificado digital por licenca (cota por conta/usuario).
+- Upload de certificado e bloqueado quando a cota e atingida (reupload da mesma empresa nao consome cota).
+- Isolamento por empresa: o usuario so acessa dados das empresas vinculadas (access.py no back-end).
+
+=====================================================================
+2) EMPRESAS E CERTIFICADO DIGITAL
+=====================================================================
+- Cadastro e gestao de empresas (CNPJ, razao social, nome de exibicao).
+- Upload de certificado digital A1 (.pfx) com validacao no servidor.
+- Certificado/senha armazenados de forma criptografada (cofre).
+- Consulta de status do certificado por empresa.
+- Seletor global de empresa no topo; todas as telas respeitam a empresa selecionada.
+
+=====================================================================
+3) DASHBOARD
+=====================================================================
+- Visao geral por empresa selecionada.
+- KPIs e indicadores calculados a partir das notas carregadas (atualmente NFC-e).
+- Atalhos de navegacao e Busca global (Ctrl+K ou /).
+
+=====================================================================
+4) BUSCA GLOBAL (/notas) — antigo Historico das Notas
+=====================================================================
+- Tela unica de busca entre os tipos de documento.
+- Tipos suportados: NFC-e, NF-e recebida, NF-e emitida e NFS-e.
+- Filtros: busca (chave/numero/emitente/destinatario), tipo, status, etiqueta, periodo, ordenacao.
+- Filtro de data: emissao ou data de importacao no sistema (padrao: emissao).
+- Paginacao 15/30/50 e filtros refletidos na URL.
+- Acao "Abrir tipo" leva a tela de consulta especifica do documento.
+- Ctrl+K abre a Busca global de qualquer tela.
+- Rota legada mantida; nao foi removida.
+
+=====================================================================
+5) TELAS DE CONSULTA POR TIPO (DocumentExplorer)
+=====================================================================
+Rotas: /documentos/nfe?aba=recebidas|emitidas, /documentos/nfce, /documentos/nfse.
+Componente unico (DocumentExplorer) configurado por tipo; nao ha barras copiadas.
+
+5.1) Cabecalho e navegacao
+- Breadcrumb: "Fiscal / NF-e / Recebidas|Emitidas", "Fiscal / NFC-e", "Fiscal / NFS-e". Nunca "Pagina".
+- Titulo: "NF-e (Nota Fiscal Eletrônica)", "NFC-e" ou "NFS-e".
+- "Ultima consulta completa DD/MM/AAAA HH:mm" (ou "nunca"), vinda de document_sync_state.
+- Botao primario "Consulta completa" leva as telas de execucao ja existentes.
+- Engrenagem de agendamento: visivel, desabilitada, com tooltip "Em breve".
+
+5.2) Painel cinza de busca
+- NF-e: abas em texto com sublinhado (Recebidas / Emitidas), refletidas na URL (?aba=), com deep link e voltar/avancar.
+- NFC-e e NFS-e: sem abas.
+- Seletor de campo: Conteudo / Nome-CNPJ / Chave de Acesso / Numero (rotulos NF-e: "Conteudo da NF-e", "Nome/CNPJ da Empresa", "Chave de Acesso", "Numero da NF-e").
+  Condicao: apenas "Conteudo" esta habilitado; os demais aparecem desabilitados com "Disponivel em breve" porque o servidor ainda nao filtra por q_field.
+- Input com lupa interna, largura flexivel.
+- Botao "Filtros" com contador: conta somente filtros do drawer. Periodo e busca NAO entram no contador.
+
+5.3) Faixa de periodo e total
+- "Periodo de emissao: Ultimos 90 dias" (padrao) com opcoes 30/60/90 dias, Tudo e Personalizado (De/Até so no Personalizado).
+- Periodo padrao NAO e filtro ativo: nao gera chip, nao conta no botao Filtros e nao dispara "Limpar filtros".
+- A direita: "Valor total das N notas: R$ X" somente quando o servidor fornece valor_total (consulta indexada ligada).
+  Com a flag desligada: exibe apenas "N notas", sem somar a pagina e sem exibir valor estimado.
+
+5.4) Chips e Limpar filtros
+- Chips removiveis aparecem somente quando ha filtro diferente do padrao.
+- Datas em DD/MM/AAAA (nunca ISO) e rotulos claros (Status, Serie, Origem, Valor, Etiqueta, Emissao, etc.).
+- "Limpar filtros" volta ao estado padrao e tambem aparece dentro do drawer.
+
+5.5) Drawer de filtros (lateral direito, Radix Dialog)
+- Filtros ativos: Status, Serie, Origem (campo de selecao por tipo), Valor de/ate e Etiquetadas com (multiselect).
+- Filtros preparados por configuracao de tipo, porem DESABILITADOS enquanto a consulta indexada nao esta ativa: Numero, Importadas no sistema de/ate, CFOPs, Finalidade, Eventos da Nota, Completas/Resumo.
+- Rodape fixo: "Limpar filtros" e "Aplicar".
+- Esc fecha e devolve o foco ao botao Filtros; clicar fora tambem fecha; Aplicar fecha e aplica.
+
+5.6) Tabela e acoes
+- Checkbox por linha e "Selecionar todas 0/N".
+- Coluna "Ver nota": botao que abre modal "Detalhes da nota" (nao navega para a propria lista).
+  Modal mostra: tipo, chave completa com botao copiar, numero/serie, emissao, valor, situacao, emitente/destinatario, origem, nivel Resumo/Completo e etiquetas.
+  Botoes: "Baixar XML" (habilitado quando xml_disponivel; senao tooltip "XML indisponivel (retencao ou resumo)") e "Visualizar DANFE" (habilitado para NFC-e, NF-e recebida e NF-e emitida com XML autorizado e nivel Completo; abre cupom/PDF gerado localmente, com Imprimir, Baixar PDF e Consulta oficial). Nota em Resumo ou sem XML por retencao de 100 dias: bloqueada com explicacao. Lote de DANFE em ZIP limitado a 50.
+- Colunas: Ver nota, Emissao (ordenavel por clique), Numero, Valor (ordenacao desabilitada enquanto nao ha suporte do servidor), Chave de acesso COMPLETA em fonte monoespacada com botao copiar (opcao "compacta" so se o usuario escolher), Status (selo colorido), Etiquetas (selos coloridos, "- " quando vazias e "+N" quando excedem 3), CNPJ/CPF emitente e destinatario formatados com nome em segunda linha menor. Coluna Tipo disponivel, desmarcada por padrao em tela de tipo unico.
+- Acao por linha: icone de etiqueta abre menu com marcar/desmarcar etiquetas da nota.
+- "Colunas": menu Radix DropdownMenu; preferencia salva no localStorage com chave versionada por usuario e tipo.
+- "Etiquetas": mostra as etiquetas criadas; sem etiquetas, exibe apenas "Gerenciar etiquetas". "Aplicar etiqueta" e "Remover etiqueta" aparecem somente apos selecionar uma etiqueta. Botao desabilitado sem selecao de notas, com tooltip.
+- "Baixar e compartilhar": menu Radix com XML (ZIP), Excel e DANFE (somente NF-e emitida). Acoes sem suporte ficam desabilitadas com tooltip.
+- "Relatórios" NAO aparece (nao ha acao real implementada). Menu "Manifestar" NAO aparece (flag desligada).
+- Itens por pagina 15/30/50 e paginacao no rodape da tabela.
+- Estados: vazio com orientacao para "Consulta completa"; carregamento com skeleton; erro com mensagem e botao "Tentar novamente".
+- Cabecalho da tabela fixo, rolagem horizontal apenas dentro da tabela, sem quebra em Status/Tipo.
+- Responsivo em 1366 / 1024 / 390 px, temas claro e escuro, mantendo o design-system atual.
+
+=====================================================================
+6) ETIQUETAS (por empresa)
+=====================================================================
+- CRUD: criar, renomear, trocar cor (paleta fixa) e excluir.
+- Nome unico por empresa, sem diferenciar maiusculas/minusculas; duplicidade gera mensagem clara.
+- Aplicar/remover por nota (individual) e em lote.
+- Vinculo por empresa + tipo de documento + chave/identificador.
+- Filtro por etiqueta no drawer, com chip e parametro tag_ids na URL (aceita o legado tag).
+- Exclusao de etiqueta remove vinculos, sem apagar notas.
+- Auditoria de vincular/desvincular (quem e quando).
+
+=====================================================================
+7) DOWNLOAD / CONSULTA NFC-e (SEFAZ-SP)
+=====================================================================
+- Consulta e download de NFC-e por periodo/empresa.
+- Execucao com progresso, log e status; retomada de jobs interrompidos.
+- Exportacao de XMLs (ZIP) e Excel do periodo baixado.
+- Armazenamento dos XMLs no Storage e metadados no banco.
+- Somente consulta/download (sem emissao/cancelamento).
+
+=====================================================================
+8) NF-e RECEBIDA (AMBIENTE NACIONAL)
+=====================================================================
+- Consulta de NF-e recebida por NSU (Distribuicao DFe).
+- Falha no consChNFe NAO interrompe o lote: salva resumo, avanca o NSU e segue.
+- Quando o XML completo chega, o documento e promovido de Resumo para Completo (nunca rebaixado).
+- Listagem de notas recebidas e download do XML quando disponivel.
+- Execucao com acompanhamento de status/progresso.
+
+=====================================================================
+9) NF-e EMITIDA (CONSULTA POR CHAVE)
+=====================================================================
+- Consulta de NF-e emitida por chaves (texto/importacao).
+- Listagem das notas consultadas e download do XML.
+- Visualizar DANFE (PDF inline) e baixar DANFE (PDF), ambos sob demanda.
+- Conferencia local da nota (sem chamada externa): chave/DV, Id da NF-e, XML bem-formado, protocolo/cStat, CNPJ emitente x empresa, totais basicos.
+- Botoes com feedback de carregamento/erro.
+
+=====================================================================
+10) NFS-e
+=====================================================================
+- Consulta/download de NFS-e (conforme configuracao/credenciamento).
+- Listagem e download de XML quando disponivel.
+
+=====================================================================
+11) HISTORICO DE ACOES
+=====================================================================
+- Registro de execucoes (consultas/downloads/jobs) por empresa.
+- Exibe status, periodo, quantidades e informacoes da execucao.
+
+=====================================================================
+12) DANFE (NF-e emitida)
+=====================================================================
+- Geracao local a partir do XML autorizado armazenado.
+- Nao depende de servico externo pago e nao salva PDF no banco/storage.
+- Bloqueia geracao quando o XML nao existe ou nao esta autorizado.
+
+=====================================================================
+13) ARMAZENAMENTO E RETENCAO
+=====================================================================
+- Metadados das notas no banco para historico/consulta.
+- XMLs mantidos no Storage para download/abertura.
+- Política de limpeza automatica por retencao (padrao por norma, fallback 100 dias), preservando metadados.
+- PDF de DANFE nao e armazenado.
+
+=====================================================================
+14) INDICE DOCUMENTAL E CONSULTA UNIFICADA (base tecnica)
+=====================================================================
+- Tabela document_index (Postgres/Supabase) consolida metadados de NFC-e, NF-e recebida, NF-e emitida e NFS-e.
+- Identidade logica: (company_id, document_type, document_key). Triggers + backfill aplicados.
+- Regras: documento_nivel nunca rebaixa; enriquecimento preservado; situacao nula quando desconhecida.
+- document_sync_state guarda ultima consulta completa/status por empresa/tipo; NSU/max_nsu permanecem nas tabelas de sync.
+- Endpoints: GET /documents/query (flag desligada), GET /documents/sync-state, POST /documents/export/xlsx.
+- Rotas legadas /documents permanecem intactas e sao usadas enquanto a flag estiver desligada.
+
+=====================================================================
+=====================================================================
+15) AGENDAMENTO E AUTOMACAO (base implementada, FLAGS DESLIGADAS)
+=====================================================================
+- Tabelas document_sync_schedules e document_sync_jobs (migration 0023).
+- API /sync/schedules, /sync/jobs, /sync/schedules/group, /sync/schedules/bulk, /sync/config.
+- Modal "Agendamento de Consultas Diárias" (engrenagem no DocumentExplorer), conforme especificação:
+  título/texto/caixa explicativa (Consulta Completa recomendada / Consulta Resumo), campo "Operação *",
+  botão "Agendar para todas as Empresas do Certificado"; sem horário/escopo/interruptor de Ciência.
+  Modo edição: "Atualizar agendamento" e link discreto "Cancelar agendamento".
+- Escopo: empresas do mesmo certificado A1 (fingerprint SHA-256 no upload; backfill por script server-side).
+- Horário automático escalonado pelo sistema; throttle SEFAZ por CNPJ (camada única) em código.
+- Worker/consumidor da fila implementado (nfe_recebida); execução quando AUTO_SYNC_ENABLED=true (env ou Configurações no sistema).
+- API inicia thread do worker no startup (poll ~60s), sem processo separado.
+- Configurações (admin): toggles para ativar throttle e busca automática no sistema (system_settings).
+- Flags padrão/desligadas em produção: SEFAZ_THROTTLE_ENABLED=false, AUTO_SYNC_ENABLED=false.
+
+=====================================================================
+16) THROTTLE SEFAZ (implementado, DESLIGADO por padrão)
+=====================================================================
+- Migration 0025: tabela sefaz_throttle_state (por company_id + tipo) + fingerprint_sha256 em certificados + pause_reason.
+- Regras: 137/ultNSU==maxNSU aguardam intervalo mínimo (60 min + margem); 656 bloqueia com backoff/jitter; pausa após repetições.
+- Integrado em /nfe/downloads e runner NF-e recebida; GET /nfe/throttle para UI.
+- Botão manual mostra "Próxima consulta liberada às HH:MM" quando bloqueado (sem override).
+
+=====================================================================
+17) MANIFESTACAO DO DESTINATARIO (preparada, DESLIGADA)
+=====================================================================
+- Tabela document_manifest_events (migration 0024) para auditoria local.
+- Colunas reservadas em document_index: situacao/prazo/atualizada_em/origem de manifestacao.
+- Flag MANIFESTACAO_ENABLED = false: sem transmissao SEFAZ e sem Ciência automática.
+- Com flag desligada, Consulta Completa de NF-e recebida não envia Ciência; notas podem ficar como Resumo quando XML não vier.
+- Evento 210210 (Ciência) previsto; 210200/210220/210240 fora de escopo.
+
+=====================================================================
+18) SEGURANCA / BANCO (atualizado)
+=====================================================================
+- Migration 0026 aplicada: DT-003 corrigido (grants excessivos removidos de anon/authenticated nas tabelas sped_*; authenticated apenas SELECT; service_role CRUD).
+- Migration 0027 aplicada: system_settings para automação autorizável pela UI (admin).
+- RLS ativa nas tabelas novas (document_index, sync_state, schedules/jobs, manifest_events, sefaz_throttle_state).
+- API usa service_role; filtros por company_id nos endpoints.
+- Não ler/expor tokens/certificados/senhas. Token local DT-005 deve ser rotacionado/removido.
+
+=====================================================================
+19) ESTADO DE VALIDACAO E PUBLICACAO
+=====================================================================
+- Web: typecheck e Vitest aprovados (19 testes). API: testes de throttle/worker aprovados (11); suíte ampla com 1 falha pré-existente conhecida (nfe_runner).
+- Reconciliação prod (read-only): notes=607 = document_index_nfce=607; demais tipos 0.
+- Deploys: 8d88754, fef343e, 9cad2c6, 695207a, 7078bbf publicados (Vercel prod + Render live em main).
+- Migrations aplicadas em prod: 0025, 0026 e 0027 (aditivas/segurança; automação pode ser ligada pelo admin no sistema).
+- Flags em produção: DOCUMENT_INDEX_ENABLED=false, SEFAZ_THROTTLE_ENABLED=false, AUTO_SYNC_ENABLED=false, MANIFESTACAO_ENABLED=false.
+
+=====================================================================
+20) NAO IMPLEMENTADO / DEPENDE DE LIBERACAO
+=====================================================================
+- Ativação de DOCUMENT_INDEX_ENABLED (requer paridade funcional completa).
+- Automação ativa para NF-e recebida já pode ser ligada pelo admin em Configurações (worker roda na API). Homologação recomendada.
+- Transmissão 210210 (Ciência) — requer MANIFESTACAO_ENABLED + consentimento + homologação.
+- Backfill de fingerprint de certificados existentes (rodar script no ambiente com CERT_VAULT_SECRET).
+- Visão central Configurações > Agendamentos e Histórico de Ações.
+- /notas migrado para barra/DocumentExplorer único; ⌘K com resultados de documentos.
+- q_field/valor_total/ordenação por Valor ativos no front dependem de DOCUMENT_INDEX_ENABLED.
+- Papel_cnpj, eventos_tipos completos, Excel server-side genérico completo.
+- Emissao, cancelamento e transmissao de documentos — fora do escopo.
+

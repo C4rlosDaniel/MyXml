@@ -246,7 +246,7 @@ describe('DocumentExplorer — pacote (a)', () => {
     expect(screen.getByTestId('url').textContent).not.toContain('&tag=')
   })
 
-  it('DANFE habilitado para NF-e emitida e desabilitado para outros tipos', async () => {
+  it('DANFE habilitado para notas com XML autorizado', async () => {
     const emitida = { ...doc('2000', 300), documentType: 'nfe_emitida' as const }
     listMock.mockResolvedValue({ items: [emitida], total: 1, page: 1, pageSize: 15, valorTotal: null, source: 'legacy' })
     render(
@@ -257,11 +257,10 @@ describe('DocumentExplorer — pacote (a)', () => {
     await screen.findAllByText('2000 / 1')
     await userEvent.click(screen.getAllByRole('button', { name: 'Ver nota 2000' })[0])
     const dialog = await screen.findByRole('dialog', { name: /Detalhes da nota/i })
-    const danfe = within(dialog).getByRole('button', { name: /DANFE/i })
+    const danfe = within(dialog).getByRole('button', { name: /Visualizar DANFE/i })
     expect(danfe).toBeEnabled()
     await userEvent.click(danfe)
-    await waitFor(() => expect(getDanfeUrlMock).toHaveBeenCalledWith('2000'))
-    expect(await screen.findByTitle('DANFE')).toBeInTheDocument()
+    expect(await screen.findByText('DANFE NF-e')).toBeInTheDocument()
   })
 
   it('sem etiquetas criadas, o menu mostra apenas Gerenciar etiquetas', async () => {

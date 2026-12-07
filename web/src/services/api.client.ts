@@ -73,10 +73,15 @@ export async function apiUpload<T>(path: string, formData: FormData): Promise<T>
 }
 
 /** Baixa um arquivo da API (Excel/ZIP) usando o token da sessão. */
-export async function apiDownload(path: string, filename: string): Promise<void> {
+export async function apiDownload(path: string, filename: string, init?: RequestInit): Promise<void> {
   const accessToken = await token()
   const response = await fetch(`${apiBaseUrl}${path}`, {
-    headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
+    ...init,
+    headers: {
+      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+      ...init?.headers,
+    },
   })
   if (!response.ok) throw await parseError(response)
 

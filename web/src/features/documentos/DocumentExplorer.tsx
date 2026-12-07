@@ -22,6 +22,7 @@ import { useCompany } from '@/features/empresas/CompanyProvider'
 import { documentsService, type DocumentItem, type DocumentsFilters, type DocumentsResponse } from '@/services/documents.service'
 import { nfeEmitidasService } from '@/services/nfeEmitidas.service'
 import { nfeService, type NfeThrottleState } from '@/services/nfe.service'
+import { danfeService, type DanfeTipo } from '@/services/danfe.service'
 import { tagsService, type DocumentType, type Tag } from '@/services/tags.service'
 import {
   COLUMN_LABELS,
@@ -30,6 +31,7 @@ import {
   type DrawerFieldKey,
   type FieldKey,
 } from './documentConfig'
+import { DanfeViewer } from './DanfeViewer'
 
 export interface DocumentTab {
   key: string
@@ -134,11 +136,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   const [throttle, setThrottle] = useState<NfeThrottleState | null>(null)
   const [selected, setSelected] = useState<Record<string, boolean>>({})
   const [detailItem, setDetailItem] = useState<DocumentItem | null>(null)
-  const [danfePreview, setDanfePreview] = useState<{ url: string; noteId: string } | null>(null)
-
-  useEffect(() => () => {
-    if (danfePreview) URL.revokeObjectURL(danfePreview.url)
-  }, [danfePreview])
+  const [danfeViewer, setDanfeViewer] = useState<{ documentType: DanfeTipo; documentKey: string } | null>(null)
 
   useEffect(() => {
     if (!selectedCompanyId || !types.includes('nfe_recebida')) {
@@ -348,13 +346,9 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
     }
   }
 
-  async function previewDanfe(noteId: string) {
-    try {
-      const { url } = await nfeEmitidasService.getDanfeBlobUrl(noteId)
-      setDanfePreview({ url, noteId })
-    } catch (e: unknown) {
-      toast.error('Falha ao abrir DANFE', e instanceof Error ? e.message : 'Tente novamente.')
-    }
+  function abrirDanfe(item: DocumentItem) {
+    if (!['nfce', 'nfe_recebida', 'nfe_emitida'].includes(item.documentType)) return
+    setDanfeViewer({ documentType: item.documentType as DanfeTipo, documentKey: item.chave })
   }
 
   async function exportXlsx() {
@@ -1004,15 +998,18 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
                     <FileText className="mr-2 inline h-4 w-4" />Excel
                   </DropdownMenu.Item>
                   <DropdownMenu.Item
-                    disabled={!canExport || !selectedItems.every((i) => i.documentType === 'nfe_emitida')}
-                    title={selectedItems.every((i) => i.documentType === 'nfe_emitida') ? 'Abrir DANFE da primeira selecionada' : 'DANFE disponível apenas para NF-e emitida'}
+                    disabled={!canExport || selectedItems.length === 0 || !selectedItems.every((i) => ['nfce', 'nfe_recebida', 'nfe_emitida'].includes(i.documentType) && i.xmlDisponivel && i.documentoNivel !== 'resumo')}
+                    title="DANFE disponível para notas com XML autorizado (máx. 50 por lote)"
                     onSelect={() => {
-                      const first = selectedItems.find((i) => i.documentType === 'nfe_emitida')
-                      if (!first) return
-                      void previewDanfe(first.id)
+                      const itens = selectedItems.filter((i) => ['nfce', 'nfe_recebida', 'nfe_emitida'].includes(i.documentType))
+                      if (!selectedCompanyId || itens.length === 0) return
+                      void danfeService.downloadZip(selectedCompanyId, itens.map((i) => ({
+                        documentType: i.documentType as DanfeTipo,
+                        documentKey: i.chave,
+                      }))).catch((e: unknown) => toast.error('Falha ao gerar DANFEs', e instanceof Error ? e.message : undefined))
                     }}
                     className="cursor-pointer rounded-sm px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-hover disabled:text-[var(--ink-muted)]">
-                    DANFE
+                    DANFE (ZIP de PDFs)
                   </DropdownMenu.Item>
                 </DropdownMenu.Content>
               </DropdownMenu.Portal>
@@ -1125,11 +1122,13 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
                 <Download className="mr-2 h-4 w-4" />Baixar XML
               </Button>
               <Button variant="secondary"
-                disabled={!cfg.danfeAvailable || detailItem.documentType !== 'nfe_emitida' || !detailItem.xmlDisponivel}
-                title={cfg.danfeAvailable && detailItem.documentType === 'nfe_emitida'
-                  ? 'Abrir DANFE (requer XML autorizado)'
-                  : 'DANFE disponível apenas para NF-e emitida com XML'}
-                onClick={() => void previewDanfe(detailItem.id)}>
+                disabled={!detailItem.xmlDisponivel || !['nfce', 'nfe_recebida', 'nfe_emitida'].includes(detailItem.documentType) || detailItem.documentoNivel === 'resumo'}
+                title={detailItem.documentoNivel === 'resumo'
+                  ? 'DANFE indisponível: nota em resumo, sem XML completo'
+                  : !detailItem.xmlDisponivel
+                    ? 'DANFE indisponível: XML não armazenado (retenção de 100 dias)'
+                    : 'Abrir DANFE (requer XML autorizado)'}
+                onClick={() => abrirDanfe(detailItem)}>
                 <FileText className="mr-2 h-4 w-4" />Visualizar DANFE
               </Button>
             </div>
@@ -1180,25 +1179,14 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
         </div>
       </Modal>
 
-      <Modal open={danfePreview !== null} onOpenChange={(open) => { if (!open) setDanfePreview(null) }}
-        title="DANFE — NF-e emitida" description="Visualização do PDF gerado a partir do XML autorizado armazenado."
-        size="lg">
-        {danfePreview && (
-          <div className="space-y-3">
-            <iframe src={danfePreview.url} title="DANFE" className="h-[65vh] w-full border-0 bg-white" />
-            <div className="flex justify-end gap-2 border-t pt-3">
-              <Button variant="secondary" onClick={() => setDanfePreview(null)}>Fechar</Button>
-              <Button onClick={() => {
-                void nfeEmitidasService.downloadDanfe(danfePreview.noteId)
-                  .then(() => toast.success('DANFE baixado'))
-                  .catch((e: unknown) => toast.error('Falha ao baixar DANFE', e instanceof Error ? e.message : ''))
-              }}>
-                <Download className="mr-2 h-4 w-4" />Baixar PDF
-              </Button>
-            </div>
-          </div>
-        )}
-      </Modal>
+      {danfeViewer && (
+        <DanfeViewer
+          open={danfeViewer !== null}
+          onOpenChange={(open) => { if (!open) setDanfeViewer(null) }}
+          documentType={danfeViewer.documentType}
+          documentKey={danfeViewer.documentKey}
+        />
+      )}
     </Dialog.Root>
   )
 }
