@@ -48,6 +48,8 @@ function mapTag(row: Row): Tag {
     companyId: '',
     name: String(row.name ?? ''),
     color: row.color ? String(row.color) : null,
+    status: row.status === 'inativa' ? 'inativa' : 'ativa',
+    usageCount: Number(row.usage_count ?? 0),
     createdAt: '',
   }
 }
@@ -85,6 +87,7 @@ export interface DocumentsFilters {
   types?: DocumentType[]
   tagIds?: string[]
   tagMode?: 'any' | 'all'
+  untagged?: boolean
   issueFrom?: string
   issueTo?: string
   status?: string
@@ -119,8 +122,9 @@ export const documentsService = {
     const params = new URLSearchParams()
     params.set('company_id', filters.companyId)
     for (const t of filters.types ?? []) params.append('type', t)
-    for (const t of filters.tagIds ?? []) params.append('tag', t)
+    for (const t of filters.tagIds ?? []) params.append('tag_ids', t)
     if (filters.tagMode) params.set('tag_mode', filters.tagMode)
+    if (filters.untagged) params.set('untagged', 'true')
     if (filters.issueFrom) params.set('issue_from', filters.issueFrom)
     if (filters.issueTo) params.set('issue_to', filters.issueTo)
     if (filters.status) params.set('status', filters.status)
@@ -168,8 +172,9 @@ export const documentsService = {
     const params = new URLSearchParams()
     params.set('company_id', filters.companyId)
     for (const t of filters.types ?? []) params.append('type', t)
-    for (const t of filters.tagIds ?? []) params.append('tag', t)
+    for (const t of filters.tagIds ?? []) params.append('tag_ids', t)
     if (filters.tagMode) params.set('tag_mode', filters.tagMode)
+    if (filters.untagged) params.set('untagged', 'true')
     if (filters.issueFrom) params.set('issue_from', filters.issueFrom)
     if (filters.issueTo) params.set('issue_to', filters.issueTo)
     if (filters.status) params.set('status', filters.status)

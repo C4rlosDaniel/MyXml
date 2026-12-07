@@ -10,7 +10,7 @@
 ## Produção (estado atual)
 - Front: https://myxml.myfly.store (Vercel, projeto `myfly`, branch `main`, deploy `dpl_4zknEC265jMA1wnJJb8jH48aMeWA` READY).
 - Backend: Render web service `myxml-api` (srv-dc85ni68bjmc73cgotug), auto-deploy por push em `main`, deploy live `dep-dcb08mks728c739h7hkg`.
-- Banco: Supabase projeto MyXml (sa-east-1, ref `ecauinnvvhkxavlgnwvl`). Migrations aplicadas até 0027 (`system_settings`).
+- Banco: Supabase projeto MyXml (sa-east-1, ref `ecauinnvvhkxavlgnwvl`). Migrations aplicadas até 0027 (`system_settings`); `0028` e `0029_tags_pro.sql` criadas localmente, **sem deploy** (ver `docs/TAGS_IMPLEMENTATION.md`).
 - Commit atual em produção: `5287d6a` (DANFE abre por cima do modal de detalhes).
 - Dados reais: `document_index` com 705 documentos, todos `nfce`, 705 com XML, 0 em Resumo. NF-e recebida/emitida e NFS-e sem documentos no índice.
 
@@ -51,7 +51,7 @@
 ## Front (web)
 - Páginas: `/documentos/nfe` (abas Recebidas/Emitidas), `/documentos/nfce`, `/documentos/nfse`, `/notas` (Busca global), `/nfe`, `/nfe/emitidas`, `/configuracoes`, `/historico`, `/sped`, `/empresas`.
 - Componente principal: `web/src/features/documentos/DocumentExplorer.tsx` (busca, filtros, drawer, chips, tags, Ver nota, colunas, export) — busca automática removida das consultas, centralizada em Configurações.
-- `DanfeViewer.tsx`: cupom web por tipo, Imprimir, Baixar PDF, Consulta oficial (`urlChave` do XML), contingência; abre por cima do modal de detalhes (`z-[60]`).
+- `DanfeViewer.tsx`: cupom web por tipo, Baixar PDF, Consulta oficial (`urlChave` do XML), contingência; abre por cima do modal de detalhes (`z-[60]`).
 - Busca automática: **somente em Configurações**; aceite dos termos uma vez (`myxml-automation-accepted`), múltipla escolha de certificados, desativação granular via `/sync/authorized-certificates`, mensagem `BUSCA AUTOMATICA ATIVADA`.
 - Login: e-mail/senha + empresa selecionada no topo. Sem login por certificado.
 - Topo: sininho de notificações e badge "Produção" removidos.

@@ -10,17 +10,21 @@ from typing import Any
 import io, zipfile
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 
 from app.config import settings
 from app.security import get_current_user
-from app.services import danfe_service
+from app.services import danfe_service, tag_service
 from app.services.access import allowed_company_ids
+from app.services.document_refs import (
+    TIPOS_VALIDOS,
+    normalizar_chave as _normalizar_chave,
+    normalizar_tipo as _normalizar_tipo,
+)
 from app.services.supabase_client import get_supabase_admin, maybe_data
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
-TIPOS_VALIDOS = {"nfce", "nfe_recebida", "nfe_emitida", "nfse"}
 CHAVE_RE = re.compile(r"\d{44}")
 
 
@@ -35,26 +39,41 @@ def _acesso_empresa(company_id: str, user: dict, client) -> None:
         raise HTTPException(status_code=403, detail="Sem acesso a esta empresa.")
 
 
-def _normalizar_tipo(valor: object) -> str:
-    tipo = str(valor or "").strip().lower()
-    if tipo not in TIPOS_VALIDOS:
-        raise HTTPException(status_code=422, detail="Tipo de documento inválido.")
-    return tipo
+def _normalizar_tag_mode(valor: object) -> str:
+    """Legacy any/all + novo and/or (E/OU na UI)."""
+    modo = str(valor if isinstance(valor, str) else "any").strip().lower()
+    if modo in {"and", "all", "todos"}:
+        return "all"
+    if modo in {"or", "any", "qualquer"}:
+        return "any"
+    raise HTTPException(status_code=422, detail="Modo de etiqueta inválido.")
 
 
-def _normalizar_chave(valor: object) -> str:
-    bruto = str(valor or "").strip()
-    if not bruto:
-        raise HTTPException(status_code=422, detail="Chave do documento não informada.")
-    # NF-e/NFC-e: normaliza para 44 dígitos quando existir.
-    somente_digitos = re.sub(r"\D", "", bruto)
-    if len(somente_digitos) == 44:
-        return somente_digitos
-    # NFS-e/outros: mantém identificador textual limpo.
-    chave = re.sub(r"\s+", "", bruto)
-    if len(chave) > 120:
-        raise HTTPException(status_code=422, detail="Identificador do documento inválido.")
-    return chave
+def _normalizar_lista_tag_ids(*listas: object) -> list[str]:
+    ids: list[str] = []
+    vistos: set[str] = set()
+    for lista in listas:
+        if not isinstance(lista, (list, tuple)):
+            continue
+        for valor in lista:
+            for item in str(valor).split(","):
+                tag_id = item.strip()
+                if tag_id and tag_id not in vistos:
+                    vistos.add(tag_id)
+                    ids.append(tag_id)
+    return ids
+
+
+def _chaves_etiquetadas(client, company_id: str) -> set[tuple[str, str]]:
+    linhas = (
+        client.from_("document_tags")
+        .select("document_type, document_key")
+        .eq("company_id", company_id)
+        .execute()
+        .data
+        or []
+    )
+    return {(str(r.get("document_type")), str(r.get("document_key"))) for r in linhas}
 
 
 def _normalizar_tag_ids(valor: object) -> list[str]:
@@ -254,6 +273,72 @@ def listar_etiquetas_do_documento(
     return {"items": itens}
 
 
+@router.post("/tags/apply")
+def aplicar_tags_em_lote(payload: dict, user: dict = Depends(get_current_user)):
+    """Endpoint único para aplicar/remover etiquetas em lote.
+
+    Idempotente e atômico (RPC `apply_document_tags`). Quando o pedido vem por
+    filtro — "selecionar todas as N" — ou passa de 100 documentos, vira job
+    assíncrono (202) e o filtro é resolvido no backend, sem enviar N ids.
+    """
+    _guard()
+    client = get_supabase_admin()
+    company_id = str(payload.get("company_id", "")).strip()
+    if not company_id:
+        raise HTTPException(status_code=422, detail="Empresa não informada.")
+    _acesso_empresa(company_id, user, client)
+
+    def _ids(campo: str) -> list[str]:
+        valor = payload.get(campo) or []
+        if not isinstance(valor, list):
+            raise HTTPException(status_code=422, detail=f"{campo} deve ser uma lista.")
+        return [str(v).strip() for v in valor if str(v).strip()]
+
+    add = list(dict.fromkeys(_ids("tagIdsToAdd") or _ids("tag_ids_to_add")))
+    remove = list(dict.fromkeys(_ids("tagIdsToRemove") or _ids("tag_ids_to_remove")))
+    if not add and not remove:
+        raise HTTPException(status_code=422, detail="Informe ao menos uma etiqueta para aplicar ou remover.")
+
+    tag_service.validar_tags(client, company_id, add, exigir_ativas=True)
+    tag_service.validar_tags(client, company_id, remove, exigir_ativas=False)
+
+    refs = tag_service.normalizar_refs(payload.get("documentIds") or payload.get("items") or [])
+    exclude_refs = tag_service.normalizar_refs(payload.get("excludeIds") or [])
+    filtro = payload.get("filter") if isinstance(payload.get("filter"), dict) else None
+    total = int(payload.get("total") or len(refs))
+
+    if filtro is not None or len(refs) > tag_service.LIMITE_SYNC:
+        job = tag_service.criar_job(
+            client,
+            company_id,
+            user.get("id"),
+            add=add,
+            remove=remove,
+            refs=refs,
+            filtro=filtro,
+            exclude_refs=exclude_refs,
+            total=total,
+        )
+        return JSONResponse(
+            status_code=202,
+            content={
+                "message": "Operação em lote iniciada.",
+                "jobId": str(job.get("id") or ""),
+                "total": total,
+                "async": True,
+            },
+        )
+
+    resultado = tag_service.mutar_tags(client, company_id, refs, add, remove, user.get("id"))
+    return {
+        "message": "Etiquetas atualizadas.",
+        "added": resultado["added"],
+        "removed": resultado["removed"],
+        "affected": resultado["affected"],
+        "async": False,
+    }
+
+
 def _parse_date(valor: str | None, *, fim: bool = False) -> datetime | None:
     if not valor:
         return None
@@ -407,7 +492,9 @@ def listar_documentos(
     company_id: str = Query(..., min_length=1),
     type: list[str] = Query(default=[]),
     tag: list[str] = Query(default=[]),
+    tag_ids: list[str] = Query(default=[]),
     tag_mode: str = Query(default="any"),
+    untagged: bool = Query(default=False),
     issue_from: str | None = Query(default=None),
     issue_to: str | None = Query(default=None),
     status: str | None = Query(default=None),
@@ -425,12 +512,21 @@ def listar_documentos(
     _guard()
     client = get_supabase_admin()
     _acesso_empresa(company_id, user, client)
+    untagged = untagged is True
+    # Chamadas diretas (testes) recebem objetos Query como default; normalize.
+    issue_from = issue_from if isinstance(issue_from, str) else None
+    issue_to = issue_to if isinstance(issue_to, str) else None
+    status = status if isinstance(status, str) else None
+    q = q if isinstance(q, str) else None
+    serie = serie if isinstance(serie, str) else None
+    origem = origem if isinstance(origem, str) else None
+    sort = sort if isinstance(sort, str) else 'issue_desc'
+    page = page if isinstance(page, int) else 1
+    page_size = page_size if isinstance(page_size, int) else 15
 
     tipos = [_normalizar_tipo(t) for t in (type or [])] or ["nfce", "nfe_recebida", "nfe_emitida", "nfse"]
-    tag_mode = (tag_mode or "any").lower()
-    if tag_mode not in {"any", "all"}:
-        raise HTTPException(status_code=422, detail="Modo de etiqueta inválido.")
-    tag_ids = [str(t).strip() for t in (tag or []) if str(t).strip()]
+    tag_mode = _normalizar_tag_mode(tag_mode)
+    ids_filtro = _normalizar_lista_tag_ids(tag, tag_ids)
     dt_from = _parse_date(issue_from, fim=False)
     dt_to = _parse_date(issue_to, fim=True)
     status_norm = str(status).strip().lower() if status else None
@@ -438,12 +534,12 @@ def listar_documentos(
     date_field_norm = 'created_at' if str(date_field).strip().lower() == 'created_at' else 'emitida_em'
 
     tag_match: dict[tuple[str, str], set[str]] | None = None
-    if tag_ids:
+    if ids_filtro:
         tag_rows = (
             client.from_("document_tags")
             .select("document_type, document_key, tag_id")
             .eq("company_id", company_id)
-            .in_("tag_id", tag_ids)
+            .in_("tag_id", ids_filtro)
             .execute()
             .data or []
         )
@@ -452,8 +548,10 @@ def listar_documentos(
             key = (str(row.get("document_type")), str(row.get("document_key")))
             tag_match.setdefault(key, set()).add(str(row.get("tag_id")))
         if tag_mode == "all":
-            wanted = set(tag_ids)
+            wanted = set(ids_filtro)
             tag_match = {k: v for k, v in tag_match.items() if wanted.issubset(v)}
+
+    chaves_etiquetadas = _chaves_etiquetadas(client, company_id) if untagged else set()
 
     items: list[dict] = []
     if "nfe_emitida" in tipos:
@@ -469,8 +567,12 @@ def listar_documentos(
         for row in _fetch_table(client, "nfse_notes", "id, company_id, nsu, chave, numero, serie, emitida_em, valor, situacao, prestador_cnpj, tomador_cnpj, storage_path", company_id, dt_from, dt_to, status_norm, date_field_norm):
             items.append(_map_nfse(row))
 
-    if tag_match is not None:
-        items = [it for it in items if (it["document_type"], it["chave"]) in tag_match]
+    if tag_match is not None or untagged:
+        items = [
+            it for it in items
+            if (tag_match is None or (it["document_type"], it["chave"]) in tag_match)
+            and (not untagged or (it["document_type"], it["chave"]) not in chaves_etiquetadas)
+        ]
 
     if q_norm:
         items = [it for it in items if _match_q(it, q_norm)]
@@ -615,7 +717,9 @@ def listar_documentos_query(
     company_id: str = Query(..., min_length=1),
     type: list[str] = Query(default=[]),
     tag: list[str] = Query(default=[]),
+    tag_ids: list[str] = Query(default=[]),
     tag_mode: str = Query(default="any"),
+    untagged: bool = Query(default=False),
     issue_from: str | None = Query(default=None),
     issue_to: str | None = Query(default=None),
     status: str | None = Query(default=None),
@@ -637,27 +741,37 @@ def listar_documentos_query(
     _guard()
     client = get_supabase_admin()
     _acesso_empresa(company_id, user, client)
+    untagged = untagged is True
+    # Chamadas diretas (testes) recebem objetos Query como default; normalize.
+    issue_from = issue_from if isinstance(issue_from, str) else None
+    issue_to = issue_to if isinstance(issue_to, str) else None
+    status = status if isinstance(status, str) else None
+    q = q if isinstance(q, str) else None
+    serie = serie if isinstance(serie, str) else None
+    origem = origem if isinstance(origem, str) else None
+    sort = sort if isinstance(sort, str) else 'issue_desc'
+    page = page if isinstance(page, int) else 1
+    page_size = page_size if isinstance(page_size, int) else 15
 
     tipos = [_normalizar_tipo(t) for t in (type or [])] or ["nfce", "nfe_recebida", "nfe_emitida", "nfse"]
-    tag_mode = (tag_mode or "any").lower()
-    if tag_mode not in {"any", "all"}:
-        raise HTTPException(status_code=422, detail="Modo de etiqueta inválido.")
-    tag_ids = [str(t).strip() for t in (tag or []) if str(t).strip()]
+    tag_mode = _normalizar_tag_mode(tag_mode)
+    ids_filtro = _normalizar_lista_tag_ids(tag, tag_ids)
     dt_from = _parse_date(issue_from, fim=False)
     dt_to = _parse_date(issue_to, fim=True)
     status_norm = str(status).strip().lower() if status else None
     q_norm = str(q or "").strip()
-    q_field_norm = str(q_field or "conteudo").strip().lower()
+    q_field = q_field if isinstance(q_field, str) else 'conteudo'
+    q_field_norm = q_field.strip().lower() or 'conteudo'
     date_field_norm = "created_at" if str(date_field).strip().lower() == "created_at" else "emitida_em"
 
     # Filtro por tags (mesma lógica do endpoint legado)
     tag_match: dict[tuple[str, str], set[str]] | None = None
-    if tag_ids:
+    if ids_filtro:
         tag_rows = (
             client.from_("document_tags")
             .select("document_type, document_key, tag_id")
             .eq("company_id", company_id)
-            .in_("tag_id", tag_ids)
+            .in_("tag_id", ids_filtro)
             .execute()
             .data or []
         )
@@ -666,8 +780,10 @@ def listar_documentos_query(
             key = (str(row.get("document_type")), str(row.get("document_key")))
             tag_match.setdefault(key, set()).add(str(row.get("tag_id")))
         if tag_mode == "all":
-            wanted = set(tag_ids)
+            wanted = set(ids_filtro)
             tag_match = {k: v for k, v in tag_match.items() if wanted.issubset(v)}
+
+    chaves_etiquetadas = _chaves_etiquetadas(client, company_id) if untagged else set()
 
     # Se houver filtro por tags, precisamos restringir por chaves (conjunto).
     # Conservador: aplica filtro após consulta base (volume atual pequeno) mas mantendo company_id no DB.
@@ -681,7 +797,7 @@ def listar_documentos_query(
     qy = qy.order(col, desc=desc).order("id", desc=True)
 
     # Se não há tag filter, podemos paginar no banco.
-    if tag_match is None:
+    if tag_match is None and not untagged:
         start = (page - 1) * page_size
         end = start + page_size - 1
         resp = qy.range(start, end).execute()
@@ -723,7 +839,11 @@ def listar_documentos_query(
             if len(part) < chunk:
                 break
             off += chunk
-        filtered = [r for r in rows_all if (str(r.get("document_type")), str(r.get("document_key"))) in tag_match]
+        filtered = [
+            r for r in rows_all
+            if (tag_match is None or (str(r.get("document_type")), str(r.get("document_key"))) in tag_match)
+            and (not untagged or (str(r.get("document_type")), str(r.get("document_key"))) not in chaves_etiquetadas)
+        ]
         total = len(filtered)
         valor_total = 0.0
         for r in filtered:

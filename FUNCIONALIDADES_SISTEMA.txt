@@ -98,7 +98,7 @@ Componente unico (DocumentExplorer) configurado por tipo; nao ha barras copiadas
 - Checkbox por linha e "Selecionar todas 0/N".
 - Coluna "Ver nota": botao que abre modal "Detalhes da nota" (nao navega para a propria lista).
   Modal mostra: tipo, chave completa com botao copiar, numero/serie, emissao, valor, situacao, emitente/destinatario, origem, nivel Resumo/Completo e etiquetas.
-  Botoes: "Baixar XML" (habilitado quando xml_disponivel; senao tooltip "XML indisponivel (retencao ou resumo)") e "Visualizar DANFE" (habilitado para NFC-e, NF-e recebida e NF-e emitida com XML autorizado e nivel Completo; abre cupom/PDF gerado localmente, com Imprimir, Baixar PDF e Consulta oficial). Nota em Resumo ou sem XML por retencao de 100 dias: bloqueada com explicacao. Lote de DANFE em ZIP limitado a 50.
+  Botoes: "Baixar XML" (habilitado quando xml_disponivel; senao tooltip "XML indisponivel (retencao ou resumo)") e "Visualizar DANFE" (habilitado para NFC-e, NF-e recebida e NF-e emitida com XML autorizado e nivel Completo; abre cupom/PDF gerado localmente, com Baixar PDF e Consulta oficial). Nota em Resumo ou sem XML por retencao de 100 dias: bloqueada com explicacao. Lote de DANFE em ZIP limitado a 50.
 - Colunas: Ver nota, Emissao (ordenavel por clique), Numero, Valor (ordenacao desabilitada enquanto nao ha suporte do servidor), Chave de acesso COMPLETA em fonte monoespacada com botao copiar (opcao "compacta" so se o usuario escolher), Status (selo colorido), Etiquetas (selos coloridos, "- " quando vazias e "+N" quando excedem 3), CNPJ/CPF emitente e destinatario formatados com nome em segunda linha menor. Coluna Tipo disponivel, desmarcada por padrao em tela de tipo unico.
 - Acao por linha: icone de etiqueta abre menu com marcar/desmarcar etiquetas da nota.
 - "Colunas": menu Radix DropdownMenu; preferencia salva no localStorage com chave versionada por usuario e tipo.
@@ -167,7 +167,7 @@ Componente unico (DocumentExplorer) configurado por tipo; nao ha barras copiadas
 - Biblioteca brazilfiscalreport 1.5.0 (LGPL-3.0, ya instalada): Danfe (modelo 55) e Danfce (modelo 65, cupom de 80 mm).
 - Nao depende de servico externo pago e NAO salva PDF no banco nem no Storage.
 - QR Code e URL de consulta oficial vem de infNFeSupl/qrCode e urlChave do proprio XML; nao sao recalculados.
-- Visor unico DanfeViewer: cupom web, Imprimir (CSS 80 mm/A4), Baixar PDF, Abrir consulta oficial (noopener noreferrer), deep link por chave; abre por cima do modal de detalhes (z-60).
+- Visor unico DanfeViewer: cupom web, Baixar PDF, Abrir consulta oficial (noopener noreferrer), deep link por chave; abre por cima do modal de detalhes (z-60).
 - Contingencia (tpEmis=9): aviso/watermark DANFE EM CONTINGENCIA.
 - Resumo: bloqueado com "DANFE indisponivel: nota em resumo, sem XML completo"; sem Ciencia automatica.
 - XML removido pela retencao de 100 dias: bloqueado com mensagem clara.

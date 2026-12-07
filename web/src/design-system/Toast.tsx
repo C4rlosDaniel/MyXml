@@ -13,12 +13,18 @@ import { cn } from '@/lib/utils'
 
 type ToastKind = 'success' | 'error' | 'warning' | 'info'
 
+export interface ToastAction {
+  label: string
+  onClick: () => void
+}
+
 interface ToastItem {
   id: number
   kind: ToastKind
   title: string
   description?: string
   duration: number
+  actions?: ToastAction[]
 }
 
 interface ToastContextValue {
@@ -29,6 +35,8 @@ interface ToastContextValue {
     title: string
     description?: string
     duration?: number
+    /** Ações como "Desfazer" e "Tentar novamente" (duração maior recomendada). */
+    actions?: ToastAction[]
   }) => void
   success: (title: string, description?: string) => void
   error: (title: string, description?: string) => void
@@ -81,8 +89,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const toast = useCallback<ToastContextValue['toast']>(
-    ({ kind = 'info', title, description, duration = 5000 }) => {
-      const key = `${kind}|${title}|${description ?? ''}`
+    ({ kind = 'info', title, description, duration = 5000, actions }) => {
+      const key = `${kind}|${title}|${description ?? ''}|${actions?.map((a) => a.label).join(',') ?? ''}`
       const now = Date.now()
       if (now - (recent.current.get(key) ?? 0) < COOLDOWN_MS) return
       recent.current.set(key, now)
@@ -91,7 +99,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         if (current.some((item) => item.title === title && item.description === description)) {
           return current
         }
-        return [...current, { id: ++nextId, kind, title, description, duration }]
+        return [...current, { id: ++nextId, kind, title, description, duration, actions }]
       })
     },
     [],
@@ -143,6 +151,24 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                     <Toast.Description className="mt-1 text-xs leading-relaxed text-txt-secondary">
                       {item.description}
                     </Toast.Description>
+                  )}
+                  {item.actions && item.actions.length > 0 && (
+                    <div className="pointer-events-auto mt-2 flex flex-wrap gap-2">
+                      {item.actions.map((action) => (
+                        <Toast.Action asChild key={action.label} altText={action.label}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              action.onClick()
+                              remove(item.id)
+                            }}
+                            className="focus-ring rounded-sm border border-line px-2 py-1 text-xs font-semibold text-txt-primary hover:bg-hover"
+                          >
+                            {action.label}
+                          </button>
+                        </Toast.Action>
+                      ))}
+                    </div>
                   )}
                 </div>
               </div>

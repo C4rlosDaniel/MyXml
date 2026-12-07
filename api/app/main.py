@@ -23,6 +23,7 @@ from app.routers import (
     download,
     empresas,
     health,
+    jobs,
     licenses,
     notes,
     nfe,
@@ -87,6 +88,7 @@ app.include_router(nfe.router)
 app.include_router(nfe_emitidas.router)
 app.include_router(nfse.router)
 app.include_router(tags.router)
+app.include_router(jobs.router)
 app.include_router(sync.router)
 app.include_router(documents.router)
 app.include_router(sped_router.router)
@@ -115,6 +117,8 @@ def _start_worker_thread() -> None:
         while True:
             try:
                 sync_worker.executar_lote()
+                from app.workers import tag_job_worker
+                tag_job_worker.executar_lote()
             except Exception:
                 logger.exception("worker automático falhou")
             _time.sleep(60)

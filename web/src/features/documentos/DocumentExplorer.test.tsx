@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useSearchParams } from 'react-router-dom'
@@ -17,6 +18,9 @@ const {
   downloadDanfeMock,
   tagsListMock,
   bulkTagMock,
+  applyTagsMock,
+  getJobMock,
+  toastMock,
 } = vi.hoisted(() => ({
   listMock: vi.fn(),
   listQueryMock: vi.fn(),
@@ -29,6 +33,9 @@ const {
   downloadDanfeMock: vi.fn().mockResolvedValue(undefined),
   tagsListMock: vi.fn(),
   bulkTagMock: vi.fn().mockResolvedValue(undefined),
+  applyTagsMock: vi.fn().mockResolvedValue({ async: false, affected: 1, added: 1, removed: 0 }),
+  getJobMock: vi.fn().mockResolvedValue(null),
+  toastMock: vi.fn(),
 }))
 
 vi.mock('@/features/empresas/CompanyProvider', () => ({
@@ -36,14 +43,14 @@ vi.mock('@/features/empresas/CompanyProvider', () => ({
 }))
 
 vi.mock('@/features/auth/AuthProvider', () => ({
-  useAuth: () => ({ profile: { id: 'user-1' } }),
+  useAuth: () => ({ profile: { id: 'user-1', role: 'admin' } }),
 }))
 
 vi.mock('@/design-system', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/design-system')>()
   return {
     ...actual,
-    useToast: () => ({ success: toastSuccess, error: toastError, info: toastInfo }),
+    useToast: () => ({ toast: toastMock, success: toastSuccess, error: toastError, info: toastInfo }),
   }
 })
 
@@ -71,8 +78,10 @@ vi.mock('@/services/tags.service', () => ({
     create: vi.fn().mockResolvedValue({ id: 'et-2', name: 'nova', color: '#3b82f6' }),
     update: updateTagMock,
     remove: vi.fn().mockResolvedValue(undefined),
-    apply: vi.fn().mockResolvedValue(undefined),
+    setStatus: vi.fn().mockResolvedValue(undefined),
+    apply: applyTagsMock,
     unapply: vi.fn().mockResolvedValue(undefined),
+    getJob: getJobMock,
     bulk: bulkTagMock,
   },
 }))
@@ -110,11 +119,14 @@ function UrlProbe() {
 }
 
 function renderExplorer(entry = '/documentos/nfce') {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
-    <MemoryRouter initialEntries={[entry]}>
-      <UrlProbe />
-      <DocumentExplorer title="NFC-e" types={['nfce']} />
-    </MemoryRouter>,
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[entry]}>
+        <UrlProbe />
+        <DocumentExplorer title="NFC-e" types={['nfce']} />
+      </MemoryRouter>
+    </QueryClientProvider>,
   )
 }
 
@@ -123,7 +135,7 @@ beforeEach(() => {
   listQueryMock.mockRejectedValue(new Error('index off'))
   listMock.mockResolvedValue({ items: [doc('1000', 100), doc('1001', 200)], total: 2, page: 1, pageSize: 15, valorTotal: null, source: 'legacy' })
   tagsListMock.mockResolvedValue([
-    { id: 'et-1', companyId: 'co-1', name: 'et-1', color: '#3b82f6', createdAt: '' },
+    { id: 'et-1', companyId: 'co-1', name: 'et-1', color: '#3b82f6', createdAt: '', status: 'ativa', usageCount: 0 },
   ] satisfies Tag[])
   updateTagMock.mockResolvedValue({ id: 'et-1', name: 'renomeada', color: '#22c55e' })
 })
@@ -177,11 +189,14 @@ describe('DocumentExplorer — pacote (a)', () => {
   })
 
   it('abas NF-e atualizam a URL e aceitam deep link', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const { unmount } = render(
-      <MemoryRouter initialEntries={['/documentos/nfe']}>
-        <UrlProbe />
-        <NfeDocumentsPage />
-      </MemoryRouter>,
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/documentos/nfe']}>
+          <UrlProbe />
+          <NfeDocumentsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
     )
     await screen.findAllByText('1000 / 1')
     expect(screen.getByRole('tab', { name: 'Recebidas' })).toHaveAttribute('aria-selected', 'true')
@@ -190,9 +205,11 @@ describe('DocumentExplorer — pacote (a)', () => {
     unmount()
 
     render(
-      <MemoryRouter initialEntries={['/documentos/nfe?aba=emitidas']}>
-        <NfeDocumentsPage />
-      </MemoryRouter>,
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/documentos/nfe?aba=emitidas']}>
+          <NfeDocumentsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
     )
     await screen.findAllByText('1000 / 1')
     expect(screen.getByRole('tab', { name: 'Emitidas' })).toHaveAttribute('aria-selected', 'true')
@@ -225,13 +242,14 @@ describe('DocumentExplorer — pacote (a)', () => {
     await screen.findAllByText('1000 / 1')
     await userEvent.click(screen.getAllByRole('checkbox', { name: 'Selecionar 1000' })[0])
     await userEvent.click(screen.getByRole('button', { name: /Etiquetas/i }))
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'Gerenciar etiquetas' }))
-    const input = await screen.findByLabelText('Nome da etiqueta et-1')
+    await userEvent.click(await screen.findByRole('button', { name: 'Gerenciar etiquetas' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Editar et-1' }))
+    const input = await screen.findByLabelText('Nome')
     fireEvent.change(input, { target: { value: 'renomeada' } })
-    await userEvent.click(screen.getByRole('button', { name: 'Cor #22c55e para et-1' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Cor #22c55e' }))
     await userEvent.click(screen.getByRole('button', { name: 'Salvar' }))
     await waitFor(() =>
-      expect(updateTagMock).toHaveBeenCalledWith('et-1', { name: 'renomeada', color: '#22c55e' }),
+      expect(updateTagMock).toHaveBeenCalledWith('et-1', { name: 'renomeada', color: '#22C55E' }),
     )
   })
 
@@ -249,10 +267,13 @@ describe('DocumentExplorer — pacote (a)', () => {
   it('DANFE habilitado para notas com XML autorizado', async () => {
     const emitida = { ...doc('2000', 300), documentType: 'nfe_emitida' as const }
     listMock.mockResolvedValue({ items: [emitida], total: 1, page: 1, pageSize: 15, valorTotal: null, source: 'legacy' })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
-      <MemoryRouter initialEntries={['/documentos/nfe?aba=emitidas']}>
-        <DocumentExplorer title="NF-e" types={['nfe_emitida']} />
-      </MemoryRouter>,
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/documentos/nfe?aba=emitidas']}>
+          <DocumentExplorer title="NF-e" types={['nfe_emitida']} />
+        </MemoryRouter>
+      </QueryClientProvider>,
     )
     await screen.findAllByText('2000 / 1')
     await userEvent.click(screen.getAllByRole('button', { name: 'Ver nota 2000' })[0])
@@ -263,29 +284,34 @@ describe('DocumentExplorer — pacote (a)', () => {
     expect(await screen.findByText('DANFE NF-e')).toBeInTheDocument()
   })
 
-  it('sem etiquetas criadas, o menu mostra apenas Gerenciar etiquetas', async () => {
+  it('sem etiquetas criadas, o painel oferece criar a primeira', async () => {
     tagsListMock.mockResolvedValue([])
     renderExplorer()
     await screen.findAllByText('1000 / 1')
     await userEvent.click(screen.getAllByRole('checkbox', { name: 'Selecionar 1000' })[0])
     await userEvent.click(screen.getByRole('button', { name: /Etiquetas/i }))
-    expect(await screen.findByRole('menuitem', { name: 'Gerenciar etiquetas' })).toBeInTheDocument()
-    expect(screen.queryByRole('menuitem', { name: 'Aplicar etiqueta' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('menuitem', { name: 'Remover etiqueta' })).not.toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Criar primeira etiqueta' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Aplicar alterações a 1 nota' })).toBeDisabled()
   })
 
-  it('Aplicar/Remover etiqueta só aparecem depois que uma etiqueta é selecionada', async () => {
+  it('marca uma etiqueta e aplica citando o nome e a quantidade de notas', async () => {
     renderExplorer()
     await screen.findAllByText('1000 / 1')
     await userEvent.click(screen.getAllByRole('checkbox', { name: 'Selecionar 1000' })[0])
     await userEvent.click(screen.getByRole('button', { name: /Etiquetas/i }))
-    expect(await screen.findByRole('menuitemradio', { name: 'et-1' })).toBeInTheDocument()
-    expect(screen.queryByRole('menuitem', { name: 'Aplicar etiqueta' })).not.toBeInTheDocument()
-    await userEvent.click(screen.getByRole('menuitemradio', { name: 'et-1' }))
-    expect(await screen.findByRole('menuitem', { name: 'Aplicar etiqueta' })).toBeInTheDocument()
-    expect(screen.getByRole('menuitem', { name: 'Remover etiqueta' })).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('menuitem', { name: 'Aplicar etiqueta' }))
-    await waitFor(() => expect(bulkTagMock).toHaveBeenCalledWith('co-1', expect.any(Array), ['et-1'], 'apply'))
+    const linha = await screen.findByRole('checkbox', { name: 'et-1, não marcada' })
+    expect(linha).toHaveAttribute('aria-checked', 'false')
+    expect(screen.queryByRole('button', { name: 'Aplicar et-1 a 1 nota' })).not.toBeInTheDocument()
+    await userEvent.click(linha)
+    expect(linha).toHaveAttribute('aria-checked', 'true')
+    await userEvent.click(screen.getByRole('button', { name: 'Aplicar et-1 a 1 nota' }))
+    await waitFor(() => expect(applyTagsMock).toHaveBeenCalledWith(expect.objectContaining({
+      companyId: 'co-1', tagIdsToAdd: ['et-1'], tagIdsToRemove: [],
+    })))
+    await waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'success',
+      actions: [expect.objectContaining({ label: 'Desfazer' })],
+    })))
   })
 
   it('erro de carregamento mostra botão Tentar novamente', async () => {

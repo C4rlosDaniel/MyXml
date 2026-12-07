@@ -1,4 +1,4 @@
-import { Download, ExternalLink, FileText, Printer, RefreshCw } from 'lucide-react'
+import { Download, ExternalLink, FileText, RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { Button, Card, useToast } from '@/design-system'
 import { useCompany } from '@/features/empresas/CompanyProvider'
@@ -150,9 +150,6 @@ export function DanfeViewer({ open, onOpenChange, documentType, documentKey }: P
               <ExternalLink className="h-4 w-4" /> Consulta oficial
             </a>
           )}
-          <Button size="sm" variant="secondary" onClick={() => window.print()} disabled={!dados}>
-            <Printer className="h-4 w-4" /> Imprimir
-          </Button>
           <Button
             size="sm"
             onClick={async () => {

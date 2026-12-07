@@ -133,4 +133,6 @@ export const TAG_PALETTE = [
   '#a855f7',
   '#ec4899',
   '#64748b',
+  '#0ea5e9',
+  '#f43f5e',
 ]

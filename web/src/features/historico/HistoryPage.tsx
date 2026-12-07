@@ -4,6 +4,8 @@ import { Card, StatusBadge, Table, type Column } from '@/design-system'
 import { useCompany } from '@/features/empresas/CompanyProvider'
 import { formatDate } from '@/lib/masks'
 import { cadastrosService, type RunRecord } from '@/services/cadastros.service'
+import { tagsService, type TagEvent } from '@/services/tags.service'
+import { formatDateTime } from '@/features/tags/tagFormat'
 import type { NoteStatus } from '@/types'
 
 const columns: Column<RunRecord>[] = [
@@ -29,10 +31,24 @@ const columns: Column<RunRecord>[] = [
   { key: 'user', header: 'Usuário', render: (row) => <span className="text-xs">{row.user}</span> },
 ]
 
+const tagColumns: Column<TagEvent>[] = [
+  { key: 'quando', header: 'Quando', render: (row) => <span className="tabular">{formatDateTime(row.created_at)}</span> },
+  { key: 'acao', header: 'Ação', render: (row) => (
+    <span className={row.action === 'aplicada' ? 'text-success-fg' : 'text-danger-fg'}>
+      {row.action === 'aplicada' ? 'Aplicada' : 'Removida'}
+    </span>
+  ) },
+  { key: 'etiqueta', header: 'Etiqueta', render: (row) => <span className="font-medium">{row.tag_name}</span> },
+  { key: 'nota', header: 'Nota', render: (row) => <span className="font-mono text-xs" title={row.document_key}>{row.document_key.slice(0, 14)}…</span> },
+  { key: 'ator', header: 'Usuário', render: (row) => <span className="text-xs">{row.actor_user_id?.slice(0, 8) ?? '—'}</span> },
+]
+
 export function HistoryPage() {
   const { selectedCompany, selectedCompanyId } = useCompany()
   const [runs, setRuns] = useState<RunRecord[]>([])
   const [loading, setLoading] = useState(true)
+  const [eventos, setEventos] = useState<TagEvent[]>([])
+  const [loadingEventos, setLoadingEventos] = useState(true)
 
   useEffect(() => {
     cadastrosService.listRuns().then((data) => {
@@ -40,6 +56,16 @@ export function HistoryPage() {
       setLoading(false)
     })
   }, [])
+
+  useEffect(() => {
+    if (!selectedCompanyId) { setEventos([]); setLoadingEventos(false); return }
+    let ativo = true
+    setLoadingEventos(true)
+    tagsService.listEvents(selectedCompanyId).then((data) => {
+      if (ativo) setEventos(data)
+    }).catch(() => { if (ativo) setEventos([]) }).finally(() => { if (ativo) setLoadingEventos(false) })
+    return () => { ativo = false }
+  }, [selectedCompanyId])
 
   return (
     <div>
@@ -62,6 +88,17 @@ export function HistoryPage() {
           isLoading={loading}
           rowKey={(row) => row.id}
           empty={<p className="py-10 text-center text-sm text-txt-muted">Nenhuma execução registrada para esta empresa.</p>}
+        />
+      </Card>
+
+      <Card className="p-4">
+        <h2 className="mb-3 text-lg font-semibold text-txt-primary">Etiquetas aplicadas/removidas</h2>
+        <Table
+          columns={tagColumns}
+          data={eventos}
+          isLoading={loadingEventos}
+          rowKey={(row) => row.id}
+          empty={<p className="py-6 text-center text-sm text-txt-muted">Nenhuma alteração de etiqueta registrada.</p>}
         />
       </Card>
     </div>
