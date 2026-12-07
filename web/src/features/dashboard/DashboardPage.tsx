@@ -210,7 +210,7 @@ export function DashboardPage() {
       headerClassName: 'text-right', cellClassName: 'text-right',
     },
     { key: 'status', header: 'Situacao', render: (row) => <StatusBadge status={normalizeStatus(row.situacao) as any} /> },
-    { key: 'emissao', header: 'Emissao', render: (row) => <span className="tabular">{row.emitidaEm ? formatDate(row.emitidaEm, true) : '—'}</span> },
+    { key: 'emissao', header: 'Emissão', render: (row) => <span className="tabular">{row.emitidaEm ? formatDate(row.emitidaEm, true) : '—'}</span> },
   ]
 
   if (!selectedCompany) {
@@ -321,12 +321,12 @@ export function DashboardPage() {
           <p className="mt-0.5 text-xs text-txt-muted">Dados reais vinculados ao certificado A1.</p>
           <dl className="mt-4 space-y-2 text-sm text-txt-secondary">
             <div className="flex justify-between gap-2"><dt>Nome de exibicao</dt><dd className="truncate pl-2 font-medium text-txt-primary">{selectedCompany.nomeExibicao || '—'}</dd></div>
-            <div className="flex justify-between gap-2"><dt>Razao social</dt><dd className="truncate pl-2 font-medium text-txt-primary">{certInfo?.razaoSocial || selectedCompany.razaoSocial || '—'}</dd></div>
+            <div className="flex justify-between gap-2"><dt>Razão social</dt><dd className="truncate pl-2 font-medium text-txt-primary">{certInfo?.razaoSocial || selectedCompany.razaoSocial || '—'}</dd></div>
             <div className="flex justify-between gap-2"><dt>CNPJ</dt><dd className="font-medium text-txt-primary">{certInfo?.cnpj || selectedCompany.cnpj || '—'}</dd></div>
             <div className="flex justify-between gap-2"><dt>Titular</dt><dd className="truncate pl-2 font-medium text-txt-primary">{certInfo?.titular || '—'}</dd></div>
             <div className="flex justify-between gap-2"><dt>Validade</dt><dd className="font-medium text-txt-primary">{certInfo?.validade ? formatDate(certInfo.validade) : selectedCompany.certValidade ? formatDate(selectedCompany.certValidade) : '—'}</dd></div>
             <div className="flex justify-between gap-2"><dt>Ambiente</dt><dd className="font-medium text-txt-primary">{certCheck?.ambienteDetectado || '—'}</dd></div>
-            <div className="flex justify-between gap-2"><dt>NF-e emitida/recebida</dt><dd className={`font-medium ${certCheck?.podeConsultar ? 'text-success-fg' : 'text-warning-fg'}`}>{certCheck ? (certCheck.podeConsultar ? 'Disponivel' : 'Indisponivel') : '—'}</dd></div>
+            <div className="flex justify-between gap-2"><dt>NF-e emitida/recebida</dt><dd className={`font-medium ${certCheck?.podeConsultar ? 'text-success-fg' : 'text-warning-fg'}`}>{certCheck ? (certCheck.podeConsultar ? 'Disponível' : 'Indisponível') : '—'}</dd></div>
           </dl>
           {certCheck?.mensagemSefaz && (
             <p className="mt-2 break-words text-[11px] text-txt-muted" title={certCheck.mensagemSefaz}>SEFAZ: {certCheck.mensagemSefaz.slice(0, 120)}</p>
