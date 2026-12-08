@@ -13,6 +13,7 @@ import json
 import re
 import sys
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable
 
@@ -163,11 +164,16 @@ def auditar(
     storage_paths: list[str] = []
     company_ids_by_cnpj = company_ids_by_cnpj or {}
 
-    for row in rows:
+    if rows:
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            conteudos = list(pool.map(lambda item: _xml(item, read_storage), rows))
+    else:
+        conteudos = []
+
+    for row, (xml, erro_xml) in zip(rows, conteudos):
         empresa = str(row.get("company_id") or row.get("companyId") or "")
         cnpj = _cnpj(company_cnpj.get(empresa, ""))
         contagens_empresa_tipo[(empresa, document_type)] += 1
-        xml, erro_xml = _xml(row, read_storage)
         resultado = verificar_documento(row, document_type, cnpj, xml, erro_xml)
         if not resultado.get("reason"):
             continue
