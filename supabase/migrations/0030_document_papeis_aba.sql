@@ -11,8 +11,27 @@
 begin;
 
 alter table public.document_index
-  add column if not exists papeis text not null default '{}',
+  add column if not exists papeis text[] not null default '{}'::text[],
   add column if not exists aba text;
+
+-- Corrige instalacoes onde `papeis` tenha sido criada como text (idempotente).
+do $$
+declare
+  tipo text;
+begin
+  select data_type into tipo
+    from information_schema.columns
+   where table_schema = 'public'
+     and table_name = 'document_index'
+     and column_name = 'papeis';
+  if tipo is not null and tipo <> 'ARRAY' then
+    alter table public.document_index alter column papeis drop default;
+    alter table public.document_index
+      alter column papeis type text[]
+      using coalesce(nullif(btrim(papeis::text, '{}'), '')::text[], '{}'::text[]);
+    alter table public.document_index alter column papeis set default '{}'::text[];
+  end if;
+end $$;
 
 update public.document_index
    set aba = case document_type
