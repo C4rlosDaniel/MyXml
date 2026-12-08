@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 
 from app.config import settings
 from app.services import document_papeis, nfe_consulta, nfe_distribuicao
+from app.services.document_index_schema import tem_colunas_papeis
 from app.services.supabase_client import get_supabase_admin, maybe_data
 
 logger = logging.getLogger("myxml.nfe.emitidas")
@@ -362,9 +363,9 @@ def executar(job_id: str) -> None:
                     "documento_nivel": "completo",
                     "updated_at": _agora(),
                 }
-                if papel_info.get("papeis"):
+                if tem_colunas_papeis(client) and papel_info.get("papeis"):
                     idx_patch["papeis"] = list(papel_info.get("papeis") or [])
-                if papel_info.get("aba"):
+                if tem_colunas_papeis(client) and papel_info.get("aba"):
                     idx_patch["aba"] = str(papel_info.get("aba"))
                 if not idx_patch.get("cfops"):
                     idx_patch.pop("cfops", None)

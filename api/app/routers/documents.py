@@ -16,6 +16,7 @@ from app.config import settings
 from app.security import get_current_user
 from app.services import danfe_service, tag_service
 from app.services.access import allowed_company_ids
+from app.services.document_index_schema import tem_colunas_papeis
 from app.services.document_refs import (
     TIPOS_VALIDOS,
     normalizar_chave as _normalizar_chave,
@@ -803,7 +804,14 @@ def listar_documentos_query(
     # Se houver filtro por tags, precisamos restringir por chaves (conjunto).
     # Conservador: aplica filtro após consulta base (volume atual pequeno) mas mantendo company_id no DB.
     # Para volume maior, migrar para join/RPC.
+    tem_papeis = tem_colunas_papeis(client)
     base_select = "id,company_id,document_type,source_id,document_key,numero,serie,emitida_em,imported_at,valor,situacao,emitente_cnpj,emitente_nome,destinatario_cnpj,destinatario_nome,storage_path,xml_disponivel,documento_nivel,origem,cfops,eventos_tipos,finalidade"
+    if tem_papeis:
+        base_select += ",aba,papeis"
+    if aba_norm and not tem_papeis:
+        # Migration 0030 ainda nao aplicada: degrada para "sem filtro de aba" em
+        # vez de quebrar a consulta por coluna inexistente.
+        aba_norm = None
     qy = client.from_("document_index").select(base_select, count="exact").eq("company_id", company_id)
     qy = _apply_index_filters(qy, tipos=tipos, dt_from=dt_from, dt_to=dt_to, status_norm=status_norm, q_norm=q_norm, date_field_norm=date_field_norm, serie=serie, origem=origem, valor_min=valor_min, valor_max=valor_max, q_field=q_field_norm, aba=aba_norm)
 
