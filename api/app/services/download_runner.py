@@ -439,7 +439,7 @@ def executar(job_id: str) -> None:
         ignoradas_chave = chaves_recebidas - len(chaves)
         descartadas_pertencimento += ignoradas_chave
         if ignoradas_chave:
-            log(f"  {ignoradas_chave} documento(s) ignorado(s) por não pertencer(em) ao CNPJ da empresa.")
+            log(f"  {ignoradas_chave} documento(s) ignorado(s) por não pertencer(em) ao CNPJ da empresa ({cnpj_empresa}).")
 
         if not chaves:
             log(f"  Nenhuma NFC-e emitida nesse período ({motivo or 'sem registros'}).")
