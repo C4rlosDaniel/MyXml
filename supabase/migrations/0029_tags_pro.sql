@@ -43,6 +43,23 @@ create trigger trg_document_tags_usage
   after insert or delete on public.document_tags
   for each row execute function public.tags_refresh_usage_count();
 
+-- updated_at coerente nas edicoes (nome/cor/status).
+create or replace function public.tags_touch_updated_at()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  new.updated_at := now();
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_tags_touch_updated_at on public.tags;
+create trigger trg_tags_touch_updated_at
+  before update on public.tags
+  for each row execute function public.tags_touch_updated_at();
+
 update public.tags t
    set usage_count = (select count(*) from public.document_tags d where d.tag_id = t.id);
 

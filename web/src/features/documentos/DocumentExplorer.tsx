@@ -19,7 +19,7 @@ import { useMutation } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Button, Card, Input, Modal, StatusBadge, Table, useToast, type Column } from '@/design-system'
 import {
-  BulkSelectionBanner, TagChip, TagDropdown, TagFilter, TagFormModal, TagManager,
+  TagChip, TagDropdown, TagFilter, TagFormModal, TagManager,
   useTagJob, useTagsQuery, type TagFilterValue,
 } from '@/features/tags'
 import { aplicarTagsLocalmente, type TriState } from '@/features/tags'
@@ -201,7 +201,6 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   const [tagFormOpen, setTagFormOpen] = useState(false)
   const [tagEditando, setTagEditando] = useState<Tag | null>(null)
   const [formInitialName, setFormInitialName] = useState('')
-  const [allFiltered, setAllFiltered] = useState(false)
   const [jobId, setJobId] = useState<string | null>(null)
   const [tagOverlay, setTagOverlay] = useState<Record<string, { tags: Tag[]; pending: boolean }>>({})
   const { data: job } = useTagJob(jobId)
@@ -232,7 +231,6 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
 
   useEffect(() => {
     setSelected({})
-    setAllFiltered(false)
     setTagOverlay({})
   }, [selectedCompanyId, page, types.join(','), tagFilter.join(','), tagMode, untagged])
 
@@ -396,7 +394,6 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   }, [job?.status])
 
   const keyOf = (item: DocumentItem) => `${item.documentType}:${item.chave}`
-  const allSelected = items.length > 0 && items.every((i) => selected[keyOf(i)])
   const selectedItems = items.filter((i) => selected[keyOf(i)])
   const canExport = selectedItems.length > 0
   const hasServerTotal = valorTotal != null && source === 'document_index'
@@ -438,25 +435,12 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   }
 
   const refOf = (item: DocumentItem) => ({ document_type: item.documentType, document_key: item.chave })
-  const selectionCount = allFiltered ? total : selectedItems.length
+  const selectionCount = selectedItems.length
 
-  function filtroAtual(): Record<string, unknown> {
-    return {
-      types, q: q.trim() || undefined, qField, status: status || undefined,
-      issueFrom: issueFrom || undefined, issueTo: issueTo || undefined,
-      serie: serie || undefined, numero: numero || undefined, origem: origem || undefined,
-      cfops, finalidade: finalidade || undefined, eventos, nivel: nivel || undefined,
-      tagIds: tagFilter, tagMode, untagged,
-    }
+  const payloadBase: Omit<ApplyTagsPayload, 'companyId' | 'tagIdsToAdd' | 'tagIdsToRemove'> = {
+    documentIds: selectedItems.map(refOf),
+    total: selectedItems.length,
   }
-
-  const payloadBase: Omit<ApplyTagsPayload, 'companyId' | 'tagIdsToAdd' | 'tagIdsToRemove'> = allFiltered
-    ? {
-        filter: filtroAtual(),
-        excludeIds: items.filter((i) => !selected[keyOf(i)]).map(refOf),
-        total,
-      }
-    : { documentIds: selectedItems.map(refOf), total: selectedItems.length }
 
   async function desfazer(payload: ApplyTagsPayload, add: string[], remove: string[]) {
     try {
@@ -480,7 +464,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
       companyId: selectedCompanyId, tagIdsToAdd: add, tagIdsToRemove: remove, ...payloadBase, ...override,
     }
     const anterior = tagOverlay
-    const alvo = override?.documentIds ? items.filter((i) => override.documentIds?.some((r) => r.document_key === i.chave)) : (allFiltered ? items : selectedItems)
+    const alvo = override?.documentIds ? items.filter((i) => override.documentIds?.some((r) => r.document_key === i.chave)) : selectedItems
     const novos = aplicarTagsLocalmente(alvo, alvo.map(refOf), tags, add, remove)
     setTagOverlay(Object.fromEntries(novos.map((item) => [keyOf(item), { tags: item.tags, pending: true }])))
 
@@ -685,14 +669,6 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
       {
         key: 'sel',
         header: '',
-        headerRender: () => (
-          <input aria-label="Selecionar todas" type="checkbox" checked={allSelected}
-            onChange={(e) => {
-              const next: Record<string, boolean> = { ...selected }
-              for (const it of items) next[keyOf(it)] = e.target.checked
-              setSelected(next)
-            }} />
-        ),
         render: (r) => (
           <input aria-label={`Selecionar ${r.numero || r.chave}`} type="checkbox" checked={!!selected[keyOf(r)]}
             onChange={(e) => setSelected((s) => ({ ...s, [keyOf(r)]: e.target.checked }))} />
@@ -872,7 +848,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
         ),
       }
     })
-  }, [allSelected, items, selected, visibleCols, colWidths, sort, compactKey, tags, copy, tagOverlay, source, dragColKey])
+  }, [items, selected, visibleCols, colWidths, sort, compactKey, tags, copy, tagOverlay, source, dragColKey])
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
   const periodLabel = periodPreset === '30' ? 'Últimos 30 dias'
@@ -1130,17 +1106,6 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
 
         <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-wrap items-center gap-2 text-sm">
-            <button type="button" className="inline-flex items-center gap-2 focus-ring"
-              onClick={() => {
-                const next: Record<string, boolean> = { ...selected }
-                const value = !allSelected
-                for (const it of items) next[keyOf(it)] = value
-                setSelected(next)
-              }}>
-              <input aria-label="Selecionar todas" type="checkbox" checked={allSelected} readOnly />
-              <span>{allFiltered ? `${total} selecionadas` : `Selecionar todas ${selectedItems.length}/${total}`}</span>
-            </button>
-
             <div className="relative" ref={colManagerRef}>
               <Button variant="secondary" aria-expanded={colManagerOpen} aria-haspopup="dialog"
                 onClick={() => setColManagerOpen((aberto) => !aberto)}>
@@ -1221,7 +1186,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
               onOpenChange={setTagMenuOpen}
               tags={tags}
               loading={tagsLoading}
-              docs={allFiltered ? items : selectedItems}
+              docs={selectedItems}
               selectionCount={selectionCount}
               canManage={canManage}
               applying={aplicarTags.isPending}
@@ -1231,7 +1196,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
               onApply={(add, remove) => aplicar(add, remove)}
               onManage={() => setTagManagerOpen(true)}
               onCreate={abrirNovaEtiqueta}
-              onClearSelection={() => { setSelected({}); setAllFiltered(false) }}
+              onClearSelection={() => setSelected({})}
             />
           </div>
 
@@ -1269,15 +1234,6 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
             </DropdownMenu.Root>
           </div>
         </div>
-
-        <BulkSelectionBanner
-          pageCount={items.length}
-          total={total}
-          active={allFiltered}
-          onSelectAll={() => setAllFiltered(true)}
-          onClear={() => { setAllFiltered(false); setSelected({}) }}
-          job={job}
-        />
 
         {error ? (
           <Card className="p-8 text-center">

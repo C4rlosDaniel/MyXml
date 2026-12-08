@@ -1,8 +1,9 @@
 # Etiquetas profissionais — MyXml (Fiscal > NFC-e e demais tipos)
 
-> Status: **código pronto localmente; SEM deploy**. A migration `0029_tags_pro.sql`
-> ainda precisa ser aplicada em homologação/produção e o front/API publicados
-> em momento oportuno.
+> Status: **aplicado em produção** (08/12/2026). Migration `0029_tags_pro.sql`
+> aplicada e verificada (colunas, `tag_jobs`, RPC `apply_document_tags`, trigger de
+> contador e de `updated_at`); API e front publicados. A ausência da migration era
+> a causa de não criar/excluir etiquetas.
 
 ## 1. Plano de implementação (etapas)
 
@@ -11,13 +12,13 @@
 | 1. Backend/dados | `tags.status/usage_count/updated_at`, `document_tags.applied_by/applied_at`, RPC atômica `apply_document_tags`, fila `tag_jobs`, trigger de contador e rollback | `supabase/migrations/0029_tags_pro.sql`, `supabase/rollbacks/0029_tags_pro_down.sql` |
 | 2. API | `GET /tags?search=&status=`, `PATCH /tags/:id` com status, `DELETE` com contagem, `POST /documents/tags/apply` (200 ou 202+jobId), `GET /jobs/:id`, filtros `tagIds`/`tagMode=and\|or`/`untagged` em `/documents` e `/documents/query` | `api/app/routers/{tags,documents,jobs}.py`, `api/app/services/{tag_service,document_refs}.py`, `api/app/workers/tag_job_worker.py`, `api/app/main.py` |
 | 3. UI/estado | React Query (cache/invalidação/rollback), store de seleção pendente separada do estado persistido, `TagDropdown` tri-state, `TagCheckboxItem`, `TagChip`, `TagFormModal`, `TagManager`, toast com Desfazer/Tentar novamente, skeleton e estados vazios | `web/src/features/tags/*`, `web/src/design-system/Toast.tsx`, `web/src/features/documentos/DocumentExplorer.tsx`, `web/src/main.tsx` |
-| 4. Filtros | "Etiquetadas com" com E/OU, "Sem etiqueta", chips ativos, URL (`tag_ids`, `tag_mode`, `untagged`), "Selecionar todas" por filtro com banner e progresso | `web/src/features/tags/{TagFilter,BulkSelectionBanner}.tsx`, `web/src/services/documents.service.ts` |
-| 5. Testes | 131 testes API (9 novos), 31 testes front (12 novos), specs E2E | `api/tests/test_tags_pro.py`, `web/src/features/tags/*.test.tsx`, `web/e2e/tags.spec.ts` |
+| 4. Filtros | "Etiquetadas com" com E/OU, "Sem etiqueta", chips ativos, URL (`tag_ids`, `tag_mode`, `untagged`), seleção explícita por linha (sem "selecionar todas") | `web/src/features/tags/TagFilter.tsx`, `web/src/services/documents.service.ts` |
+| 5. Testes | 146 testes API, 36 testes front, specs E2E | `api/tests/test_tags_pro.py`, `web/src/features/tags/*.test.tsx`, `web/e2e/tags.spec.ts` |
 
 ### Como validar localmente
 
 ```powershell
-cd api; .\.venv\Scripts\python.exe -m pytest tests -q      # 131 passed
+cd api; .\.venv\Scripts\python.exe -m pytest tests -q      # 146 passed
 cd web; npm run typecheck; npm test                         # 31 passed
 cd web; npx tsc --noEmit                                    # E2E (opcional)
 # E2E (precisa de front + API configurados):
@@ -78,14 +79,19 @@ nenhuma etiqueta. As notas já retornam `tags[] {id,name,color}`.
    Os itens soltos foram removidos para evitar ambiguidade de estado.
 4. **Aplicação pendente:** `pending` separado do estado persistido; `Aplicar` só
    ativa com diff e o painel permanece aberto durante a operação.
-5. **Lote grande:** `documentIds` para seleção explícita; `filter + excludeIds`
-   para "selecionar todas". Worker roda no mesmo loop do worker de sync (1 min),
-   processa em chunks de 100 e expõe progresso via `/jobs/:id`.
+5. **Lote:** apenas `documentIds` da seleção explícita por linha (checkbox). O
+   banner "Selecionadas desta página / Selecionar todas" e o checkbox de
+   selecionar todas foram removidos de todas as consultas, respeitando o limite
+   de processamento por vez. A API mantém `filter + excludeIds` por
+   compatibilidade, mas a UI não envia mais esse modo. Worker roda no mesmo loop
+   do worker de sync (1 min), processa em chunks de 100 e expõe progresso via
+   `/jobs/:id`.
 6. **Permissões:** gerenciar = admin; aplicar/remover = admin e contador.
    A API valida o papel por `user.role`; a UI esconde ações de gestão de contadores.
 7. **Contraste:** cor do texto do chip calculada por luminância WCAG (limiar
    0,179), resultando em AA mesmo em vermelho (#ef4444 → texto escuro).
-8. **Migration não aplicada:** conforme solicitado, nada foi deployado.
+8. **Migration 0029:** aplicada em produção e validada com create/list/delete de
+   etiqueta e RPC `apply_document_tags` (teste com rollback).
 
 ## 4. Pontos que dependem de confirmação do produto
 

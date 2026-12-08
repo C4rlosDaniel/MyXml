@@ -321,6 +321,14 @@ describe('DocumentExplorer — pacote (a)', () => {
     await userEvent.click(screen.getByRole('button', { name: /Tentar novamente/i }))
     expect((await screen.findAllByText('1000 / 1')).length).toBeGreaterThan(0)
   })
+
+  it('não oferece "selecionar todas" e mantém checkbox por linha', async () => {
+    renderExplorer()
+    await screen.findAllByText('1000 / 1')
+    expect(screen.queryByRole('checkbox', { name: 'Selecionar todas' })).not.toBeInTheDocument()
+    expect(screen.queryByText(/Selecionar todas as/i)).not.toBeInTheDocument()
+    expect(screen.getAllByRole('checkbox', { name: /^Selecionar / }).length).toBeGreaterThan(0)
+  })
 })
 
 describe('NF-e — abas Transporte e Citadas', () => {

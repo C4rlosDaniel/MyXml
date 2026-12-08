@@ -86,6 +86,29 @@ padrão; `--apply` explícito), somente leitura de XML no Storage e atualizaçã
 idempotente. Papéis só são promovidos (união), nunca rebaixados; resumo não
 classifica. Execução em produção depende de confirmação do usuário.
 
+## D009 — Sem "selecionar todas" nas consultas
+
+**Decisão:** remover o banner "Selecionadas N desta página. Selecionar todas as M?"
+e o checkbox "Selecionar todas" de todas as telas de consulta (DocumentExplorer).
+A seleção é sempre explícita, por linha.
+
+**Motivo:** o usuário já tem limite definido de processamento por vez; processar o
+filtro inteiro sobrecarrega o sistema e foge do fluxo aprovado.
+
+**Impacto:** `BulkSelectionBanner` removido do front; `ApplyTagsPayload` continua
+aceitando `filter + excludeIds` por compatibilidade com a API, mas a UI não envia
+mais esse modo. Downloads/etiquetas usam apenas os itens marcados.
+
+**Como reverter:** reintroduzir o componente e o estado `allFiltered` (o backend
+permanece compatível).
+
+## D010 — Ajustes no trigger da migration 0030
+
+**Decisão:** função `document_index_set_default_aba()` com
+`set search_path = public, pg_temp` (invoker, sem consultas internas).
+
+**Impacto:** nenhum dado alterado; migration segue idempotente.
+
 ---
 
 ## Achados do Diagnóstico (Etapa 0)
@@ -103,6 +126,8 @@ classifica. Execução em produção depende de confirmação do usuário.
    popover de colunas com busca/seções/restauração.
 5. Design-system `Table` com `columns`, `data`, `rowKey`, `isLoading`, `empty`;
    agora aceita `size` (largura) e handlers opcionais de drag & drop por coluna.
+
+---
 
 ### Decisões resolvidas
 - Persistência por aba: `myxml-cols-v3-<userId>-<tipos>-<aba>` (D007).

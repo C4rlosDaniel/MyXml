@@ -96,7 +96,7 @@ Componente unico (DocumentExplorer) configurado por tipo; nao ha barras copiadas
 - Esc fecha e devolve o foco ao botao Filtros; clicar fora tambem fecha; Aplicar fecha e aplica.
 
 5.6) Tabela e acoes
-- Checkbox por linha e "Selecionar todas 0/N".
+- Checkbox por linha (selecao explicita). Nao existe "Selecionar todas": o usuario marca apenas as notas que deseja processar, respeitando o limite de processamento por vez.
 - Coluna "Ver nota": botao que abre modal "Detalhes da nota" (nao navega para a propria lista).
   Modal mostra: tipo, chave completa com botao copiar, numero/serie, emissao, valor, situacao, emitente/destinatario, origem, nivel Resumo/Completo e etiquetas.
   Botoes: "Baixar XML" (habilitado quando xml_disponivel; senao tooltip "XML indisponivel (retencao ou resumo)") e "Visualizar DANFE" (habilitado para NFC-e, NF-e recebida e NF-e emitida com XML autorizado e nivel Completo; abre cupom/PDF gerado localmente, com Baixar PDF e Consulta oficial). Nota em Resumo ou sem XML por retencao de 100 dias: bloqueada com explicacao. Lote de DANFE em ZIP limitado a 50.
@@ -123,6 +123,7 @@ Componente unico (DocumentExplorer) configurado por tipo; nao ha barras copiadas
 - Filtro por etiqueta no drawer, com chip e parametro tag_ids na URL (aceita o legado tag).
 - Exclusao de etiqueta remove vinculos, sem apagar notas.
 - Auditoria de vincular/desvincular (quem e quando).
+- Gestao (criar, renomear, cor, inativar/reativar e excluir) restrita a administradores; contadores aplicam/removem etiquetas existentes nas notas.
 
 =====================================================================
 7) DOWNLOAD / CONSULTA NFC-e (SEFAZ-SP)

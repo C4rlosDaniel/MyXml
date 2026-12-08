@@ -59,6 +59,7 @@ end $$;
 create or replace function public.document_index_set_default_aba()
 returns trigger
 language plpgsql
+set search_path = public, pg_temp
 as $$
 begin
   if new.aba is null then
