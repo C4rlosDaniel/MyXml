@@ -87,6 +87,20 @@ export const COLUMN_LABELS: Record<string, string> = {
   chaveCompacta: 'Chave compacta',
 }
 
+export const COLUMN_GROUPS: Record<string, string> = {
+  emissao: 'Dados da nota',
+  numero: 'Dados da nota',
+  valor: 'Dados da nota',
+  chave: 'Dados da nota',
+  situacao: 'Dados da nota',
+  chaveCompacta: 'Dados da nota',
+  emitente: 'Partes',
+  destinatario: 'Partes',
+  nome: 'Partes',
+  etiquetas: 'Organização',
+  tipo: 'Organização',
+}
+
 export const documentConfig: Record<DocumentType, DocumentTypeConfig> = {
   nfe_recebida: {
     fieldLabels: nfeFields,

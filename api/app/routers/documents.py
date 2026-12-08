@@ -648,10 +648,12 @@ def _map_index_row(row: dict) -> dict:
         "eventos_tipos": row.get("eventos_tipos") or [],
         "finalidade": _norm_text(row.get("finalidade")) or None,
         "imported_at": _norm_dt(row.get("imported_at")),
+        "aba": _norm_text(row.get("aba")) or None,
+        "papeis": row.get("papeis") or [],
     }
 
 
-def _apply_index_filters(query, *, tipos: list[str], dt_from, dt_to, status_norm: str | None, q_norm: str, date_field_norm: str, serie: str | None = None, origem: str | None = None, valor_min: float | None = None, valor_max: float | None = None, q_field: str = "conteudo"):
+def _apply_index_filters(query, *, tipos: list[str], dt_from, dt_to, status_norm: str | None, q_norm: str, date_field_norm: str, serie: str | None = None, origem: str | None = None, valor_min: float | None = None, valor_max: float | None = None, q_field: str = "conteudo", aba: str | None = None):
     query = query.in_("document_type", tipos)
     if status_norm:
         query = query.eq("situacao", status_norm)
@@ -659,6 +661,8 @@ def _apply_index_filters(query, *, tipos: list[str], dt_from, dt_to, status_norm
         query = query.eq("serie", serie)
     if origem:
         query = query.eq("origem", origem)
+    if aba:
+        query = query.eq("aba", aba)
     if valor_min is not None:
         query = query.gte("valor", valor_min)
     if valor_max is not None:
@@ -730,6 +734,7 @@ def listar_documentos_query(
     origem: str | None = Query(default=None),
     valor_min: float | None = Query(default=None),
     valor_max: float | None = Query(default=None),
+    aba: str | None = Query(default=None),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=15, ge=1, le=50),
     sort: str = Query(default="issue_desc"),
@@ -764,6 +769,16 @@ def listar_documentos_query(
     q_field_norm = q_field.strip().lower() or 'conteudo'
     date_field_norm = "created_at" if str(date_field).strip().lower() == "created_at" else "emitida_em"
 
+    # Aba: recebidas | emitidas | transporte | citadas (normaliza chaves com "s" plural).
+    aba_norm: str | None = None
+    if isinstance(aba, str) and aba.strip():
+        aba_raw = aba.strip().lower()
+        mapa = {
+            "recebidas": "recebida", "emitidas": "emitida", "transportes": "transporte", "citadas": "citada",
+            "recebida": "recebida", "emitida": "emitida", "transporte": "transporte", "citada": "citada",
+        }
+        aba_norm = mapa.get(aba_raw, aba_raw)
+
     # Filtro por tags (mesma lógica do endpoint legado)
     tag_match: dict[tuple[str, str], set[str]] | None = None
     if ids_filtro:
@@ -790,11 +805,19 @@ def listar_documentos_query(
     # Para volume maior, migrar para join/RPC.
     base_select = "id,company_id,document_type,source_id,document_key,numero,serie,emitida_em,imported_at,valor,situacao,emitente_cnpj,emitente_nome,destinatario_cnpj,destinatario_nome,storage_path,xml_disponivel,documento_nivel,origem,cfops,eventos_tipos,finalidade"
     qy = client.from_("document_index").select(base_select, count="exact").eq("company_id", company_id)
-    qy = _apply_index_filters(qy, tipos=tipos, dt_from=dt_from, dt_to=dt_to, status_norm=status_norm, q_norm=q_norm, date_field_norm=date_field_norm, serie=serie, origem=origem, valor_min=valor_min, valor_max=valor_max, q_field=q_field_norm)
+    qy = _apply_index_filters(qy, tipos=tipos, dt_from=dt_from, dt_to=dt_to, status_norm=status_norm, q_norm=q_norm, date_field_norm=date_field_norm, serie=serie, origem=origem, valor_min=valor_min, valor_max=valor_max, q_field=q_field_norm, aba=aba_norm)
 
     col = "created_at" if date_field_norm == "created_at" else "emitida_em"
-    desc = sort != "issue_asc"
-    qy = qy.order(col, desc=desc).order("id", desc=True)
+    sort_norm = str(sort or "issue_desc").strip().lower()
+    if sort_norm in ("valor", "valor_desc", "valor_descending", "valor_total"):
+        col = "valor"
+        desc = True
+    elif sort_norm in ("valor_asc", "valorascending", "valor_total_asc"):
+        col = "valor"
+        desc = False
+    else:
+        desc = sort_norm != "issue_asc"
+    qy = qy.order(col, desc=desc).order("id", desc=desc)
 
     # Se não há tag filter, podemos paginar no banco.
     if tag_match is None and not untagged:
@@ -814,7 +837,7 @@ def listar_documentos_query(
             while off < total and off < 50000:
                 vr = _apply_index_filters(
                     client.from_("document_index").select("valor").eq("company_id", company_id),
-                    tipos=tipos, dt_from=dt_from, dt_to=dt_to, status_norm=status_norm, q_norm=q_norm, date_field_norm=date_field_norm, serie=serie, origem=origem, valor_min=valor_min, valor_max=valor_max, q_field=q_field_norm,
+                    tipos=tipos, dt_from=dt_from, dt_to=dt_to, status_norm=status_norm, q_norm=q_norm, date_field_norm=date_field_norm, serie=serie, origem=origem, valor_min=valor_min, valor_max=valor_max, q_field=q_field_norm, aba=aba_norm,
                 ).range(off, off + chunk - 1).execute()
                 part = vr.data or []
                 if not part:
@@ -883,6 +906,7 @@ def listar_documentos_query(
         "page_size": page_size,
         "valor_total": round(valor_total, 2),
         "source": "document_index",
+        "aba": aba_norm,
     }
 
 def _buscar_storage_path(client, company_id: str, document_type: str, document_key: str) -> str | None:

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { CSSProperties, DragEvent, ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 import { Skeleton } from './Skeleton'
 
@@ -10,6 +10,14 @@ export interface Column<T> {
   headerRender?: () => ReactNode
   headerClassName?: string
   cellClassName?: string
+  /** Largura inicial/fixa do cabeçalho e da célula (px) */
+  size?: number
+  /** Permite reordenação por drag & drop */
+  draggable?: boolean
+  onDragStart?: (event: DragEvent<HTMLTableCellElement>) => void
+  onDragOver?: (event: DragEvent<HTMLTableCellElement>) => void
+  onDrop?: (event: DragEvent<HTMLTableCellElement>) => void
+  onDragEnd?: () => void
 }
 
 export interface TableProps<T> {
@@ -52,6 +60,15 @@ export function Table<T>({
                 <th
                   key={column.key}
                   scope="col"
+                  style={column.size ? ({ width: column.size } as CSSProperties) : undefined}
+                  draggable={column.draggable}
+                  onDragStart={column.draggable ? (event) => column.onDragStart?.(event) : undefined}
+                  onDragOver={column.draggable ? (event) => {
+                    event.preventDefault()
+                    column.onDragOver?.(event)
+                  } : undefined}
+                  onDrop={column.draggable ? (event) => column.onDrop?.(event) : undefined}
+                  onDragEnd={column.draggable ? () => column.onDragEnd?.() : undefined}
                   className={cn(
                     'whitespace-nowrap px-4 py-3 text-xs font-semibold text-txt-muted',
                     column.headerClassName,
@@ -71,6 +88,7 @@ export function Table<T>({
                 {columns.map((column) => (
                   <td
                     key={column.key}
+                    style={column.size ? ({ width: column.size } as CSSProperties) : undefined}
                     className={cn('h-11 px-4 align-middle text-txt-secondary', column.cellClassName)}
                   >
                     {column.render(row)}

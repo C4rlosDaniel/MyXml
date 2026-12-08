@@ -104,10 +104,11 @@ export interface DocumentsFilters {
   finalidade?: string
   eventos?: string[]
   nivel?: string
+  aba?: string
   qField?: FieldKey
   page?: number
   pageSize?: number
-  sort?: 'issue_desc' | 'issue_asc'
+  sort?: 'issue_desc' | 'issue_asc' | 'valor_desc' | 'valor_asc'
 }
 
 export const documentsService = {
@@ -142,6 +143,7 @@ export const documentsService = {
     if (filters.finalidade) params.set('finalidade', filters.finalidade)
     for (const e of filters.eventos ?? []) params.append('evento', e)
     if (filters.nivel) params.set('nivel', filters.nivel)
+    if (filters.aba) params.set('aba', filters.aba)
     params.set('page', String(filters.page ?? 1))
     params.set('page_size', String(filters.pageSize ?? 15))
     params.set('sort', filters.sort ?? 'issue_desc')
@@ -192,6 +194,7 @@ export const documentsService = {
     if (filters.finalidade) params.set('finalidade', filters.finalidade)
     for (const e of filters.eventos ?? []) params.append('evento', e)
     if (filters.nivel) params.set('nivel', filters.nivel)
+    if (filters.aba) params.set('aba', filters.aba)
     params.set('page', String(filters.page ?? 1))
     params.set('page_size', String(filters.pageSize ?? 15))
     params.set('sort', filters.sort ?? 'issue_desc')

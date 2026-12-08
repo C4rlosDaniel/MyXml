@@ -322,3 +322,69 @@ describe('DocumentExplorer — pacote (a)', () => {
     expect((await screen.findAllByText('1000 / 1')).length).toBeGreaterThan(0)
   })
 })
+
+describe('NF-e — abas Transporte e Citadas', () => {
+  it('breadcrumb reconhece as novas abas', () => {
+    expect(getBreadcrumbs('/documentos/nfe', '?aba=transporte')).toEqual(['Fiscal', 'NF-e', 'Transporte'])
+    expect(getBreadcrumbs('/documentos/nfe', '?aba=citadas')).toEqual(['Fiscal', 'NF-e', 'Citadas'])
+  })
+
+  it('renderiza as quatro abas e navega para Transporte e Citadas', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/documentos/nfe']}>
+          <UrlProbe />
+          <NfeDocumentsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    await screen.findAllByText('1000 / 1')
+    expect(screen.getByRole('tab', { name: 'Recebidas' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'Transporte' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Citadas' })).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Transporte' }))
+    await waitFor(() => expect(screen.getByTestId('url').textContent).toContain('aba=transporte'))
+    expect(screen.getByRole('tab', { name: 'Transporte' })).toHaveAttribute('aria-selected', 'true')
+    await waitFor(() => expect(listQueryMock).toHaveBeenCalledWith(expect.objectContaining({ aba: 'transporte' })))
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Citadas' }))
+    await waitFor(() => expect(screen.getByTestId('url').textContent).toContain('aba=citadas'))
+    expect(screen.getByRole('tab', { name: 'Citadas' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('deep link direto em Citadas seleciona a aba', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/documentos/nfe?aba=citadas']}>
+          <NfeDocumentsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    await screen.findAllByText('1000 / 1')
+    expect(screen.getByRole('tab', { name: 'Citadas' })).toHaveAttribute('aria-selected', 'true')
+  })
+})
+
+describe('Gerenciador de colunas', () => {
+  it('busca, oculta e restaura colunas', async () => {
+    renderExplorer()
+    await screen.findAllByText('1000 / 1')
+    await userEvent.click(screen.getByRole('button', { name: 'Colunas' }))
+    const painel = await screen.findByRole('dialog', { name: 'Colunas' })
+
+    const busca = within(painel).getByLabelText('Buscar coluna')
+    await userEvent.type(busca, 'chave')
+    expect(within(painel).getByRole('checkbox', { name: 'Chave de acesso' })).toBeInTheDocument()
+    expect(within(painel).queryByRole('checkbox', { name: 'Valor' })).not.toBeInTheDocument()
+
+    fireEvent.change(busca, { target: { value: '' } })
+    await userEvent.click(within(painel).getByRole('checkbox', { name: 'Valor' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Valor' })).not.toBeInTheDocument())
+
+    await userEvent.click(within(painel).getByRole('button', { name: 'Restaurar padrões' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Valor' })).toBeInTheDocument())
+  })
+})

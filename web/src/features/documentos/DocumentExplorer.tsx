@@ -14,7 +14,7 @@ import {
   Tag as TagIcon,
   X,
 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Button, Card, Input, Modal, StatusBadge, Table, useToast, type Column } from '@/design-system'
@@ -32,6 +32,7 @@ import { nfeService, type NfeThrottleState } from '@/services/nfe.service'
 import { danfeService, type DanfeTipo } from '@/services/danfe.service'
 import { tagsService, type DocumentType, type Tag } from '@/services/tags.service'
 import {
+  COLUMN_GROUPS,
   COLUMN_LABELS,
   TAG_PALETTE,
   documentConfig,
@@ -45,6 +46,8 @@ export interface DocumentTab {
   label: string
   types: DocumentType[]
   href?: string
+  /** Papel derivado do documento (recebida | emitida | transporte | citada). */
+  aba?: string
 }
 
 interface Props {
@@ -101,6 +104,13 @@ function isoDateDaysAgo(days: number) {
   return d.toISOString().slice(0, 10)
 }
 
+type SortState = 'issue_desc' | 'issue_asc' | 'valor_desc' | 'valor_asc'
+
+const SORT_FLOW: Record<'emissao' | 'valor', (SortState | '')[]> = {
+  emissao: ['issue_desc', 'issue_asc', ''],
+  valor: ['valor_desc', 'valor_asc', ''],
+}
+
 export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, consultaHref }: Props) {
   const { selectedCompanyId } = useCompany()
   const { profile } = useAuth()
@@ -108,6 +118,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   const [sp, setSp] = useSearchParams()
   const cfg = documentConfig[types[0] ?? 'nfce']
   const defaultPeriod = '90'
+  const activeAba = tabs?.find((t) => t.key === activeTab)?.aba ?? undefined
 
   const { data: tags = [], isLoading: tagsLoading } = useTagsQuery(selectedCompanyId, '', '')
   const aplicarTags = useMutation({ mutationFn: (payload: ApplyTagsPayload) => tagsService.apply(payload) })
@@ -137,7 +148,11 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   const [untagged, setUntagged] = useState(sp.get('untagged') === 'true')
   const [page, setPage] = useState(Number(sp.get('page') ?? '1') || 1)
   const [pageSize, setPageSize] = useState(Number(sp.get('page_size') ?? '15') || 15)
-  const [sort, setSort] = useState<'issue_desc' | 'issue_asc'>(sp.get('sort') === 'issue_asc' ? 'issue_asc' : 'issue_desc')
+  const [sort, setSort] = useState<SortState>(() => {
+    const raw = sp.get('sort')
+    if (raw === 'issue_asc' || raw === 'valor_desc' || raw === 'valor_asc') return raw
+    return 'issue_desc'
+  })
 
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -191,13 +206,21 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   const [tagOverlay, setTagOverlay] = useState<Record<string, { tags: Tag[]; pending: boolean }>>({})
   const { data: job } = useTagJob(jobId)
 
-  const colKey = `myxml-cols-v2-${profile?.id ?? 'anon'}-${types.join('-')}`
+  const colStorageKey = `myxml-cols-v3-${profile?.id ?? 'anon'}-${types.join('-')}-${activeTab ?? 'all'}`
   const [visibleCols, setVisibleCols] = useState<string[]>(() => {
     try {
-      const raw = JSON.parse(localStorage.getItem(colKey) || 'null')
+      const raw = JSON.parse(localStorage.getItem(colStorageKey) || 'null')
       return Array.isArray(raw) && raw.length ? raw : cfg.defaultColumns
     } catch {
       return cfg.defaultColumns
+    }
+  })
+  const [colWidths, setColWidths] = useState<Record<string, number>>(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(`${colStorageKey}:widths`) || 'null')
+      return raw && typeof raw === 'object' ? (raw as Record<string, number>) : {}
+    } catch {
+      return {}
     }
   })
 
@@ -213,9 +236,33 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
     setTagOverlay({})
   }, [selectedCompanyId, page, types.join(','), tagFilter.join(','), tagMode, untagged])
 
+  const [colManagerOpen, setColManagerOpen] = useState(false)
+  const [colSearch, setColSearch] = useState('')
+  const colManagerRef = useRef<HTMLDivElement | null>(null)
+  const [dragColKey, setDragColKey] = useState<string | null>(null)
+
   useEffect(() => {
-    localStorage.setItem(colKey, JSON.stringify(visibleCols))
-  }, [colKey, visibleCols])
+    if (!colManagerOpen) return
+    const aoClicarFora = (event: MouseEvent) => {
+      if (colManagerRef.current && !colManagerRef.current.contains(event.target as Node)) {
+        setColManagerOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', aoClicarFora)
+    return () => document.removeEventListener('mousedown', aoClicarFora)
+  }, [colManagerOpen])
+
+  useEffect(() => {
+    localStorage.setItem(colStorageKey, JSON.stringify(visibleCols))
+  }, [colStorageKey, visibleCols])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(`${colStorageKey}:widths`, JSON.stringify(colWidths))
+    } catch {
+      // storage indisponível: ignora
+    }
+  }, [colStorageKey, colWidths])
 
   useEffect(() => {
     if (periodPreset === '30' || periodPreset === '60' || periodPreset === '90') {
@@ -278,6 +325,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
     const filters: DocumentsFilters = {
       companyId: selectedCompanyId,
       types,
+      aba: activeAba,
       q: q.trim() || undefined,
       qField,
       status: status || undefined,
@@ -330,7 +378,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedCompanyId, q, qField, status, issueFrom, issueTo, serie, numero, origem, valorMin, valorMax,
     importedFrom, importedTo, cfops.join(','), finalidade, eventos.join(','), nivel, tagFilter.join(','),
-    tagMode, untagged, page, pageSize, sort, types.join(',')])
+    tagMode, untagged, page, pageSize, sort, types.join(','), activeAba])
 
   useEffect(() => {
     if (!job) return
@@ -560,6 +608,78 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   const visible = (key: string) => visibleCols.includes(key)
   const compactKey = visible('chaveCompacta')
 
+  const colKeys = Object.keys(COLUMN_LABELS)
+  const hiddenCols = colKeys.filter((key) => !visibleCols.includes(key))
+
+  function toggleColumn(key: string, show: boolean) {
+    setVisibleCols((prev) => {
+      if (show) return prev.includes(key) ? prev : [...prev, key]
+      return prev.filter((k) => k !== key)
+    })
+  }
+
+  function moveColumn(from: string, to: string) {
+    setVisibleCols((prev) => {
+      const fromIdx = prev.indexOf(from)
+      const toIdx = prev.indexOf(to)
+      if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return prev
+      const next = [...prev]
+      next.splice(fromIdx, 1)
+      next.splice(toIdx, 0, from)
+      return next
+    })
+  }
+
+  function cycleSort(key: 'emissao' | 'valor') {
+    const fluxo = SORT_FLOW[key]
+    const atual = fluxo.indexOf(sort)
+    const proximo = fluxo[(atual + 1) % fluxo.length]
+    setSort(proximo || 'issue_desc')
+  }
+
+  function iniciarResize(key: string, event: ReactPointerEvent<HTMLSpanElement>) {
+    event.preventDefault()
+    event.stopPropagation()
+    const inicioX = event.clientX
+    const larguraInicial = colWidths[key] ?? 160
+    const aoMover = (e: PointerEvent) => {
+      const largura = Math.max(80, Math.min(640, larguraInicial + (e.clientX - inicioX)))
+      setColWidths((prev) => ({ ...prev, [key]: largura }))
+    }
+    const aoSoltar = () => {
+      window.removeEventListener('pointermove', aoMover)
+      window.removeEventListener('pointerup', aoSoltar)
+    }
+    window.addEventListener('pointermove', aoMover)
+    window.addEventListener('pointerup', aoSoltar)
+  }
+
+  function dragStartColumn(key: string) {
+    return (event: ReactDragEvent<HTMLTableCellElement>) => {
+      setDragColKey(key)
+      event.dataTransfer.effectAllowed = 'move'
+      try {
+        event.dataTransfer.setData('text/plain', key)
+      } catch {
+        // alguns navegadores bloqueiam setData fora de dragstart confiável
+      }
+    }
+  }
+
+  function dragOverColumn(event: ReactDragEvent<HTMLTableCellElement>) {
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'move'
+  }
+
+  function dropOnColumn(key: string) {
+    return (event: ReactDragEvent<HTMLTableCellElement>) => {
+      event.preventDefault()
+      const origem = dragColKey ?? event.dataTransfer.getData('text/plain')
+      if (origem) moveColumn(origem, key)
+      setDragColKey(null)
+    }
+  }
+
   const columns = useMemo<Column<DocumentItem>[]>(() => {
     const cols: Column<DocumentItem>[] = [
       {
@@ -595,8 +715,9 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
       header: 'Emissão',
       headerRender: () => (
         <button type="button" className="font-semibold focus-ring"
-          onClick={() => setSort((s) => (s === 'issue_desc' ? 'issue_asc' : 'issue_desc'))}>
-          Emissão {sort === 'issue_desc' ? '↓' : sort === 'issue_asc' ? '↑' : ''}
+          onClick={() => cycleSort('emissao')}
+          title="Ordenar por emissão">
+          {sort === 'issue_desc' ? 'Emissão ↓' : sort === 'issue_asc' ? 'Emissão ↑' : 'Emissão'}
         </button>
       ),
       render: (r) => <span className="whitespace-nowrap">{fmtDate(r.emitidaEm)}</span>,
@@ -608,9 +729,11 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
     if (visible('valor')) cols.push({
       key: 'valor', header: 'Valor',
       headerRender: () => (
-        <button type="button" className="font-semibold focus-ring opacity-50" disabled
-          title="Ordenação por valor requer a consulta indexada">
-          Valor
+        <button type="button" className="font-semibold focus-ring"
+          disabled={source !== 'document_index'}
+          title="Ordenação por valor requer a consulta indexada"
+          onClick={() => cycleSort('valor')}>
+          {sort === 'valor_desc' ? 'Valor ↓' : sort === 'valor_asc' ? 'Valor ↑' : 'Valor'}
         </button>
       ),
       render: (r) => <span className="whitespace-nowrap">{money(r.valor)}</span>,
@@ -717,8 +840,39 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
         </DropdownMenu.Root>
       ),
     })
-    return cols
-  }, [allSelected, items, selected, visibleCols, sort, compactKey, tags, copy, tagOverlay])
+    const fixasIniciais = cols.filter((col) => col.key === 'sel' || col.key === 'ver')
+    const acaoFinal = cols.filter((col) => col.key === 'tagAction')
+    const usuario = cols
+      .filter((col) => col.key in COLUMN_LABELS)
+      .sort((a, b) => visibleCols.indexOf(a.key) - visibleCols.indexOf(b.key))
+    return [...fixasIniciais, ...usuario, ...acaoFinal].map((col) => {
+      if (!(col.key in COLUMN_LABELS)) return col
+      const label = COLUMN_LABELS[col.key]
+      return {
+        ...col,
+        size: colWidths[col.key],
+        draggable: true,
+        onDragStart: dragStartColumn(col.key),
+        onDragOver: dragOverColumn,
+        onDrop: dropOnColumn(col.key),
+        onDragEnd: () => setDragColKey(null),
+        headerClassName: `relative ${col.headerClassName ?? ''}`.trim(),
+        headerRender: () => (
+          <div className="flex items-center gap-1 pr-2">
+            {col.headerRender ? col.headerRender() : col.header}
+            <span
+              role="separator"
+              aria-orientation="vertical"
+              aria-label={`Redimensionar coluna ${label}`}
+              title="Arraste para redimensionar"
+              onPointerDown={(e) => iniciarResize(col.key, e)}
+              className="absolute right-0 top-0 h-full w-1.5 cursor-col-resize select-none hover:bg-accent/40"
+            />
+          </div>
+        ),
+      }
+    })
+  }, [allSelected, items, selected, visibleCols, colWidths, sort, compactKey, tags, copy, tagOverlay, source, dragColKey])
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
   const periodLabel = periodPreset === '30' ? 'Últimos 30 dias'
@@ -987,23 +1141,80 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
               <span>{allFiltered ? `${total} selecionadas` : `Selecionar todas ${selectedItems.length}/${total}`}</span>
             </button>
 
-            <DropdownMenu.Root>
-              <DropdownMenu.Trigger asChild>
-                <Button variant="secondary">Colunas <ChevronDown className="ml-1 h-4 w-4" /></Button>
-              </DropdownMenu.Trigger>
-              <DropdownMenu.Portal>
-                <DropdownMenu.Content align="start" sideOffset={6} className="surface-raised z-40 w-64 p-2 shadow">
-                  {Object.entries(COLUMN_LABELS).map(([key, label]) => (
-                    <DropdownMenu.CheckboxItem key={key} checked={visibleCols.includes(key)}
-                      onCheckedChange={(checked) =>
-                        setVisibleCols((v) => (checked === true ? [...v, key] : v.filter((x) => x !== key)))}
-                      className="flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-hover">
-                      {label}
-                    </DropdownMenu.CheckboxItem>
-                  ))}
-                </DropdownMenu.Content>
-              </DropdownMenu.Portal>
-            </DropdownMenu.Root>
+            <div className="relative" ref={colManagerRef}>
+              <Button variant="secondary" aria-expanded={colManagerOpen} aria-haspopup="dialog"
+                onClick={() => setColManagerOpen((aberto) => !aberto)}>
+                Colunas <ChevronDown className="ml-1 h-4 w-4" />
+              </Button>
+              {colManagerOpen && (
+                <div role="dialog" aria-label="Colunas" aria-modal={false}
+                  className="surface-raised absolute left-0 top-full z-40 mt-2 w-72 rounded-sm border p-3 shadow"
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape') {
+                      event.stopPropagation()
+                      setColManagerOpen(false)
+                    }
+                  }}>
+                  <label className="mb-1 block text-xs font-medium text-[var(--ink-muted)]" htmlFor="col-search">
+                    Buscar coluna
+                  </label>
+                  <input id="col-search" autoFocus value={colSearch}
+                    onChange={(event) => setColSearch(event.target.value)}
+                    placeholder="Buscar coluna..."
+                    className="field h-9 w-full rounded-sm px-2 text-sm" />
+                  <div className="mt-2 max-h-64 space-y-1 overflow-y-auto">
+                    {(() => {
+                      const termo = colSearch.trim().toLowerCase()
+                      const grupos = [...new Set(colKeys.map((key) => COLUMN_GROUPS[key] ?? 'Outras'))]
+                      return grupos.map((grupo) => {
+                        const itens = colKeys.filter((key) =>
+                          (COLUMN_GROUPS[key] ?? 'Outras') === grupo &&
+                          (!termo || COLUMN_LABELS[key].toLowerCase().includes(termo)),
+                        )
+                        if (!itens.length) return null
+                        return (
+                          <div key={grupo} role="group" aria-label={grupo}>
+                            <p className="px-1 pt-2 text-[10px] font-semibold uppercase tracking-wide text-[var(--ink-muted)]">
+                              {grupo}
+                            </p>
+                            {itens.map((key) => (
+                              <label key={key}
+                                className="flex cursor-pointer items-center gap-2 rounded-sm px-1 py-1 text-sm hover:bg-hover">
+                                <input type="checkbox" aria-label={COLUMN_LABELS[key]}
+                                  checked={visibleCols.includes(key)}
+                                  onChange={(event) => toggleColumn(key, event.target.checked)} />
+                                <span>{COLUMN_LABELS[key]}</span>
+                              </label>
+                            ))}
+                          </div>
+                        )
+                      })
+                    })()}
+                  </div>
+                  {hiddenCols.length > 0 && (
+                    <div className="mt-2 border-t pt-2 text-xs text-[var(--ink-muted)]">
+                      <span>{hiddenCols.length} oculta(s)</span>
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {hiddenCols.map((key) => (
+                          <button key={key} type="button" onClick={() => toggleColumn(key, true)}
+                            className="rounded-full border px-2 py-0.5 text-xs focus-ring"
+                            aria-label={`Mostrar coluna ${COLUMN_LABELS[key]}`}>
+                            + {COLUMN_LABELS[key]}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  <div className="mt-3 flex items-center justify-between border-t pt-2">
+                    <button type="button" className="text-xs underline focus-ring"
+                      onClick={() => setVisibleCols(cfg.defaultColumns)}>
+                      Restaurar padrões
+                    </button>
+                    <Button variant="secondary" size="sm" onClick={() => setColManagerOpen(false)}>Fechar</Button>
+                  </div>
+                </div>
+              )}
+            </div>
 
             <TagDropdown
               open={tagMenuOpen}

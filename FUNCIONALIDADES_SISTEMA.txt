@@ -71,7 +71,8 @@ Componente unico (DocumentExplorer) configurado por tipo; nao ha barras copiadas
 - Engrenagem de agendamento: visivel, desabilitada, com tooltip "Em breve".
 
 5.2) Painel cinza de busca
-- NF-e: abas em texto com sublinhado (Recebidas / Emitidas), refletidas na URL (?aba=), com deep link e voltar/avancar.
+- NF-e: abas em texto com sublinhado (Recebidas / Emitidas / Transporte / Citadas), refletidas na URL (?aba=), com deep link e voltar/avancar.
+- "Transporte" lista NF-e em que o CNPJ da empresa e o transportador; "Citadas" lista NF-e em que o CNPJ aparece em campo de terceiro (autXML/retirada/entrega). Cada nota aparece em UMA aba, pela precedencia Emitidas > Recebidas > Transporte > Citadas.
 - NFC-e e NFS-e: sem abas.
 - Seletor de campo: Conteudo / Nome-CNPJ / Chave de Acesso / Numero (rotulos NF-e: "Conteudo da NF-e", "Nome/CNPJ da Empresa", "Chave de Acesso", "Numero da NF-e").
   Condicao: apenas "Conteudo" esta habilitado; os demais aparecem desabilitados com "Disponivel em breve" porque o servidor ainda nao filtra por q_field.
@@ -99,9 +100,11 @@ Componente unico (DocumentExplorer) configurado por tipo; nao ha barras copiadas
 - Coluna "Ver nota": botao que abre modal "Detalhes da nota" (nao navega para a propria lista).
   Modal mostra: tipo, chave completa com botao copiar, numero/serie, emissao, valor, situacao, emitente/destinatario, origem, nivel Resumo/Completo e etiquetas.
   Botoes: "Baixar XML" (habilitado quando xml_disponivel; senao tooltip "XML indisponivel (retencao ou resumo)") e "Visualizar DANFE" (habilitado para NFC-e, NF-e recebida e NF-e emitida com XML autorizado e nivel Completo; abre cupom/PDF gerado localmente, com Baixar PDF e Consulta oficial). Nota em Resumo ou sem XML por retencao de 100 dias: bloqueada com explicacao. Lote de DANFE em ZIP limitado a 50.
-- Colunas: Ver nota, Emissao (ordenavel por clique), Numero, Valor (ordenacao desabilitada enquanto nao ha suporte do servidor), Chave de acesso COMPLETA em fonte monoespacada com botao copiar (opcao "compacta" so se o usuario escolher), Status (selo colorido), Etiquetas (selos coloridos, "- " quando vazias e "+N" quando excedem 3), CNPJ/CPF emitente e destinatario formatados com nome em segunda linha menor. Coluna Tipo disponivel, desmarcada por padrao em tela de tipo unico.
+- Colunas: Ver nota, Emissao (ordenavel por clique, ciclo desc/asc/padrao), Numero, Valor (ordenacao desc/asc quando a consulta indexada esta ativa), Chave de acesso COMPLETA em fonte monoespacada com botao copiar (opcao "compacta" so se o usuario escolher), Status (selo colorido), Etiquetas (selos coloridos, "- " quando vazias e "+N" quando excedem 3), CNPJ/CPF emitente e destinatario formatados com nome em segunda linha menor. Coluna Tipo disponivel, desmarcada por padrao em tela de tipo unico.
 - Acao por linha: icone de etiqueta abre menu com marcar/desmarcar etiquetas da nota.
-- "Colunas": menu Radix DropdownMenu; preferencia salva no localStorage com chave versionada por usuario e tipo.
+- "Colunas": popover com busca, secoes (Dados da nota / Partes / Organizacao), marcar/desmarcar coluna, atalho "+N ocultas", "Restaurar padroes" e fechamento por Esc/clique fora. Colunas fixas (checkbox, Ver nota, Etiquetar) nao podem ser removidas.
+- Reordenacao das colunas por arrastar o cabecalho; redimensionamento por arrastar a alca na borda direita (limites 80-640 px). Cabeçalhos ordenaveis sao botoes acessiveis por teclado.
+- Preferencia de colunas (ordem, visibilidade e larguras) salva no localStorage com chave versionada por usuario + tipo + aba.
 - "Etiquetas": mostra as etiquetas criadas; sem etiquetas, exibe apenas "Gerenciar etiquetas". "Aplicar etiqueta" e "Remover etiqueta" aparecem somente apos selecionar uma etiqueta. Botao desabilitado sem selecao de notas, com tooltip.
 - "Baixar e compartilhar": menu Radix com XML (ZIP), Excel e DANFE (somente NF-e emitida). Acoes sem suporte ficam desabilitadas com tooltip.
 - "Relatórios" NAO aparece (nao ha acao real implementada). Menu "Manifestar" NAO aparece (flag desligada).
@@ -188,8 +191,11 @@ Componente unico (DocumentExplorer) configurado por tipo; nao ha barras copiadas
 - Tabela document_index (Postgres/Supabase) consolida metadados de NFC-e, NF-e recebida, NF-e emitida e NFS-e.
 - Identidade logica: (company_id, document_type, document_key). Triggers + backfill aplicados.
 - Regras: documento_nivel nunca rebaixa; enriquecimento preservado; situacao nula quando desconhecida.
+- Papeis NF-e: colunas aditivas `papeis text[]` e `aba` derivada (recebida | emitida | transporte | citada) via migration 0030 (rollback em supabase/rollbacks/0030_document_papeis_aba_down.sql). Precedencia Emitidas > Recebidas > Transporte > Citadas; resumo (resNFe) nunca classifica Transporte/Citada.
+- Classificacao no backend: app/services/document_papeis.py (funcao pura) usada pelos runners de NF-e recebida e emitida; falha de classificacao nao bloqueia o download.
 - document_sync_state guarda ultima consulta completa/status por empresa/tipo; NSU/max_nsu permanecem nas tabelas de sync.
-- Endpoints: GET /documents/query (flag ligada), GET /documents/sync-state, POST /documents/export/xlsx, POST /documents/xml/zip, endpoints de DANFE (secao 12).
+- Endpoints: GET /documents/query (flag ligada; aceita `aba` e sort `issue_desc|issue_asc|valor_desc|valor_asc`), GET /documents/sync-state, POST /documents/export/xlsx, POST /documents/xml/zip, endpoints de DANFE (secao 12).
+- Backfill de papeis: scripts/backfill_document_papeis_dryrun.py (dry-run por padrao; `--apply` explicito; promove papeis, nunca rebaixa). Execucao em producao pendente de confirmacao do usuario.
 - Rotas legadas /documents permanecem intactas e continuam disponíveis. Dashboard pagina em lotes de 50 para carregar todos os documentos.
 
 =====================================================================
@@ -253,6 +259,7 @@ Componente unico (DocumentExplorer) configurado por tipo; nao ha barras copiadas
 - Validar na interface: DANFE de NF-e recebida com XML de terceiros e lote ZIP ate 50; NF-e recebida real com certificado da filial 0002 (teste letra B autorizado).
 - /notas migrado para barra/DocumentExplorer único; ⌘K com resultados de documentos.
 - q_field/valor_total/ordenação por Valor ativos no front dependem de DOCUMENT_INDEX_ENABLED.
-- Papel_cnpj, eventos_tipos completos, Excel server-side genérico completo.
+- Colunas "Transporte" e "Citadas" dependem da migration 0030 e do backfill de papeis (script dry-run) — execucao em producao pendente de confirmacao.
+- Eventos_tipos completos, Excel server-side generico completo.
 - Emissao, cancelamento e transmissao de documentos — fora do escopo.
 

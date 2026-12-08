@@ -11,13 +11,20 @@ const routeLabels: Record<string, string> = {
   '/admin/licencas': 'Licenças',
 }
 
+const ABA_LABELS: Record<string, string> = {
+  recebidas: 'Recebidas',
+  emitidas: 'Emitidas',
+  transporte: 'Transporte',
+  citadas: 'Citadas',
+}
+
 export function getBreadcrumbs(pathname: string, search = ''): string[] {
   const segments = pathname.split('/').filter(Boolean)
   if (segments.length === 0) return ['Visão geral']
   if (segments[0] === 'notas' && segments[1]) return ['Busca global', 'Detalhe da nota']
   if (segments[0] === 'documentos') {
-    const aba = new URLSearchParams(search).get('aba') === 'emitidas' ? 'Emitidas' : 'Recebidas'
-    if (segments[1] === 'nfe') return ['Fiscal', 'NF-e', aba]
+    const aba = new URLSearchParams(search).get('aba') ?? ''
+    if (segments[1] === 'nfe') return ['Fiscal', 'NF-e', ABA_LABELS[aba] ?? 'Recebidas']
     if (segments[1] === 'nfce') return ['Fiscal', 'NFC-e']
     if (segments[1] === 'nfse') return ['Fiscal', 'NFS-e']
   }

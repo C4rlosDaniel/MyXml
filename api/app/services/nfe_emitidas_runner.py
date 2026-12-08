@@ -13,7 +13,7 @@ import time
 from datetime import datetime, timezone
 
 from app.config import settings
-from app.services import nfe_consulta, nfe_distribuicao
+from app.services import document_papeis, nfe_consulta, nfe_distribuicao
 from app.services.supabase_client import get_supabase_admin, maybe_data
 
 logger = logging.getLogger("myxml.nfe.emitidas")
@@ -352,6 +352,7 @@ def executar(job_id: str) -> None:
 
             # Enriquecimento do indice (best-effort).
             try:
+                papel_info = document_papeis.classificar_papeis(xml, cnpj)
                 idx_patch = {
                     "emitente_nome": getattr(dados, "emitente_nome", "") or None,
                     "destinatario_nome": getattr(dados, "destinatario_nome", "") or None,
@@ -361,6 +362,10 @@ def executar(job_id: str) -> None:
                     "documento_nivel": "completo",
                     "updated_at": _agora(),
                 }
+                if papel_info.get("papeis"):
+                    idx_patch["papeis"] = list(papel_info.get("papeis") or [])
+                if papel_info.get("aba"):
+                    idx_patch["aba"] = str(papel_info.get("aba"))
                 if not idx_patch.get("cfops"):
                     idx_patch.pop("cfops", None)
                 idx_patch = {k: v for k, v in idx_patch.items() if v is not None}
