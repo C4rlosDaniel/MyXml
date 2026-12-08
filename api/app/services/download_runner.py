@@ -22,7 +22,7 @@ logger = logging.getLogger("myxml.download")
 
 from app.services import certificate_vault, document_enrichment
 from app.services.document_index_schema import tem_colunas_filtros
-from app.services.document_ownership import chave_nfce_pertence, nfce_xml_pertence
+from app.services.document_ownership import chave_nfce_pertence, cnpj_da_chave_nfce, nfce_xml_pertence
 from app.services.supabase_client import get_supabase_admin, maybe_data
 from core import excel, notas, sefaz_nfce
 
@@ -435,11 +435,24 @@ def executar(job_id: str) -> None:
             raise sefaz_nfce.SefazErro(f"SEFAZ recusou: {cstat} - {motivo} ({extra})")
 
         chaves_recebidas = len(chaves)
-        chaves = [chave for chave in chaves if chave_nfce_pertence(chave, cnpj_empresa)]
+        chaves_aceitas: list[str] = []
+        outros_cnpjs: set[str] = set()
+        for chave in chaves:
+            if chave_nfce_pertence(chave, cnpj_empresa):
+                chaves_aceitas.append(chave)
+            else:
+                outro = cnpj_da_chave_nfce(chave)
+                if outro:
+                    outros_cnpjs.add(outro)
+        chaves = chaves_aceitas
         ignoradas_chave = chaves_recebidas - len(chaves)
         descartadas_pertencimento += ignoradas_chave
         if ignoradas_chave:
-            log(f"  {ignoradas_chave} documento(s) ignorado(s) por não pertencer(em) ao CNPJ da empresa ({cnpj_empresa}).")
+            dica = ""
+            if outros_cnpjs:
+                lista = ", ".join(sorted(outros_cnpjs))
+                dica = f" CNPJs encontrados nas notas: {lista}. Selecione a empresa correspondente para baixar essas notas."
+            log(f"  {ignoradas_chave} documento(s) ignorado(s) por n\u00e3o pertencer(em) ao CNPJ da empresa ({cnpj_empresa}).{dica}")
 
         if not chaves:
             log(f"  Nenhuma NFC-e emitida nesse período ({motivo or 'sem registros'}).")
