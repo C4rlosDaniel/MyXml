@@ -38,6 +38,11 @@ def _mes_atual_sp() -> tuple[str, str]:
     return inicio.isoformat(), fim.isoformat()
 
 
+def _digitos(valor: object) -> str:
+    import re
+    return re.sub(r"\D", "", str(valor or ""))
+
+
 def _certificados_por_empresa(client) -> dict[str, str]:
     try:
         rows = (
@@ -49,11 +54,33 @@ def _certificados_por_empresa(client) -> dict[str, str]:
         )
     except Exception:
         return {}
-    return {
+    mapa = {
         str(r.get("company_id")): str(r.get("fingerprint_sha256") or "")
         for r in rows
         if r.get("company_id")
     }
+    # Fallback: matriz/filial (mesma raiz CNPJ) compartilha o mesmo A1.
+    # Garante serialização por fingerprint mesmo quando a filial não tem registro próprio.
+    try:
+        empresas = client.from_("companies").select("id, cnpj").execute().data or []
+    except Exception:
+        return mapa
+    raiz_para_fp: dict[str, str] = {}
+    for emp in empresas:
+        cid = str(emp.get("id") or "")
+        fp = mapa.get(cid, "")
+        raiz = _digitos(emp.get("cnpj"))[:8]
+        if fp and len(raiz) == 8 and raiz not in raiz_para_fp:
+            raiz_para_fp[raiz] = fp
+    for emp in empresas:
+        cid = str(emp.get("id") or "")
+        if not cid or mapa.get(cid):
+            continue
+        raiz = _digitos(emp.get("cnpj"))[:8]
+        fp = raiz_para_fp.get(raiz, "")
+        if fp:
+            mapa[cid] = fp
+    return mapa
 
 
 def _jobs_em_andamento(client) -> list[dict]:

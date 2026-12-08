@@ -83,17 +83,72 @@ def save(
     return maybe_data(response)[0]
 
 
-def load(company_id: str) -> tuple[bytes, str]:
-    """Devolve (pfx_bytes, senha) descriptografados — uso exclusivo da API."""
-    client = get_supabase_admin()
-    response = (
+def _digitos(valor: object) -> str:
+    import re
+    return re.sub(r"\D", "", str(valor or ""))
+
+
+def _cnpj_raiz(company_id: str, client) -> str:
+    row = maybe_data(
+        client.from_("companies").select("cnpj").eq("id", company_id).maybe_single().execute()
+    )
+    cnpj = _digitos((row or {}).get("cnpj"))
+    return cnpj[:8] if len(cnpj) >= 8 else ""
+
+
+def _empresas_mesma_raiz(company_id: str, client) -> list[str]:
+    """Empresas com a mesma raiz de CNPJ (matriz/filial) podem compartilhar o mesmo A1."""
+    raiz = _cnpj_raiz(company_id, client)
+    if not raiz:
+        return [company_id]
+    rows = client.from_("companies").select("id, cnpj").execute().data or []
+    ids: list[str] = []
+    for row in rows:
+        cnpj = _digitos(row.get("cnpj"))
+        if len(cnpj) >= 8 and cnpj[:8] == raiz and row.get("id"):
+            ids.append(str(row["id"]))
+    # prioriza a própria empresa
+    if company_id in ids:
+        ids.remove(company_id)
+        ids.insert(0, company_id)
+    elif not ids:
+        ids = [company_id]
+    return ids
+
+
+def _load_row(company_id: str, client) -> dict | None:
+    # 1) Certificado cadastrado diretamente na empresa.
+    row = maybe_data(
         client.from_("company_certificates")
-        .select("pfx_enc, senha_enc")
+        .select("company_id, pfx_enc, senha_enc, cnpj, razao_social, valido_ate, created_at, updated_at, fingerprint_sha256")
         .eq("company_id", company_id)
         .maybe_single()
         .execute()
     )
-    row = maybe_data(response)
+    if row:
+        return row
+    # 2) Fallback: certificado de matriz/filial da mesma raiz CNPJ.
+    #    O certificado autentica; o CNPJ consultado é o da empresa selecionada.
+    for outra_id in _empresas_mesma_raiz(company_id, client):
+        if outra_id == company_id:
+            continue
+        outro = maybe_data(
+            client.from_("company_certificates")
+            .select("company_id, pfx_enc, senha_enc, cnpj, razao_social, valido_ate, created_at, updated_at, fingerprint_sha256")
+            .eq("company_id", outra_id)
+            .maybe_single()
+            .execute()
+        )
+        if outro:
+            outro["_compartilhado_de_company_id"] = outra_id
+            return outro
+    return None
+
+
+def load(company_id: str) -> tuple[bytes, str]:
+    """Devolve (pfx_bytes, senha) descriptografados - uso exclusivo da API."""
+    client = get_supabase_admin()
+    row = _load_row(company_id, client)
     if not row:
         raise LookupError("Nenhum certificado cadastrado para esta empresa.")
     return decrypt(row["pfx_enc"]), decrypt(row["senha_enc"]).decode("utf-8")
@@ -101,11 +156,16 @@ def load(company_id: str) -> tuple[bytes, str]:
 
 def info(company_id: str) -> dict | None:
     client = get_supabase_admin()
-    response = (
-        client.from_("company_certificates")
-        .select("cnpj, razao_social, valido_ate, created_at, updated_at, fingerprint_sha256")
-        .eq("company_id", company_id)
-        .maybe_single()
-        .execute()
-    )
-    return maybe_data(response)
+    row = _load_row(company_id, client)
+    if not row:
+        return None
+    compartilhado_de = row.pop("_compartilhado_de_company_id", None)
+    # não expor blobs criptografados
+    row.pop("pfx_enc", None)
+    row.pop("senha_enc", None)
+    if compartilhado_de:
+        row["compartilhado"] = True
+        row["compartilhado_de_company_id"] = compartilhado_de
+    else:
+        row["compartilhado"] = False
+    return row
