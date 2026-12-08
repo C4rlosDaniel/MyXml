@@ -1,4 +1,4 @@
-import { Download, FileText, Info, Play, RefreshCw } from 'lucide-react'
+import { Download, FileText, Play, RefreshCw } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import {
   Button,
@@ -97,14 +97,6 @@ export function NfsePage() {
       info('Selecione uma empresa.')
       return
     }
-    if (!habilitado) {
-      info(
-        'Consulta indisponível.',
-        'O download de NFS-e ainda não está liberado para esta empresa.',
-      )
-      return
-    }
-
     startRef.current = true
     finishedRef.current = false
     resumingRef.current = false
@@ -278,19 +270,6 @@ export function NfsePage() {
           Download das notas de serviço pelo Ambiente de Dados Nacional (ADN).
         </p>
       </header>
-
-      {!habilitado && (
-        <div className="mb-5 flex items-start gap-3 rounded-sm border border-line bg-subtle p-4">
-          <Info className="mt-0.5 h-5 w-5 shrink-0 text-txt-muted" />
-          <div className="text-sm text-txt-secondary">
-            <p className="font-semibold text-txt-primary">Consulta indisponível</p>
-            <p className="mt-1">
-              O download de NFS-e ainda não está liberado para esta empresa. Assim que estiver,
-              os XMLs aparecerão aqui.
-            </p>
-          </div>
-        </div>
-      )}
 
       <div className="grid gap-5 lg:grid-cols-3">
         <Card className="p-5 lg:col-span-1">

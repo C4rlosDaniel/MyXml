@@ -1,4 +1,4 @@
-import { Download, FileText, Info, Play, RefreshCw, Tag as TagIcon, Trash2 } from 'lucide-react'
+import { Download, FileText, Play, RefreshCw, Tag as TagIcon, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -199,10 +199,6 @@ export function NfeEmitidasPage() {
     if (startRef.current || running) return
     if (!companyId) {
       info('Selecione uma empresa.')
-      return
-    }
-    if (!habilitado) {
-      info('Consulta indisponível.', 'O download de NF-e ainda não está liberado.')
       return
     }
     if (chaves.length === 0) {
@@ -416,19 +412,6 @@ export function NfeEmitidasPage() {
           </Button>
         </div>
       </header>
-
-      {!habilitado && (
-        <div className="mb-5 flex items-start gap-3 rounded-sm border border-line bg-subtle p-4">
-          <Info className="mt-0.5 h-5 w-5 shrink-0 text-txt-muted" />
-          <div className="text-sm text-txt-secondary">
-            <p className="font-semibold text-txt-primary">Consulta indisponível</p>
-            <p className="mt-1">
-              O módulo NF-e está desabilitado no momento. Assim que um certificado A1 for
-              cadastrado, as consultas poderão ser feitas aqui.
-            </p>
-          </div>
-        </div>
-      )}
 
       <div className="grid gap-5 lg:grid-cols-3">
         <Card className="p-5 lg:col-span-1">
