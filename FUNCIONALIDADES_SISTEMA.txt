@@ -243,10 +243,10 @@ Componente unico (DocumentExplorer) configurado por tipo; nao ha barras copiadas
 =====================================================================
 19) ESTADO DE VALIDACAO E PUBLICACAO
 =====================================================================
-- Web: typecheck e Vitest aprovados (19 testes). API: 122 testes pytest aprovados; nenhuma falha conhecida.
-- Reconciliação prod (read-only): document_index=705, todos nfce, 705 com XML, 0 resumo; demais tipos 0.
-- Deploy atual: commit 5287d6a — Render live (dep-dcb08mks728c739h7hkg) e Vercel READY (dpl_4zknEC265jMA1wnJJb8jH48aMeWA), mesmo hash em main.
-- Bundle verificado: DANFCE - NFC-e, Consulta oficial, DANFE (ZIP de PDFs), BUSCA AUTOMATICA ATIVADA.
+- Web: typecheck e Vitest aprovados (36 testes). API: 146 testes pytest aprovados; nenhuma falha conhecida.
+- Reconciliação prod (read-only): document_index=713, todos nfce, 0 NF-e; migrations 0029 (etiquetas profissionais) e 0030 (papeis/aba) aplicadas e verificadas em 08/12/2026.
+- Deploy atual: commit 5542f8f — Render live (dep-dcbmk4e7bikc7387ci30, API 31333f0) e Vercel READY (dpl_EwxmNrgVpuB4uikMiQoW1BSutANj), mesmo hash em main.
+- Bundle verificado: sem "Selecionar todas"; abas Recebidas/Emitidas/Transporte/Citadas e gerenciador de colunas presentes.
 - Migrations aplicadas em prod: 0025, 0026 e 0027.
 - Flags em produção: DOCUMENT_INDEX_ENABLED=true, SEFAZ_THROTTLE_ENABLED=true, AUTO_SYNC_ENABLED=true, MANIFESTACAO_ENABLED=false, NFE_ENABLED=true (producao), NFSE_ENABLED=true, SPED_ENABLED=true.
 
