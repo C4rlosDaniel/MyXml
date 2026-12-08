@@ -23,6 +23,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "api"))
 
+from app.services.document_index_schema import tem_colunas_papeis  # noqa: E402
 from app.services.document_papeis import ORDEM_PAPEIS, classificar_papeis  # noqa: E402
 from app.services.supabase_client import get_supabase_admin  # noqa: E402
 
@@ -51,9 +52,21 @@ def main() -> int:
         return 2
 
     client = get_supabase_admin()
+    tem_papeis = tem_colunas_papeis(client)
+    colunas = (
+        "company_id,document_type,document_key,storage_path,xml_disponivel,"
+        "documento_nivel,emitente_cnpj,destinatario_cnpj"
+    )
+    if tem_papeis:
+        colunas += ",aba,papeis"
+    else:
+        print("AVISO: colunas papeis/aba ausentes (migration 0030 pendente); dry-run segue sem estado atual.")
+    if args.apply and not tem_papeis:
+        print("ERRO: migration 0030 nao aplicada; --apply abortado.", file=sys.stderr)
+        return 2
     q = (
         client.from_("document_index")
-        .select("company_id,document_type,document_key,storage_path,xml_disponivel,documento_nivel,aba,papeis,emitente_cnpj,destinatario_cnpj")
+        .select(colunas)
         .eq("company_id", args.company_id)
         .eq("xml_disponivel", True)
         .limit(args.limit)
