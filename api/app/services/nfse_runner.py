@@ -18,7 +18,9 @@ import time
 from datetime import datetime, timezone
 
 from app.config import settings
-from app.services import nfse_adn
+from app.services import document_enrichment, nfse_adn
+from app.services.document_index_schema import tem_colunas_filtros
+from app.services.document_ownership import nfse_pertence
 from app.services.supabase_client import get_supabase_admin, maybe_data
 
 logger = logging.getLogger("myxml.nfse")
@@ -253,6 +255,7 @@ def executar(job_id: str) -> None:
     baixadas = 0
     ja_existiam = 0
     erros = 0
+    ignoradas_pertencimento = 0
     linhas: list[str] = []
 
     def _cancelado() -> bool:
@@ -416,6 +419,19 @@ def executar(job_id: str) -> None:
                         parou_em = item_nsu
                         break
 
+                    if not nfse_pertence(documento, cnpj):
+                        ignoradas_pertencimento += 1
+                        mensagem_log = (
+                            f"[{item_nsu}] documento ignorado por não pertencer ao CNPJ da empresa"
+                        )
+                        log(mensagem_log)
+                        ultimo_ok = item_nsu
+                        _salvar_estado(client, empresa, item_nsu)
+                        nsu = item_nsu + 1
+                        processados += 1
+                        atualizar_progresso(nsu, inicio, fim)
+                        continue
+
                     chave = item.chave or documento.chave
                     caminho = f"{empresa}/nfse/{item_nsu}.xml"
                     try:
@@ -444,7 +460,9 @@ def executar(job_id: str) -> None:
                         "serie": documento.serie,
                         "emitida_em": documento.emitida_em or item.data_geracao,
                         "valor": documento.valor,
-                        "situacao": "cancelada" if documento.cancelada else "autorizada",
+                        "situacao": "cancelada"
+                        if documento.cancelada
+                        else ("substituida" if documento.substituida else "autorizada"),
                         "prestador_cnpj": documento.prestador_cnpj,
                         "tomador_cnpj": documento.tomador_cnpj,
                         "storage_path": caminho,
@@ -481,6 +499,12 @@ def executar(job_id: str) -> None:
                             "documento_nivel": "completo",
                             "updated_at": _agora(),
                         }
+                        if tem_colunas_filtros(client):
+                            enriquecido = document_enrichment.enriquecer_nfse(
+                                documento.xml, cnpj
+                            )
+                            enriquecido.pop("situacao", None)  # situação vem de nfse_notes
+                            idx_patch.update(enriquecido)
                         idx_patch = {k: v for k, v in idx_patch.items() if v is not None}
                         if idx_patch:
                             client.from_("document_index").update(idx_patch).eq("company_id", empresa).eq("document_type", "nfse").eq("document_key", doc_key).execute()
@@ -511,6 +535,8 @@ def executar(job_id: str) -> None:
 
         status_final = "concluido" if erros == 0 else "com_erros"
         mensagem = f"{baixadas} nota(s) nova(s) até o NSU {ultimo_ok}."
+        if ignoradas_pertencimento:
+            mensagem += f" {ignoradas_pertencimento} documento(s) ignorado(s) por não pertencer(em) ao CNPJ."
         if parou_em is not None:
             mensagem += (
                 f" A busca parou no NSU {parou_em}; inicie novamente para continuar."

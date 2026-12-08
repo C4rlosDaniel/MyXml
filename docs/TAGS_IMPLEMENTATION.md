@@ -13,14 +13,14 @@
 | 2. API | `GET /tags?search=&status=`, `PATCH /tags/:id` com status, `DELETE` com contagem, `POST /documents/tags/apply` (200 ou 202+jobId), `GET /jobs/:id`, filtros `tagIds`/`tagMode=and\|or`/`untagged` em `/documents` e `/documents/query` | `api/app/routers/{tags,documents,jobs}.py`, `api/app/services/{tag_service,document_refs}.py`, `api/app/workers/tag_job_worker.py`, `api/app/main.py` |
 | 3. UI/estado | React Query (cache/invalidação/rollback), store de seleção pendente separada do estado persistido, `TagDropdown` tri-state, `TagCheckboxItem`, `TagChip`, `TagFormModal`, `TagManager`, toast com Desfazer/Tentar novamente, skeleton e estados vazios | `web/src/features/tags/*`, `web/src/design-system/Toast.tsx`, `web/src/features/documentos/DocumentExplorer.tsx`, `web/src/main.tsx` |
 | 4. Filtros | "Etiquetadas com" com E/OU, "Sem etiqueta", chips ativos, URL (`tag_ids`, `tag_mode`, `untagged`), seleção explícita por linha (sem "selecionar todas") | `web/src/features/tags/TagFilter.tsx`, `web/src/services/documents.service.ts` |
-| 5. Testes | 146 testes API, 36 testes front, specs E2E | `api/tests/test_tags_pro.py`, `web/src/features/tags/*.test.tsx`, `web/e2e/tags.spec.ts` |
+| 5. Testes | 155 testes API, 47 testes front, specs E2E | `api/tests/test_tags_pro.py`, `web/src/features/tags/*.test.tsx`, `web/e2e/tags.spec.ts` |
 
 ### Como validar localmente
 
 ```powershell
-cd api; .\.venv\Scripts\python.exe -m pytest tests -q      # 146 passed
-cd web; npm run typecheck; npm test                         # 31 passed
-cd web; npx tsc --noEmit                                    # E2E (opcional)
+cd api; .\.venv\Scripts\python.exe -m pytest tests -q      # 155 passed
+cd web; npm run typecheck; npm run lint; npm test            # 47 passed
+cd web; npm run build
 # E2E (precisa de front + API configurados):
 cd web; $env:E2E_BASE_URL='http://localhost:5173'; npx playwright test
 ```
@@ -38,24 +38,74 @@ Nome obrigatório, até 30 caracteres, único por empresa ignorando maiúsculas.
 `PATCH` aceita `status` (`ativa|inativa`). `DELETE` devolve `affected` (nº de
 vínculos removidos) para a confirmação na UI.
 
+### `POST /documents/tags/selection-state`
+```json
+{
+  "company_id": "uuid",
+  "documentIds": [{"document_type": "nfce", "document_key": "44 dígitos"}]
+}
+```
+Retorna `total` + `tags[] {tagId,name,color,count}`; `checked` quando
+`count=total`, `mixed` quando `0<count<total`, `unchecked` quando `count=0`;
+exibe `count de total`, ex. `2 de 3`. Só refs explícitas; sem `filter` na UI;
+`filter + excludeIds` permanece compatibilidade API legada; `company_id` em
+todas as consultas; sem cross-company. `POST` aceita `items` alias.
+
 ### `POST /documents/tags/apply`
 ```json
 {
   "company_id": "uuid",
-  "tagIdsToAdd": ["uuid"],
-  "tagIdsToRemove": [],
   "documentIds": [{"document_type": "nfce", "document_key": "44 dígitos"}],
-  "filter": {"types": ["nfce"], "q": "…", "tagIds": [], "untagged": false},
-  "excludeIds": [],
-  "total": 350
+  "changes": [
+    {
+      "tagId": "uuid",
+      "action": "add",
+      "documentIds": [{"document_type": "nfce", "document_key": "44 dígitos"}]
+    },
+    {"tagId": "uuid-2", "action": "remove"}
+  ],
+  "total": 3
 }
 ```
-- Idempotente: `upsert`/`delete` + RPC `apply_document_tags` em uma transação;
-  auditoria (`document_tag_events`) só para mudanças efetivas.
-- `200` com `{added, removed, affected, async:false}` até 100 documentos.
-- `202` com `{jobId, total, async:true}` quando vem por `filter` ou passa de
-  100 documentos — o filtro é resolvido no backend; o front não envia 350 ids.
-- Desfazer = nova chamada com `tagIdsToAdd`/`tagIdsToRemove` invertidos.
+**Per-tag tri-state / diff (B2):**
+- `changes` é lista por etiqueta; `action` `add|remove`; `documentIds` por
+  etiqueta opcional restringe refs; sem ele usa `documentIds` global; `documentIds`
+  top-level são refs da seleção. `documentIds` top-level é obrigatório quando
+  `changes` non-empty; `filter` não pode ser combinado; explicit refs, sem
+  `select all`. `documentIds` por etiqueta (se fornecido) são exatamente as refs
+  a adicionar/remover; `preparar_changes` recalcula diff no servidor.
+- `checked` + clique -> `unchecked` (remove de todas); `unchecked`/`mixed` +
+  clique -> `checked` (adiciona só onde falta); `mixed` não remove quem já tem;
+  `mixed` nunca resulta de clique pendente, só estado base. `nextToggleState`.
+- Main button exact: `Adicionar X a N nota(s)`; `Remover X de N nota(s)`;
+  `Aplicar alterações (+A / −R)`; `Aplicar alterações`; `Aplicar alterações`
+  é rótulo desabilitado sem diff; quando há diff múltiplo o rótulo ativo é
+  `Aplicar alterações (+A / −R)`; resposta sem diff `Nenhuma alteração efetiva`.
+- `summary[] {tagId,name,action,changed}`; `added`,`removed`,`affected`;
+  `message` `X adicionada a N nota(s); X removida de N nota(s)`; `undo[]`
+  inversão exata `{tagId, action invertida, documentIds}`; só refs realmente
+  alteradas; no-op não aparece em `summary`, `undo`, auditoria. `undo` aplica
+  nova chamada `changes`, idempotente; no-op retorna `affected=0`.
+- Idempotente: RPC `apply_document_tag_changes(uuid,jsonb,uuid)`; auditoria
+  `document_tag_events` só mudanças efetivas; auditoria por vínculo (`aplicada`
+  ou `removida`, `tag_id`, `tag_name`, `document_type`, `document_key`,
+  `actor_user_id`, `created_at`); preserva histórico. `apply_document_tags`
+  legado mantido. `200 async:false`, até 100 refs, síncrono.
+
+**Legado:** `tagIdsToAdd` / `tagIdsToRemove` (`_ids` alias
+`tag_ids_to_add`/`tag_ids_to_remove`); sem `changes`, `documentIds`, refs da
+seleção, `filter`, `excludeIds`, `total` conforme payload antigo; `202+jobId`
+quando `filter` ou >100; worker jobs legados. `tagMode=and|or`, `any|all`,
+`untagged`; `tag_ids`, `tag`; filtros não são removidos. `Nova etiqueta`;
+`Gerenciar etiquetas`; busca; `Desmarcar selecao`. `document_tag_events` já existe
+(migration 0029); migration 0031 aditiva cria só `apply_document_tag_changes`;
+migration pendente de aplicar; no-op de status requer só a função no banco.
+
+**B1:** chip `x`; `Remover etiqueta {nome} da nota {número}`; optimistic removal;
+toast `Etiqueta removida` + `Desfazer`; revert on error; `+N` lista todas com
+`x`; linha `Etiquetar`; detalhe `+ Etiqueta`; `aplicarChanges`; `removerTagDaLinha`;
+`adicionarTagNaLinha`; audit retained. Toast erro `Tentar novamente`. `pending`
+só estado de UI.
 
 ### `GET /jobs/:id`
 `{id, status, total, processed, affected, progress, error, created_at, ...}`.
@@ -74,9 +124,13 @@ nenhuma etiqueta. As notas já retornam `tags[] {id,name,color}`.
    introduzir um `document_id` numérico. É estável entre NF-e/NFC-e/NFS-e e
    evita migrar 705 vínculos existentes. `document_type` usa os valores atuais
    (`nfce`, `nfe_recebida`, `nfe_emitida`, `nfse`), não `NFE|NFCE|NFSE`.
-3. **Seleção de etiqueta:** modelo de checkbox por etiqueta substituiu
-   "Aplicar etiqueta"/"Remover etiqueta". Marcar = aplicar; desmarcar = remover.
-   Os itens soltos foram removidos para evitar ambiguidade de estado.
+3. **Seleção de etiqueta:** modelo tri-state por etiqueta (`checked`, `mixed`,
+   `unchecked`, `count de total`) substituiu ações soltas `Aplicar etiqueta` /
+   `Remover etiqueta`. Clique `mixed`/`unchecked` -> `checked`; `checked` ->
+   `unchecked`; `mixed` adiciona nas restantes sem remover quem já tem; `checked`
+   remove de todas; `unchecked` adiciona a todas. Chips por nota têm `x`;
+   remocao individual não confunde estado tri-state do lote. `Remover etiqueta`
+   no chip só remove a etiqueta da nota, com `Desfazer`.
 4. **Aplicação pendente:** `pending` separado do estado persistido; `Aplicar` só
    ativa com diff e o painel permanece aberto durante a operação.
 5. **Lote:** apenas `documentIds` da seleção explícita por linha (checkbox). O

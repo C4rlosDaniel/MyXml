@@ -9,6 +9,7 @@ from app.config import settings
 from app.security import get_current_user
 from app.services import certificate_vault, cnpj as cnpj_service
 from app.services.access import allowed_company_ids
+from app.services.document_ownership import mesma_raiz_cnpj
 from app.services.supabase_client import get_supabase_admin, maybe_data
 from core.certificado import CertificadoInvalido, carregar
 
@@ -183,15 +184,19 @@ async def enviar_certificado(
             detail=f"CNPJ do certificado inválido: {cnpj_service.motivo_invalido(cnpj_cert)}.",
         )
     atual = maybe_data(
-        client.from_("companies").select("cnpj").eq("id", company_id).maybe_single().execute()
+        client.from_("companies")
+        .select("cnpj, razao_social")
+        .eq("id", company_id)
+        .maybe_single()
+        .execute()
     )
     cnpj_cadastrado = cnpj_service.normalizar((atual or {}).get("cnpj"))
-    if cnpj_cadastrado and cnpj_cadastrado != cnpj_cert:
+    if cnpj_cadastrado and not mesma_raiz_cnpj(cnpj_cadastrado, cnpj_cert):
         raise HTTPException(
             status_code=400,
             detail=(
-                "O CNPJ do certificado é diferente do CNPJ cadastrado nesta empresa. "
-                "Corrija o cadastro em Empresas antes de continuar."
+                "O CNPJ do certificado não pertence à mesma raiz da empresa. "
+                "Matriz e filiais da mesma raiz podem compartilhar o certificado."
             ),
         )
     if not cnpj_service.valido(cnpj_cadastrado):
@@ -208,15 +213,15 @@ async def enviar_certificado(
     certificate_vault.save(
         company_id, content, senha, dados.cnpj, dados.razao_social, validade
     )
+    # Certificado só autentica. Nunca alterar CNPJ/razão social da empresa
+    # nem definir o CNPJ consultado a partir dos dados internos do A1.
     client.from_("companies").update({
-        "cnpj": dados.cnpj,
-        "razao_social": dados.razao_social,
         "cert_validade": validade,
     }).eq("id", company_id).execute()
 
     return {
-        "cnpj": dados.cnpj,
-        "razaoSocial": dados.razao_social,
+        "cnpj": cnpj_cadastrado or cnpj_cert,
+        "razaoSocial": str((atual or {}).get("razao_social") or ""),
         "validade": validade,
         "titular": dados.titular,
     }

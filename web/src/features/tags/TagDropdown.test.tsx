@@ -20,7 +20,6 @@ function renderDropdown(overrides: Partial<ComponentProps<typeof TagDropdown>> =
     selectionCount: 2,
     canManage: true,
     applying: false,
-    payloadBase: { total: 2 },
     onApply: vi.fn().mockResolvedValue({ async: false }),
     onManage: vi.fn(),
     onCreate: vi.fn(),
@@ -35,7 +34,7 @@ describe('TagDropdown', () => {
     expect(await screen.findByText('2 notas selecionadas')).toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: 'BAR, marcada em algumas' })).toHaveAttribute('aria-checked', 'mixed')
     expect(screen.getByRole('checkbox', { name: 'Loja, não marcada' })).toHaveAttribute('aria-checked', 'false')
-    expect(screen.getByRole('checkbox', { name: 'BAR, marcada em algumas' })).toHaveTextContent('3')
+    expect(screen.getByRole('checkbox', { name: 'BAR, marcada em algumas' })).toHaveTextContent('1 de 2')
   })
 
   it('desabilita o botão quando não há notas selecionadas', () => {
@@ -56,12 +55,12 @@ describe('TagDropdown', () => {
   it('Aplicar começa desabilitado e cita nome/quantidade após marcar', async () => {
     const onApply = vi.fn().mockResolvedValue({ async: false })
     renderDropdown({ onApply })
-    expect(screen.getByRole('button', { name: 'Aplicar alterações a 2 notas' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Aplicar alterações' })).toBeDisabled()
     await userEvent.click(screen.getByRole('checkbox', { name: 'Loja, não marcada' }))
-    const aplicar = screen.getByRole('button', { name: 'Aplicar Loja a 2 notas' })
+    const aplicar = screen.getByRole('button', { name: 'Adicionar Loja a 2 notas' })
     expect(aplicar).toBeEnabled()
     await userEvent.click(aplicar)
-    await waitFor(() => expect(onApply).toHaveBeenCalledWith(['t2'], []))
+    await waitFor(() => expect(onApply).toHaveBeenCalledWith([{ tagId: 't2', action: 'add' }]))
   })
 
   it('navega com setas e alterna com Enter', async () => {
@@ -76,7 +75,7 @@ describe('TagDropdown', () => {
     const onOpenChange = vi.fn()
     renderDropdown({ onOpenChange })
     await userEvent.click(screen.getByRole('checkbox', { name: 'Loja, não marcada' }))
-    expect(screen.getByRole('button', { name: 'Aplicar Loja a 2 notas' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Adicionar Loja a 2 notas' })).toBeEnabled()
     await userEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })

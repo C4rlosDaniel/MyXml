@@ -22,14 +22,28 @@ export interface DocumentRef {
   document_key: string
 }
 
+export interface TagChange {
+  tagId: string
+  action: 'add' | 'remove'
+  documentIds?: DocumentRef[]
+}
+
 export interface ApplyTagsPayload {
   companyId: string
-  tagIdsToAdd: string[]
-  tagIdsToRemove: string[]
+  tagIdsToAdd?: string[]
+  tagIdsToRemove?: string[]
+  changes?: TagChange[]
   documentIds?: DocumentRef[]
   filter?: Record<string, unknown>
   excludeIds?: DocumentRef[]
   total?: number
+}
+
+export interface TagChangeSummary {
+  tagId: string
+  name: string
+  action: 'add' | 'remove'
+  changed: number
 }
 
 export interface ApplyTagsResult {
@@ -40,6 +54,20 @@ export interface ApplyTagsResult {
   added?: number
   removed?: number
   affected?: number
+  summary?: TagChangeSummary[]
+  undo?: TagChange[]
+}
+
+export interface SelectionTagCount {
+  tagId: string
+  name: string
+  color: string | null
+  count: number
+}
+
+export interface SelectionState {
+  total: number
+  tags: SelectionTagCount[]
 }
 
 export interface TagEvent {
@@ -130,13 +158,21 @@ export const tagsService = {
       method: 'POST',
       body: JSON.stringify({
         company_id: payload.companyId,
-        tagIdsToAdd: payload.tagIdsToAdd,
-        tagIdsToRemove: payload.tagIdsToRemove,
+        tagIdsToAdd: payload.tagIdsToAdd ?? [],
+        tagIdsToRemove: payload.tagIdsToRemove ?? [],
+        changes: payload.changes ?? [],
         documentIds: payload.documentIds ?? [],
         filter: payload.filter ?? null,
         excludeIds: payload.excludeIds ?? [],
         total: payload.total ?? payload.documentIds?.length ?? 0,
       }),
+    })
+  },
+
+  async selectionState(companyId: string, documentIds: DocumentRef[]): Promise<SelectionState> {
+    return apiRequest<SelectionState>('/documents/tags/selection-state', {
+      method: 'POST',
+      body: JSON.stringify({ company_id: companyId, documentIds }),
     })
   },
 

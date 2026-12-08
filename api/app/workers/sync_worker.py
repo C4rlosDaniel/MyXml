@@ -38,6 +38,59 @@ def _mes_atual_sp() -> tuple[str, str]:
     return inicio.isoformat(), fim.isoformat()
 
 
+def _certificados_por_empresa(client) -> dict[str, str]:
+    try:
+        rows = (
+            client.from_("company_certificates")
+            .select("company_id, fingerprint_sha256")
+            .execute()
+            .data
+            or []
+        )
+    except Exception:
+        return {}
+    return {
+        str(r.get("company_id")): str(r.get("fingerprint_sha256") or "")
+        for r in rows
+        if r.get("company_id")
+    }
+
+
+def _jobs_em_andamento(client) -> list[dict]:
+    try:
+        return (
+            client.from_("document_sync_jobs")
+            .select("id,company_id,document_type,status")
+            .eq("status", "running")
+            .execute()
+            .data
+            or []
+        )
+    except Exception:
+        return []
+
+
+def _bloqueado_por_certificado_compartilhado(
+    job: dict, em_andamento: list[dict], certificados: dict[str, str]
+) -> bool:
+    """Serializa empresas da mesma certificado/fingerprint para evitar 656."""
+    empresa = str(job.get("company_id") or "")
+    tipo = str(job.get("document_type") or "")
+    fingerprint = certificados.get(empresa, "")
+    if not fingerprint:
+        return False
+    for ativo in em_andamento:
+        if str(ativo.get("id") or "") == str(job.get("id") or ""):
+            continue
+        if str(ativo.get("document_type") or "") != tipo:
+            continue
+        if str(ativo.get("company_id") or "") == empresa:
+            return True
+        if certificados.get(str(ativo.get("company_id") or ""), "") == fingerprint:
+            return True
+    return False
+
+
 def claim_job(client=None):
     """Pega o primeiro job 'queued' com update condicional (lock otimista)."""
     client = client or get_supabase_admin()
@@ -51,8 +104,12 @@ def claim_job(client=None):
         .data
         or []
     )
+    certificados = _certificados_por_empresa(client) if candidatos else {}
+    em_andamento = _jobs_em_andamento(client) if candidatos else []
     for job in candidatos:
         tipo = str(job.get("document_type") or "")
+        if _bloqueado_por_certificado_compartilhado(job, em_andamento, certificados):
+            continue
         if tipo in {"nfe_recebida", "nfe_emitida", "nfce", "nfse"}:
             try:
                 sefaz_throttle.check(str(job["company_id"]), tipo)

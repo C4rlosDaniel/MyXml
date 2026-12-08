@@ -1,13 +1,10 @@
-import * as Dialog from '@radix-ui/react-dialog'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import {
-  Check,
   ChevronDown,
   Copy,
   Download,
   Eye,
   FileText,
-  Filter,
   RefreshCw,
   Search,
   SlidersHorizontal,
@@ -19,26 +16,48 @@ import { useMutation } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Button, Card, Input, Modal, StatusBadge, Table, useToast, type Column } from '@/design-system'
 import {
-  TagChip, TagDropdown, TagFilter, TagFormModal, TagManager,
-  useTagJob, useTagsQuery, type TagFilterValue,
+  TagChip,
+  TagDropdown,
+  TagFormModal,
+  TagManager,
+  useTagJob,
+  useTagsQuery,
 } from '@/features/tags'
-import { aplicarTagsLocalmente, type TriState } from '@/features/tags'
-import type { ApplyTagsPayload, ApplyTagsResult, TagJob } from '@/services/tags.service'
+import { aplicarTagsLocalmente } from '@/features/tags'
+import type { ApplyTagsPayload, ApplyTagsResult, DocumentRef, Tag } from '@/services/tags.service'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { useCompany } from '@/features/empresas/CompanyProvider'
-import { documentsService, type DocumentItem, type DocumentsFilters, type DocumentsResponse } from '@/services/documents.service'
-import { nfeEmitidasService } from '@/services/nfeEmitidas.service'
+import {
+  documentsService,
+  type DocumentItem,
+  type DocumentsFilters,
+  type DocumentsResponse,
+  type FacetsResponse,
+} from '@/services/documents.service'
 import { nfeService, type NfeThrottleState } from '@/services/nfe.service'
 import { danfeService, type DanfeTipo } from '@/services/danfe.service'
-import { tagsService, type DocumentType, type Tag } from '@/services/tags.service'
+import { tagsService, type DocumentType } from '@/services/tags.service'
 import {
   COLUMN_GROUPS,
   COLUMN_LABELS,
-  TAG_PALETTE,
+  EMPTY_FILTERS,
   documentConfig,
-  type DrawerFieldKey,
+  filterFieldsFor,
+  sanitizeFilterValues,
+  type DateFieldKey,
   type FieldKey,
+  type FilterOption,
+  type FilterValues,
 } from './documentConfig'
+import {
+  countActiveFilters,
+  formatDateBR,
+  isoDaysAgo,
+  parseFilterValues,
+  toDateInput,
+  writeFilterValues,
+} from './filterValues'
+import { FilterDrawer, type PeriodPreset } from './FilterDrawer'
 import { DanfeViewer } from './DanfeViewer'
 
 export interface DocumentTab {
@@ -60,9 +79,14 @@ interface Props {
 }
 
 const OWNED_PARAMS = [
-  'q', 'q_field', 'status', 'period', 'issue_from', 'issue_to', 'serie', 'numero', 'origem',
-  'valor_min', 'valor_max', 'imported_from', 'imported_to', 'cfop', 'finalidade', 'evento',
-  'nivel', 'tag_ids', 'tag', 'tag_mode', 'untagged', 'page', 'page_size', 'sort',
+  'q', 'q_field', 'status', 'period', 'issue_from', 'issue_to', 'date_field',
+  'serie', 'numero', 'chave', 'origem', 'valor_min', 'valor_max',
+  'cfop', 'finalidade', 'evento', 'nivel', 'tipo_operacao', 'natureza_operacao',
+  'modalidade_frete', 'transportador', 'citada_como', 'manifestacao',
+  'consumidor_documento', 'forma_pagamento', 'emitente', 'destinatario',
+  'prestador', 'tomador', 'intermediario', 'municipio', 'codigo_servico',
+  'iss_retido', 'aliquota_min', 'aliquota_max',
+  'tag_ids', 'tag', 'tag_mode', 'untagged', 'page', 'page_size', 'sort',
 ]
 
 const selectCls = 'field h-10 rounded-sm px-3 text-sm text-txt-primary bg-transparent'
@@ -76,12 +100,6 @@ function fmtDate(v: string | null | undefined) {
   const d = new Date(v)
   if (Number.isNaN(d.getTime())) return '-'
   return d.toLocaleDateString('pt-BR')
-}
-
-function fmtDateBR(iso: string) {
-  if (!iso) return ''
-  const [y, m, d] = iso.split('-')
-  return y && m && d ? `${d}/${m}/${y}` : iso
 }
 
 function fmtDateTime(v: string | null) {
@@ -98,17 +116,55 @@ function formatCnpjCpf(value: string | null | undefined) {
   return String(value ?? '') || '-'
 }
 
-function isoDateDaysAgo(days: number) {
-  const d = new Date()
-  d.setDate(d.getDate() - days)
-  return d.toISOString().slice(0, 10)
-}
-
 type SortState = 'issue_desc' | 'issue_asc' | 'valor_desc' | 'valor_asc'
 
 const SORT_FLOW: Record<'emissao' | 'valor', (SortState | '')[]> = {
   emissao: ['issue_desc', 'issue_asc', ''],
   valor: ['valor_desc', 'valor_asc', ''],
+}
+
+const PRESET_LABEL: Record<PeriodPreset, string> = {
+  padrao: 'Últimos 90 dias',
+  hoje: 'Hoje',
+  ontem: 'Ontem',
+  '7d': 'Últimos 7 dias',
+  mes_atual: 'Mês atual',
+  mes_anterior: 'Mês anterior',
+  personalizado: 'Personalizado',
+}
+
+function presetRange(preset: PeriodPreset, defaultFrom: string): { from: string; to: string } {
+  const hoje = new Date()
+  hoje.setHours(12, 0, 0, 0)
+  const iso = (d: Date) => toDateInput(d)
+  if (preset === 'padrao') return { from: defaultFrom, to: '' }
+  if (preset === 'hoje') return { from: iso(hoje), to: iso(hoje) }
+  if (preset === 'ontem') {
+    const ontem = new Date(hoje)
+    ontem.setDate(ontem.getDate() - 1)
+    return { from: iso(ontem), to: iso(ontem) }
+  }
+  if (preset === '7d') {
+    const inicio = new Date(hoje)
+    inicio.setDate(inicio.getDate() - 6)
+    return { from: iso(inicio), to: iso(hoje) }
+  }
+  if (preset === 'mes_atual') {
+    return { from: iso(new Date(hoje.getFullYear(), hoje.getMonth(), 1, 12)), to: iso(hoje) }
+  }
+  const inicio = new Date(hoje.getFullYear(), hoje.getMonth() - 1, 1, 12)
+  const fim = new Date(hoje.getFullYear(), hoje.getMonth(), 0, 12)
+  return { from: iso(inicio), to: iso(fim) }
+}
+
+function initialPreset(raw: string | null): PeriodPreset {
+  if (raw === 'hoje' || raw === 'ontem' || raw === '7d' || raw === 'mes_atual' || raw === 'mes_anterior' || raw === 'personalizado') return raw
+  if (raw === '30' || raw === '60' || raw === '90' || raw === 'all') return 'personalizado'
+  return 'padrao'
+}
+
+function optionLabel(options: FilterOption[] | undefined, value: string): string {
+  return options?.find((o) => o.value === value)?.label ?? value
 }
 
 export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, consultaHref }: Props) {
@@ -117,8 +173,10 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   const toast = useToast()
   const [sp, setSp] = useSearchParams()
   const cfg = documentConfig[types[0] ?? 'nfce']
-  const defaultPeriod = '90'
-  const activeAba = tabs?.find((t) => t.key === activeTab)?.aba ?? undefined
+  const defaultFrom = useMemo(() => isoDaysAgo(90), [])
+  const defaultDateField: DateFieldKey = 'emitida_em'
+  const activeAba = tabs?.find((t) => t.key === activeTab)?.aba
+    ?? (types[0] === 'nfe_recebida' ? 'recebida' : types[0] === 'nfe_emitida' ? 'emitida' : undefined)
 
   const { data: tags = [], isLoading: tagsLoading } = useTagsQuery(selectedCompanyId, '', '')
   const aplicarTags = useMutation({ mutationFn: (payload: ApplyTagsPayload) => tagsService.apply(payload) })
@@ -126,26 +184,14 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
 
   const [q, setQ] = useState(sp.get('q') ?? '')
   const [qField, setQField] = useState<FieldKey>((sp.get('q_field') as FieldKey) || 'conteudo')
-  const [status, setStatus] = useState(sp.get('status') ?? '')
-  const [issueFrom, setIssueFrom] = useState(sp.get('issue_from') ?? isoDateDaysAgo(90))
+  const [filters, setFilters] = useState<FilterValues>(() => parseFilterValues(sp))
+  const [dateField, setDateField] = useState<DateFieldKey>(() => {
+    const raw = sp.get('date_field') as DateFieldKey | null
+    return raw && ['emitida_em', 'autorizada_em', 'created_at', 'competencia'].includes(raw) ? raw : defaultDateField
+  })
+  const [issueFrom, setIssueFrom] = useState(sp.get('issue_from') ?? defaultFrom)
   const [issueTo, setIssueTo] = useState(sp.get('issue_to') ?? '')
-  const [periodPreset, setPeriodPreset] = useState(sp.get('period') ?? defaultPeriod)
-  const [serie, setSerie] = useState(sp.get('serie') ?? '')
-  const [numero, setNumero] = useState(sp.get('numero') ?? '')
-  const [origem, setOrigem] = useState(sp.get('origem') ?? '')
-  const [valorMin, setValorMin] = useState(sp.get('valor_min') ?? '')
-  const [valorMax, setValorMax] = useState(sp.get('valor_max') ?? '')
-  const [importedFrom, setImportedFrom] = useState(sp.get('imported_from') ?? '')
-  const [importedTo, setImportedTo] = useState(sp.get('imported_to') ?? '')
-  const [cfops, setCfops] = useState<string[]>(sp.getAll('cfop'))
-  const [finalidade, setFinalidade] = useState(sp.get('finalidade') ?? '')
-  const [eventos, setEventos] = useState<string[]>(sp.getAll('evento'))
-  const [nivel, setNivel] = useState(sp.get('nivel') ?? '')
-  const [tagFilter, setTagFilter] = useState<string[]>(() =>
-    [...new Set([...sp.getAll('tag_ids'), ...sp.getAll('tag')])],
-  )
-  const [tagMode, setTagMode] = useState<'and' | 'or'>(sp.get('tag_mode') === 'and' ? 'and' : 'or')
-  const [untagged, setUntagged] = useState(sp.get('untagged') === 'true')
+  const [periodPreset, setPeriodPreset] = useState<PeriodPreset>(() => initialPreset(sp.get('period')))
   const [page, setPage] = useState(Number(sp.get('page') ?? '1') || 1)
   const [pageSize, setPageSize] = useState(Number(sp.get('page_size') ?? '15') || 15)
   const [sort, setSort] = useState<SortState>(() => {
@@ -166,35 +212,17 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   const [detailItem, setDetailItem] = useState<DocumentItem | null>(null)
   const [danfeViewer, setDanfeViewer] = useState<{ documentType: DanfeTipo; documentKey: string } | null>(null)
 
-  useEffect(() => {
-    if (!selectedCompanyId || !types.includes('nfe_recebida')) {
-      setThrottle(null)
-      return
-    }
-    let alive = true
-    nfeService
-      .throttle(selectedCompanyId)
-      .then((s) => { if (alive) setThrottle(s) })
-      .catch(() => { if (alive) setThrottle(null) })
-    return () => { alive = false }
-  }, [selectedCompanyId, types.join(',')])
+  const [facets, setFacets] = useState<FacetsResponse | null>(null)
+  const [facetsLoading, setFacetsLoading] = useState(false)
+  const [facetsError, setFacetsError] = useState<string | null>(null)
+  const [facetsRetry, setFacetsRetry] = useState(0)
 
   const [drawerOpen, setDrawerOpen] = useState(false)
-  const [dStatus, setDStatus] = useState(status)
-  const [dSerie, setDSerie] = useState(serie)
-  const [dNumero, setDNumero] = useState(numero)
-  const [dOrigem, setDOrigem] = useState(origem)
-  const [dValorMin, setDValorMin] = useState(valorMin)
-  const [dValorMax, setDValorMax] = useState(valorMax)
-  const [dImportedFrom, setDImportedFrom] = useState(importedFrom)
-  const [dImportedTo, setDImportedTo] = useState(importedTo)
-  const [dCfops, setDCfops] = useState<string[]>(cfops)
-  const [dFinalidade, setDFinalidade] = useState(finalidade)
-  const [dEventos, setDEventos] = useState<string[]>(eventos)
-  const [dNivel, setDNivel] = useState(nivel)
-  const [dTags, setDTags] = useState<string[]>(tagFilter)
-  const [dTagMode, setDTagMode] = useState<'and' | 'or'>(tagMode)
-  const [dUntagged, setDUntagged] = useState(untagged)
+  const [draft, setDraft] = useState<FilterValues>(filters)
+  const [draftDateField, setDraftDateField] = useState<DateFieldKey>(dateField)
+  const [draftFrom, setDraftFrom] = useState(issueFrom)
+  const [draftTo, setDraftTo] = useState(issueTo)
+  const [draftPreset, setDraftPreset] = useState<PeriodPreset>(periodPreset)
 
   const [tagMenuOpen, setTagMenuOpen] = useState(false)
   const [tagManagerOpen, setTagManagerOpen] = useState(false)
@@ -203,6 +231,8 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   const [formInitialName, setFormInitialName] = useState('')
   const [jobId, setJobId] = useState<string | null>(null)
   const [tagOverlay, setTagOverlay] = useState<Record<string, { tags: Tag[]; pending: boolean }>>({})
+  const [selectionTagCounts, setSelectionTagCounts] = useState<Record<string, number> | null>(null)
+  const [selectionVersion, setSelectionVersion] = useState(0)
   const { data: job } = useTagJob(jobId)
 
   const colStorageKey = `myxml-cols-v3-${profile?.id ?? 'anon'}-${types.join('-')}-${activeTab ?? 'all'}`
@@ -222,22 +252,52 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
       return {}
     }
   })
-
-  useEffect(() => {
-    setPage(1)
-  }, [selectedCompanyId, q, qField, status, issueFrom, issueTo, serie, numero, origem, valorMin, valorMax,
-    importedFrom, importedTo, cfops.join(','), finalidade, eventos.join(','), nivel, tagFilter.join(','),
-    tagMode, untagged, pageSize, sort, types.join(',')])
-
-  useEffect(() => {
-    setSelected({})
-    setTagOverlay({})
-  }, [selectedCompanyId, page, types.join(','), tagFilter.join(','), tagMode, untagged])
-
   const [colManagerOpen, setColManagerOpen] = useState(false)
   const [colSearch, setColSearch] = useState('')
   const colManagerRef = useRef<HTMLDivElement | null>(null)
+  const filtrosBtnRef = useRef<HTMLButtonElement | null>(null)
   const [dragColKey, setDragColKey] = useState<string | null>(null)
+
+  const filtersKey = JSON.stringify(filters)
+  const manifestacaoEnabled = Boolean(facets?.manifestacao_enabled)
+  const fields = useMemo(
+    () => filterFieldsFor(types[0] ?? 'nfce', activeAba ?? '', manifestacaoEnabled),
+    [types, activeAba, manifestacaoEnabled],
+  )
+  const capabilities = facets?.capabilities ?? {}
+
+  useEffect(() => {
+    setFilters((atuais) => sanitizeFilterValues(atuais, fields))
+  }, [fields])
+
+  useEffect(() => {
+    if (!selectedCompanyId || !types.includes('nfe_recebida')) {
+      setThrottle(null)
+      return
+    }
+    let alive = true
+    nfeService
+      .throttle(selectedCompanyId)
+      .then((s) => { if (alive) setThrottle(s) })
+      .catch(() => { if (alive) setThrottle(null) })
+    return () => { alive = false }
+  }, [selectedCompanyId, types.join(',')])
+
+  useEffect(() => {
+    if (!selectedCompanyId) return
+    let alive = true
+    setFacetsLoading(true)
+    setFacetsError(null)
+    documentsService.facets(selectedCompanyId, types, activeAba)
+      .then((res) => { if (alive) setFacets(res) })
+      .catch((e: unknown) => {
+        if (!alive) return
+        setFacets(null)
+        setFacetsError(e instanceof Error ? e.message : 'Não foi possível carregar as opções.')
+      })
+      .finally(() => { if (alive) setFacetsLoading(false) })
+    return () => { alive = false }
+  }, [selectedCompanyId, types.join(','), activeAba, facetsRetry])
 
   useEffect(() => {
     if (!colManagerOpen) return
@@ -263,52 +323,16 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   }, [colStorageKey, colWidths])
 
   useEffect(() => {
-    if (periodPreset === '30' || periodPreset === '60' || periodPreset === '90') {
-      setIssueFrom(isoDateDaysAgo(Number(periodPreset)))
-      setIssueTo('')
-    } else if (periodPreset === 'all') {
-      setIssueFrom('')
-      setIssueTo('')
-    }
-  }, [periodPreset])
+    setPage(1)
+  }, [selectedCompanyId, q, qField, filtersKey, dateField, issueFrom, issueTo, pageSize, sort, types.join(',')])
 
   useEffect(() => {
-    setSp((prev) => {
-      const next = new URLSearchParams(prev)
-      for (const key of OWNED_PARAMS) next.delete(key)
-      if (q) next.set('q', q)
-      if (q && qField !== 'conteudo') next.set('q_field', qField)
-      if (status) next.set('status', status)
-      if (periodPreset !== defaultPeriod) next.set('period', periodPreset)
-      if (issueFrom && !(periodPreset === '90' && issueFrom === isoDateDaysAgo(90))) next.set('issue_from', issueFrom)
-      if (issueTo) next.set('issue_to', issueTo)
-      if (serie) next.set('serie', serie)
-      if (numero) next.set('numero', numero)
-      if (origem) next.set('origem', origem)
-      if (valorMin) next.set('valor_min', valorMin)
-      if (valorMax) next.set('valor_max', valorMax)
-      if (importedFrom) next.set('imported_from', importedFrom)
-      if (importedTo) next.set('imported_to', importedTo)
-      for (const c of cfops) next.append('cfop', c)
-      if (finalidade) next.set('finalidade', finalidade)
-      for (const e of eventos) next.append('evento', e)
-      if (nivel) next.set('nivel', nivel)
-      for (const t of tagFilter) next.append('tag_ids', t)
-      if (tagMode === 'and') next.set('tag_mode', 'and')
-      if (untagged) next.set('untagged', 'true')
-      if (page > 1) next.set('page', String(page))
-      if (pageSize !== 15) next.set('page_size', String(pageSize))
-      if (sort !== 'issue_desc') next.set('sort', sort)
-      return next
-    })
-  }, [q, qField, status, issueFrom, issueTo, periodPreset, serie, numero, origem, valorMin, valorMax,
-    importedFrom, importedTo, cfops, finalidade, eventos, nivel, tagFilter, tagMode, untagged, page, pageSize, sort, setSp])
+    setSelected({})
+    setTagOverlay({})
+  }, [selectedCompanyId, page, types.join(','), filtersKey, activeAba])
 
   useEffect(() => {
-    if (!selectedCompanyId || !types[0]) {
-      setLastSync(null)
-      return
-    }
+    if (!selectedCompanyId) return
     let alive = true
     documentsService.getSyncState(selectedCompanyId, types[0])
       .then((r) => { if (alive) setLastSync(r.lastFullSyncAt) })
@@ -316,33 +340,71 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
     return () => { alive = false }
   }, [selectedCompanyId, types])
 
+  useEffect(() => {
+    setSp((prev) => {
+      const next = new URLSearchParams(prev)
+      for (const key of OWNED_PARAMS) next.delete(key)
+      if (q) next.set('q', q)
+      if (q && qField !== 'conteudo') next.set('q_field', qField)
+      writeFilterValues(next, filters)
+      if (dateField !== defaultDateField) next.set('date_field', dateField)
+      if (!(periodPreset === 'padrao' && issueFrom === defaultFrom && !issueTo)) {
+        if (issueFrom) next.set('issue_from', issueFrom)
+        if (issueTo) next.set('issue_to', issueTo)
+        if (periodPreset !== 'personalizado') next.set('period', periodPreset)
+      }
+      if (page > 1) next.set('page', String(page))
+      if (pageSize !== 15) next.set('page_size', String(pageSize))
+      if (sort !== 'issue_desc') next.set('sort', sort)
+      return next
+    })
+  }, [q, qField, filtersKey, dateField, issueFrom, issueTo, periodPreset, page, pageSize, sort, defaultFrom, setSp])
+
   const load = async () => {
     if (!selectedCompanyId) return
     setLoading(true)
     setError(null)
-    const filters: DocumentsFilters = {
+    const apiFilters: DocumentsFilters = {
       companyId: selectedCompanyId,
       types,
       aba: activeAba,
       q: q.trim() || undefined,
       qField,
-      status: status || undefined,
+      status: filters.status.length ? filters.status : undefined,
       issueFrom: issueFrom || undefined,
       issueTo: issueTo || undefined,
-      serie: serie || undefined,
-      numero: numero || undefined,
-      origem: origem || undefined,
-      valorMin: valorMin ? Number(valorMin) : undefined,
-      valorMax: valorMax ? Number(valorMax) : undefined,
-      importedFrom: importedFrom || undefined,
-      importedTo: importedTo || undefined,
-      cfops: cfops.length ? cfops : undefined,
-      finalidade: finalidade || undefined,
-      eventos: eventos.length ? eventos : undefined,
-      nivel: nivel || undefined,
-      tagIds: tagFilter.length ? tagFilter : undefined,
-      tagMode: tagMode === 'and' ? 'all' : 'any',
-      untagged,
+      dateField,
+      serie: filters.serie || undefined,
+      numero: filters.numero || undefined,
+      chave: filters.chave || undefined,
+      origem: filters.origem || undefined,
+      valorMin: filters.valorMin ? Number(filters.valorMin) : undefined,
+      valorMax: filters.valorMax ? Number(filters.valorMax) : undefined,
+      cfops: filters.cfops.length ? filters.cfops : undefined,
+      finalidade: filters.finalidade || undefined,
+      eventos: filters.eventos.length ? filters.eventos : undefined,
+      nivel: filters.nivel || undefined,
+      tipoOperacao: filters.tipoOperacao || undefined,
+      natureza: filters.natureza || undefined,
+      modalidadeFrete: filters.modalidadeFrete || undefined,
+      transportador: filters.transportador || undefined,
+      citadaComo: filters.citadaComo.length ? filters.citadaComo : undefined,
+      manifestacao: filters.manifestacao || undefined,
+      municipio: filters.municipio || undefined,
+      codigoServico: filters.codigoServico.length ? filters.codigoServico : undefined,
+      issRetido: filters.issRetido ? filters.issRetido === 'sim' : undefined,
+      aliquotaMin: filters.aliquotaMin ? Number(filters.aliquotaMin) : undefined,
+      aliquotaMax: filters.aliquotaMax ? Number(filters.aliquotaMax) : undefined,
+      consumidorDocumento: filters.consumidorDocumento || undefined,
+      formaPagamento: filters.formaPagamento || undefined,
+      emitente: filters.emitente || undefined,
+      destinatario: filters.destinatario || undefined,
+      prestador: filters.prestador || undefined,
+      tomador: filters.tomador || undefined,
+      intermediario: filters.intermediario || undefined,
+      tagIds: filters.tagIds.length ? filters.tagIds : undefined,
+      tagMode: filters.tagMode,
+      untagged: filters.untagged,
       page,
       pageSize,
       sort,
@@ -350,13 +412,12 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
     try {
       let res: DocumentsResponse
       try {
-        res = await documentsService.listQuery(filters)
+        res = await documentsService.listQuery(apiFilters)
       } catch {
-        res = await documentsService.list(filters)
+        res = await documentsService.list(apiFilters)
       }
       setItems(res.items)
       setTotal(res.total)
-      // Nunca inventar total: sem valor_total do servidor, manter null.
       setValorTotal(res.valorTotal ?? null)
       setSource(res.source ?? 'legacy')
     } catch (e: unknown) {
@@ -374,9 +435,13 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   useEffect(() => {
     void load()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedCompanyId, q, qField, status, issueFrom, issueTo, serie, numero, origem, valorMin, valorMax,
-    importedFrom, importedTo, cfops.join(','), finalidade, eventos.join(','), nivel, tagFilter.join(','),
-    tagMode, untagged, page, pageSize, sort, types.join(','), activeAba])
+  }, [selectedCompanyId, q, qField, filtersKey, dateField, issueFrom, issueTo, page, pageSize, sort, types.join(','), activeAba])
+
+  useEffect(() => {
+    if (!detailItem) return
+    const atualizado = items.find((item) => `${item.documentType}:${item.chave}` === `${detailItem.documentType}:${detailItem.chave}`)
+    if (atualizado && atualizado !== detailItem) setDetailItem(atualizado)
+  }, [items, detailItem])
 
   useEffect(() => {
     if (!job) return
@@ -384,6 +449,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
       setJobId(null)
       setTagOverlay({})
       void load()
+      setSelectionVersion((v) => v + 1)
       toast.success('Lote concluído', `${job.affected} alteração(ões) em ${job.total} notas.`)
     } else if (job.status === 'failed') {
       setJobId(null)
@@ -394,9 +460,28 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   }, [job?.status])
 
   const keyOf = (item: DocumentItem) => `${item.documentType}:${item.chave}`
+  const refOf = (item: DocumentItem): DocumentRef => ({ document_type: item.documentType, document_key: item.chave })
   const selectedItems = items.filter((i) => selected[keyOf(i)])
-  const canExport = selectedItems.length > 0
+  const selectionCount = selectedItems.length
+  const selectionKey = selectedItems.map(keyOf).join('|')
+  const canExport = selectionCount > 0
   const hasServerTotal = valorTotal != null && source === 'document_index'
+
+  useEffect(() => {
+    if (!selectedCompanyId || selectedItems.length === 0) {
+      setSelectionTagCounts(null)
+      return
+    }
+    let alive = true
+    tagsService.selectionState(selectedCompanyId, selectedItems.map(refOf))
+      .then((res) => {
+        if (!alive) return
+        setSelectionTagCounts(Object.fromEntries(res.tags.map((t) => [t.tagId, t.count])))
+      })
+      .catch(() => { if (alive) setSelectionTagCounts(null) })
+    return () => { alive = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedCompanyId, selectionKey, selectionVersion])
 
   async function copy(text: string, label: string) {
     try {
@@ -419,7 +504,6 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
 
   function abrirDanfe(item: DocumentItem) {
     if (!['nfce', 'nfe_recebida', 'nfe_emitida'].includes(item.documentType)) return
-    // Fecha o modal de detalhes para o DANFE abrir por cima, sem sobreposição.
     setDetailItem(null)
     setDanfeViewer({ documentType: item.documentType as DanfeTipo, documentKey: item.chave })
   }
@@ -434,64 +518,80 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
     }
   }
 
-  const refOf = (item: DocumentItem) => ({ document_type: item.documentType, document_key: item.chave })
-  const selectionCount = selectedItems.length
-
-  const payloadBase: Omit<ApplyTagsPayload, 'companyId' | 'tagIdsToAdd' | 'tagIdsToRemove'> = {
-    documentIds: selectedItems.map(refOf),
-    total: selectedItems.length,
+  interface RawChange {
+    tagId: string
+    action: 'add' | 'remove'
+    documentIds?: DocumentRef[]
   }
 
-  async function desfazer(payload: ApplyTagsPayload, add: string[], remove: string[]) {
-    try {
-      const res = (await tagsService.apply({ ...payload, tagIdsToAdd: remove, tagIdsToRemove: add })) as ApplyTagsResult
-      if (res.jobId) {
-        setJobId(res.jobId)
-        toast.info('Desfazendo em lote…')
-      } else {
-        setTagOverlay({})
-        await load()
-        toast.success('Aplicação desfeita')
-      }
-    } catch (e: unknown) {
-      toast.error('Não foi possível desfazer', e instanceof Error ? e.message : undefined)
+  function aplicarMudancasLocais(
+    base: DocumentItem[],
+    changes: RawChange[],
+    refs: DocumentRef[],
+  ): DocumentItem[] {
+    let atual = base
+    for (const change of changes) {
+      const alvo = change.documentIds ?? refs
+      atual = aplicarTagsLocalmente(
+        atual,
+        alvo,
+        tags,
+        change.action === 'add' ? [change.tagId] : [],
+        change.action === 'remove' ? [change.tagId] : [],
+      )
     }
+    return atual
   }
 
-  async function aplicar(add: string[], remove: string[], override?: Partial<ApplyTagsPayload>) {
-    if (!selectedCompanyId) return
+  async function aplicarChanges(
+    changes: RawChange[],
+    options: { refs?: DocumentRef[]; total?: number; title?: string; description?: string } = {},
+  ) {
+    if (!selectedCompanyId || changes.length === 0) return
+    const refs = options.refs ?? selectedItems.map(refOf)
+    const total = options.total ?? refs.length
     const payload: ApplyTagsPayload = {
-      companyId: selectedCompanyId, tagIdsToAdd: add, tagIdsToRemove: remove, ...payloadBase, ...override,
+      companyId: selectedCompanyId,
+      changes: changes.map((c) => ({ tagId: c.tagId, action: c.action, documentIds: c.documentIds ?? refs })),
+      documentIds: refs,
+      total,
     }
     const anterior = tagOverlay
-    const alvo = override?.documentIds ? items.filter((i) => override.documentIds?.some((r) => r.document_key === i.chave)) : selectedItems
-    const novos = aplicarTagsLocalmente(alvo, alvo.map(refOf), tags, add, remove)
-    setTagOverlay(Object.fromEntries(novos.map((item) => [keyOf(item), { tags: item.tags, pending: true }])))
+    const atualizados = aplicarMudancasLocais(items, changes, refs)
+    setTagOverlay(Object.fromEntries(atualizados.map((item) => [keyOf(item), { tags: item.tags, pending: true }])))
+    setDetailItem((atual) => {
+      if (!atual) return atual
+      const atualizado = atualizados.find((item) => keyOf(item) === keyOf(atual))
+      return atualizado ? { ...atual, tags: atualizado.tags } : atual
+    })
 
     try {
       const res = (await aplicarTags.mutateAsync(payload)) as ApplyTagsResult
       if (res.jobId) {
         setJobId(res.jobId)
-        toast.toast({ kind: 'info', title: 'Processando em lote', description: `${res.total ?? selectionCount} notas serão atualizadas.` })
-      } else {
-        setTagOverlay({})
-        await load()
-        const nome = tags.find((t) => t.id === add[0] || t.id === remove[0])?.name ?? 'Etiqueta'
-        const acao = add.length ? 'aplicada' : 'removida'
-        toast.toast({
-          kind: 'success',
-          title: `${nome} ${acao} em ${selectionCount} ${selectionCount === 1 ? 'nota' : 'notas'}.`,
-          duration: 8000,
-          actions: [{ label: 'Desfazer', onClick: () => void desfazer(payload, add, remove) }],
-        })
+        toast.toast({ kind: 'info', title: 'Processando em lote', description: `${res.total ?? total} notas serão atualizadas.` })
+        return
       }
+      setTagOverlay({})
+      await load()
+      setSelectionVersion((v) => v + 1)
+      const undo = Array.isArray(res.undo) ? res.undo : []
+      toast.toast({
+        kind: 'success',
+        title: options.title ?? 'Etiquetas atualizadas',
+        description: options.description ?? res.message ?? 'Alterações aplicadas.',
+        duration: 8000,
+        actions: undo.length
+          ? [{ label: 'Desfazer', onClick: () => void aplicarChanges(undo, { refs: [], total: 0 }) }]
+          : undefined,
+      })
     } catch (e: unknown) {
       setTagOverlay(anterior)
       toast.toast({
         kind: 'error',
-        title: 'Não foi possível aplicar as etiquetas',
+        title: 'Não foi possível alterar as etiquetas',
         description: e instanceof Error ? e.message : 'Tente novamente.',
-        actions: [{ label: 'Tentar novamente', onClick: () => void aplicar(add, remove, override) }],
+        actions: [{ label: 'Tentar novamente', onClick: () => void aplicarChanges(changes, options) }],
       })
       throw e
     }
@@ -499,11 +599,49 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
 
   async function toggleRowTag(item: DocumentItem, tagId: string, checked: boolean) {
     try {
-      await aplicar(checked ? [tagId] : [], checked ? [] : [tagId], {
-        documentIds: [refOf(item)], filter: undefined, excludeIds: [], total: 1,
-      })
+      await aplicarChanges(
+        [{ tagId, action: checked ? 'add' : 'remove' }],
+        {
+          refs: [refOf(item)],
+          total: 1,
+          title: checked ? 'Etiqueta aplicada' : 'Etiqueta removida',
+          description: `${tags.find((t) => t.id === tagId)?.name ?? 'Etiqueta'} ${checked ? 'aplicada' : 'removida'} na nota ${item.numero || item.chave}.`,
+        },
+      )
     } catch {
-      // `aplicar` já exibiu toast de erro com "Tentar novamente".
+      // `aplicarChanges` já exibiu toast de erro com "Tentar novamente".
+    }
+  }
+
+  async function removerTagDaLinha(item: DocumentItem, tag: Tag) {
+    try {
+      await aplicarChanges(
+        [{ tagId: tag.id, action: 'remove' }],
+        {
+          refs: [refOf(item)],
+          total: 1,
+          title: 'Etiqueta removida',
+          description: `${tag.name} removida da nota ${item.numero || item.chave}.`,
+        },
+      )
+    } catch {
+      // erro tratado
+    }
+  }
+
+  async function adicionarTagNaLinha(item: DocumentItem, tag: Tag) {
+    try {
+      await aplicarChanges(
+        [{ tagId: tag.id, action: 'add' }],
+        {
+          refs: [refOf(item)],
+          total: 1,
+          title: 'Etiqueta aplicada',
+          description: `${tag.name} aplicada na nota ${item.numero || item.chave}.`,
+        },
+      )
+    } catch {
+      // erro tratado
     }
   }
 
@@ -519,76 +657,139 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
     setTagFormOpen(true)
   }
 
-  const isDefaultPeriod = periodPreset === defaultPeriod && issueFrom === isoDateDaysAgo(90) && !issueTo
-  const drawerCount = [
-    status, serie, numero, origem, valorMin, valorMax, importedFrom, importedTo,
-    cfops.length ? '1' : '', finalidade, eventos.length ? '1' : '', nivel, tagFilter.length ? '1' : '',
-    tagMode === 'and' && tagFilter.length > 1 ? '1' : '', untagged ? '1' : '',
-  ].filter(Boolean).length
-  const hasNonDefault = Boolean(q) || drawerCount > 0 || !isDefaultPeriod
+  const activeCount = countActiveFilters(filters, {
+    dateField,
+    defaultDateField,
+    issueFrom,
+    issueTo,
+    defaultFrom,
+    defaultTo: '',
+  })
+  const isDefaultPeriod = periodPreset === 'padrao' && issueFrom === defaultFrom && !issueTo && dateField === defaultDateField
+  const hasNonDefault = Boolean(q) || activeCount > 0 || !isDefaultPeriod
+  const dateFieldLabel = cfg.dateFields.find((d) => d.value === dateField)?.label ?? 'Emissão'
 
   const chips: { label: string; clear: () => void }[] = []
   if (q) chips.push({ label: `Busca: ${q}`, clear: () => setQ('') })
-  if (status) chips.push({ label: `Status: ${status === 'autorizada' ? 'Autorizada' : status === 'cancelada' ? 'Cancelada' : status}`, clear: () => setStatus('') })
-  if (serie) chips.push({ label: `Série: ${serie}`, clear: () => setSerie('') })
-  if (numero) chips.push({ label: `Número: ${numero}`, clear: () => setNumero('') })
-  if (origem) chips.push({ label: `Origem: ${origem}`, clear: () => setOrigem('') })
-  if (valorMin) chips.push({ label: `Valor a partir de: ${valorMin}`, clear: () => setValorMin('') })
-  if (valorMax) chips.push({ label: `Valor até: ${valorMax}`, clear: () => setValorMax('') })
-  if (importedFrom || importedTo) {
+  if (filters.status.length) {
     chips.push({
-      label: `Importadas: ${importedFrom ? fmtDateBR(importedFrom) : '...'} a ${importedTo ? fmtDateBR(importedTo) : '...'}`,
-      clear: () => { setImportedFrom(''); setImportedTo('') },
+      label: `Status: ${filters.status.map((s) => optionLabel(fields.find((f) => f.key === 'status')?.options, s)).join(', ')}`,
+      clear: () => setFilters((f) => ({ ...f, status: [] })),
     })
   }
-  if (cfops.length) chips.push({ label: `CFOPs: ${cfops.join(', ')}`, clear: () => setCfops([]) })
-  if (finalidade) chips.push({ label: `Finalidade: ${finalidade}`, clear: () => setFinalidade('') })
-  if (eventos.length) chips.push({ label: `Eventos: ${eventos.join(', ')}`, clear: () => setEventos([]) })
-  if (nivel) chips.push({ label: `Nível: ${nivel === 'resumo' ? 'Resumo' : 'Completo'}`, clear: () => setNivel('') })
-  if (tagFilter.length) {
+  if (filters.numero) chips.push({ label: `Número: ${filters.numero}`, clear: () => setFilters((f) => ({ ...f, numero: '' })) })
+  if (filters.serie) chips.push({ label: `Série: ${filters.serie}`, clear: () => setFilters((f) => ({ ...f, serie: '' })) })
+  if (filters.chave) chips.push({ label: `Chave: ${filters.chave}`, clear: () => setFilters((f) => ({ ...f, chave: '' })) })
+  if (filters.origem) chips.push({ label: `Origem: ${optionLabel(cfg.originOptions, filters.origem)}`, clear: () => setFilters((f) => ({ ...f, origem: '' })) })
+  if (filters.valorMin) chips.push({ label: `Valor a partir de: ${filters.valorMin}`, clear: () => setFilters((f) => ({ ...f, valorMin: '' })) })
+  if (filters.valorMax) chips.push({ label: `Valor até: ${filters.valorMax}`, clear: () => setFilters((f) => ({ ...f, valorMax: '' })) })
+  if (filters.consumidorDocumento) chips.push({ label: `Consumidor: ${filters.consumidorDocumento}`, clear: () => setFilters((f) => ({ ...f, consumidorDocumento: '' })) })
+  if (filters.formaPagamento) {
+    const opcoes = (facets?.formas_pagamento ?? []) as FilterOption[]
+    chips.push({ label: `Pagamento: ${optionLabel(opcoes, filters.formaPagamento)}`, clear: () => setFilters((f) => ({ ...f, formaPagamento: '' })) })
+  }
+  if (filters.emitente) chips.push({ label: `Emitente: ${filters.emitente}`, clear: () => setFilters((f) => ({ ...f, emitente: '' })) })
+  if (filters.destinatario) chips.push({ label: `Destinatário: ${filters.destinatario}`, clear: () => setFilters((f) => ({ ...f, destinatario: '' })) })
+  if (filters.cfops.length) chips.push({ label: `CFOPs: ${filters.cfops.join(', ')}`, clear: () => setFilters((f) => ({ ...f, cfops: [] })) })
+  if (filters.finalidade) {
+    const opcoes = (facets?.finalidades ?? []) as FilterOption[]
+    chips.push({ label: `Finalidade: ${optionLabel(opcoes, filters.finalidade)}`, clear: () => setFilters((f) => ({ ...f, finalidade: '' })) })
+  }
+  if (filters.tipoOperacao) chips.push({ label: `Operação: ${filters.tipoOperacao === 'entrada' ? 'Entrada' : 'Saída'}`, clear: () => setFilters((f) => ({ ...f, tipoOperacao: '' })) })
+  if (filters.natureza) chips.push({ label: `Natureza: ${filters.natureza}`, clear: () => setFilters((f) => ({ ...f, natureza: '' })) })
+  if (filters.eventos.length) chips.push({ label: `Eventos: ${filters.eventos.join(', ')}`, clear: () => setFilters((f) => ({ ...f, eventos: [] })) })
+  if (filters.nivel) chips.push({ label: `Nível: ${filters.nivel === 'resumo' ? 'Resumo' : 'Completo'}`, clear: () => setFilters((f) => ({ ...f, nivel: '' })) })
+  if (filters.modalidadeFrete) {
+    const opcoes = (facets?.modalidades_frete ?? []) as FilterOption[]
+    chips.push({ label: `Frete: ${optionLabel(opcoes, filters.modalidadeFrete)}`, clear: () => setFilters((f) => ({ ...f, modalidadeFrete: '' })) })
+  }
+  if (filters.transportador) chips.push({ label: `Transportador: ${filters.transportador}`, clear: () => setFilters((f) => ({ ...f, transportador: '' })) })
+  if (filters.citadaComo.length) chips.push({ label: `Citada como: ${filters.citadaComo.join(', ')}`, clear: () => setFilters((f) => ({ ...f, citadaComo: [] })) })
+  if (filters.manifestacao) chips.push({ label: `Manifestação: ${filters.manifestacao}`, clear: () => setFilters((f) => ({ ...f, manifestacao: '' })) })
+  if (filters.prestador) chips.push({ label: `Prestador: ${filters.prestador}`, clear: () => setFilters((f) => ({ ...f, prestador: '' })) })
+  if (filters.tomador) chips.push({ label: `Tomador: ${filters.tomador}`, clear: () => setFilters((f) => ({ ...f, tomador: '' })) })
+  if (filters.intermediario) chips.push({ label: `Intermediário: ${filters.intermediario}`, clear: () => setFilters((f) => ({ ...f, intermediario: '' })) })
+  if (filters.municipio) chips.push({ label: `Município: ${filters.municipio}`, clear: () => setFilters((f) => ({ ...f, municipio: '' })) })
+  if (filters.codigoServico.length) chips.push({ label: `Serviço: ${filters.codigoServico.join(', ')}`, clear: () => setFilters((f) => ({ ...f, codigoServico: [] })) })
+  if (filters.issRetido) chips.push({ label: `ISS: ${filters.issRetido === 'sim' ? 'Retido' : 'Não retido'}`, clear: () => setFilters((f) => ({ ...f, issRetido: '' })) })
+  if (filters.aliquotaMin) chips.push({ label: `Alíquota a partir de: ${filters.aliquotaMin}%`, clear: () => setFilters((f) => ({ ...f, aliquotaMin: '' })) })
+  if (filters.aliquotaMax) chips.push({ label: `Alíquota até: ${filters.aliquotaMax}%`, clear: () => setFilters((f) => ({ ...f, aliquotaMax: '' })) })
+  if (filters.tagIds.length) {
     chips.push({
-      label: `Etiquetas (${tagMode === 'and' ? 'E' : 'OU'}): ${tagFilter.map((id) => tags.find((t) => t.id === id)?.name ?? id).join(', ')}`,
-      clear: () => { setTagFilter([]); setTagMode('or') },
+      label: `Etiquetas (${filters.tagMode === 'all' ? 'E' : 'OU'}): ${filters.tagIds.map((id) => tags.find((t) => t.id === id)?.name ?? id).join(', ')}`,
+      clear: () => setFilters((f) => ({ ...f, tagIds: [], tagMode: 'any' })),
     })
   }
-  if (untagged) chips.push({ label: 'Sem etiqueta', clear: () => setUntagged(false) })
+  if (filters.untagged) chips.push({ label: 'Sem etiqueta', clear: () => setFilters((f) => ({ ...f, untagged: false })) })
   if (!isDefaultPeriod && (issueFrom || issueTo)) {
     const label = issueFrom && issueTo
-      ? `Emissão: ${fmtDateBR(issueFrom)} a ${fmtDateBR(issueTo)}`
-      : issueFrom ? `Emissão: a partir de ${fmtDateBR(issueFrom)}` : `Emissão: até ${fmtDateBR(issueTo)}`
-    chips.push({ label, clear: () => setPeriodPreset(defaultPeriod) })
+      ? `${dateFieldLabel}: ${formatDateBR(issueFrom)} a ${formatDateBR(issueTo)}`
+      : issueFrom ? `${dateFieldLabel}: a partir de ${formatDateBR(issueFrom)}` : `${dateFieldLabel}: até ${formatDateBR(issueTo)}`
+    chips.push({ label, clear: () => applyPeriod('padrao') })
+  }
+
+  function applyPeriod(preset: PeriodPreset) {
+    setPeriodPreset(preset)
+    if (preset === 'personalizado') return
+    const range = presetRange(preset, defaultFrom)
+    setIssueFrom(range.from)
+    setIssueTo(range.to)
   }
 
   function clearAll() {
-    setQ(''); setQField('conteudo'); setStatus(''); setSerie(''); setNumero(''); setOrigem('')
-    setValorMin(''); setValorMax(''); setImportedFrom(''); setImportedTo(''); setCfops([])
-    setFinalidade(''); setEventos([]); setNivel(''); setTagFilter([]); setTagMode('or'); setUntagged(false)
-    setPeriodPreset(defaultPeriod); setPage(1)
+    setQ('')
+    setQField('conteudo')
+    setFilters({ ...EMPTY_FILTERS })
+    setDateField(defaultDateField)
+    setPeriodPreset('padrao')
+    setIssueFrom(defaultFrom)
+    setIssueTo('')
+    setPage(1)
   }
 
   function openDrawer() {
-    setDStatus(status); setDSerie(serie); setDNumero(numero); setDOrigem(origem)
-    setDValorMin(valorMin); setDValorMax(valorMax); setDImportedFrom(importedFrom); setDImportedTo(importedTo)
-    setDCfops(cfops); setDFinalidade(finalidade); setDEventos(eventos); setDNivel(nivel); setDTags(tagFilter)
-    setDTagMode(tagMode); setDUntagged(untagged)
+    setDraft(sanitizeFilterValues(filters, fields))
+    setDraftDateField(dateField)
+    setDraftFrom(issueFrom)
+    setDraftTo(issueTo)
+    setDraftPreset(periodPreset)
     setDrawerOpen(true)
   }
 
   function applyDrawer() {
-    setStatus(dStatus); setSerie(dSerie); setNumero(dNumero); setOrigem(dOrigem)
-    setValorMin(dValorMin); setValorMax(dValorMax); setImportedFrom(dImportedFrom); setImportedTo(dImportedTo)
-    setCfops(dCfops); setFinalidade(dFinalidade); setEventos(dEventos); setNivel(dNivel); setTagFilter(dTags)
-    setTagMode(dTagMode); setUntagged(dUntagged)
+    setFilters(sanitizeFilterValues(draft, fields))
+    setDateField(draftDateField)
+    setIssueFrom(draftFrom)
+    setIssueTo(draftTo)
+    setPeriodPreset(draftPreset)
     setDrawerOpen(false)
   }
 
   function clearDrawer() {
-    setDStatus(''); setDSerie(''); setDNumero(''); setDOrigem(''); setDValorMin(''); setDValorMax('')
-    setDImportedFrom(''); setDImportedTo(''); setDCfops([]); setDFinalidade(''); setDEventos([]); setDNivel(''); setDTags([])
-    setDTagMode('or'); setDUntagged(false)
+    setDraft({ ...EMPTY_FILTERS })
+    setDraftDateField(defaultDateField)
+    setDraftFrom(defaultFrom)
+    setDraftTo('')
+    setDraftPreset('padrao')
   }
 
-  const indexFieldDisabled = (key: DrawerFieldKey) => cfg.indexOnlyFields.includes(key) && source !== 'document_index'
+  function draftPresetChange(preset: PeriodPreset) {
+    setDraftPreset(preset)
+    if (preset === 'personalizado') return
+    const range = presetRange(preset, defaultFrom)
+    setDraftFrom(range.from)
+    setDraftTo(range.to)
+  }
+
+  const draftCount = countActiveFilters(sanitizeFilterValues(draft, fields), {
+    dateField: draftDateField,
+    defaultDateField,
+    issueFrom: draftFrom,
+    issueTo: draftTo,
+    defaultFrom,
+    defaultTo: '',
+  })
+
   const visible = (key: string) => visibleCols.includes(key)
   const compactKey = visible('chaveCompacta')
 
@@ -737,29 +938,53 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
     if (visible('etiquetas')) cols.push({
       key: 'etiquetas', header: 'Etiquetas',
       render: (r) => {
-        const pendente = Boolean(tagOverlay[keyOf(r)]?.pending)
-        const filtrar = (id: string) => setTagFilter((prev) => (prev.includes(id) ? prev : [...prev, id]))
-        const visiveis = r.tags?.slice(0, 2) ?? []
+        const aplicando = Boolean(tagOverlay[keyOf(r)]?.pending)
+        const tagsAtuais = tagOverlay[keyOf(r)]?.tags ?? r.tags ?? []
+        const filtrar = (id: string) => setFilters((f) => ({ ...f, tagIds: f.tagIds.includes(id) ? f.tagIds : [...f.tagIds, id] }))
+        const visiveis = tagsAtuais.slice(0, 2)
         return (
-          <div className={`flex flex-wrap items-center gap-1 ${pendente ? 'animate-pulse opacity-70' : ''}`}
-            aria-busy={pendente}>
-            {visiveis.map((t) => <TagChip key={t.id} tag={t} pending={pendente} onClick={filtrar} />)}
-            {(r.tags?.length ?? 0) > 2 && (
+          <div className={`flex flex-wrap items-center gap-1 ${aplicando ? 'animate-pulse opacity-70' : ''}`}
+            aria-busy={aplicando}>
+            {visiveis.map((t) => (
+              <TagChip
+                key={t.id}
+                tag={t}
+                pending={aplicando}
+                onClick={filtrar}
+                onRemove={(id) => {
+                  const tag = tagsAtuais.find((item) => item.id === id)
+                  if (tag) void removerTagDaLinha(r, tag)
+                }}
+                removeLabel={`Remover etiqueta ${t.name} da nota ${r.numero || r.chave}`}
+              />
+            ))}
+            {tagsAtuais.length > 2 && (
               <DropdownMenu.Root>
                 <DropdownMenu.Trigger asChild>
-                  <button type="button" aria-label={`Ver mais ${r.tags.length - 2} etiquetas`}
+                  <button type="button" aria-label={`Ver mais ${tagsAtuais.length - 2} etiquetas`}
                     className="focus-ring rounded-full border px-1.5 text-[10px] text-[var(--ink-muted)]">
-                    +{r.tags.length - 2}
+                    +{tagsAtuais.length - 2}
                   </button>
                 </DropdownMenu.Trigger>
                 <DropdownMenu.Portal>
-                  <DropdownMenu.Content sideOffset={4} className="surface-raised z-40 flex max-w-[280px] flex-wrap gap-1 rounded-sm p-2 shadow">
-                    {r.tags.map((t) => <TagChip key={t.id} tag={t} onClick={filtrar} />)}
+                  <DropdownMenu.Content sideOffset={4} className="surface-raised z-40 flex max-w-[320px] flex-wrap gap-1 rounded-sm p-2 shadow">
+                    {tagsAtuais.map((t) => (
+                      <TagChip
+                        key={t.id}
+                        tag={t}
+                        onClick={filtrar}
+                        onRemove={(id) => {
+                          const tag = tagsAtuais.find((item) => item.id === id)
+                          if (tag) void removerTagDaLinha(r, tag)
+                        }}
+                        removeLabel={`Remover etiqueta ${t.name} da nota ${r.numero || r.chave}`}
+                      />
+                    ))}
                   </DropdownMenu.Content>
                 </DropdownMenu.Portal>
               </DropdownMenu.Root>
             )}
-            {!r.tags?.length && <span className="text-[var(--ink-muted)]">-</span>}
+            {!tagsAtuais.length && <span className="text-[var(--ink-muted)]">-</span>}
           </div>
         )
       },
@@ -792,29 +1017,32 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
     })
     cols.push({
       key: 'tagAction', header: 'Etiquetar',
-      render: (r) => (
-        <DropdownMenu.Root>
-          <DropdownMenu.Trigger asChild>
-            <button type="button" aria-label={`Etiquetar nota ${r.numero || r.chave}`} title="Etiquetar"
-              className="inline-flex rounded-sm p-1 text-txt-secondary hover:bg-hover focus-ring">
-              <TagIcon className="h-4 w-4" />
-            </button>
-          </DropdownMenu.Trigger>
-          <DropdownMenu.Portal>
-            <DropdownMenu.Content align="end" sideOffset={4} className="surface-raised z-40 w-56 p-2 shadow">
-              {tags.length === 0 && <DropdownMenu.Item disabled className="text-xs text-[var(--ink-muted)]">Nenhuma etiqueta</DropdownMenu.Item>}
-              {tags.map((t) => (
-                <DropdownMenu.CheckboxItem key={t.id} checked={(r.tags ?? []).some((x) => x.id === t.id)}
-                  onCheckedChange={(checked) => void toggleRowTag(r, t.id, checked === true)}
-                  className="flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-hover">
-                  <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: t.color || '#64748b' }} />
-                  {t.name}
-                </DropdownMenu.CheckboxItem>
-              ))}
-            </DropdownMenu.Content>
-          </DropdownMenu.Portal>
-        </DropdownMenu.Root>
-      ),
+      render: (r) => {
+        const tagsAtuais = tagOverlay[keyOf(r)]?.tags ?? r.tags ?? []
+        return (
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger asChild>
+              <button type="button" aria-label={`Etiquetar nota ${r.numero || r.chave}`} title="Etiquetar"
+                className="inline-flex rounded-sm p-1 text-txt-secondary hover:bg-hover focus-ring">
+                <TagIcon className="h-4 w-4" />
+              </button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content align="end" sideOffset={4} className="surface-raised z-40 w-56 p-2 shadow">
+                {tags.length === 0 && <DropdownMenu.Item disabled className="text-xs text-[var(--ink-muted)]">Nenhuma etiqueta</DropdownMenu.Item>}
+                {tags.map((t) => (
+                  <DropdownMenu.CheckboxItem key={t.id} checked={tagsAtuais.some((x) => x.id === t.id)}
+                    onCheckedChange={(checked) => void toggleRowTag(r, t.id, checked === true)}
+                    className="flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-hover">
+                    <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: t.color || '#64748b' }} />
+                    {t.name}
+                  </DropdownMenu.CheckboxItem>
+                ))}
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
+        )
+      },
     })
     const fixasIniciais = cols.filter((col) => col.key === 'sel' || col.key === 'ver')
     const acaoFinal = cols.filter((col) => col.key === 'tagAction')
@@ -848,150 +1076,18 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
         ),
       }
     })
-  }, [items, selected, visibleCols, colWidths, sort, compactKey, tags, copy, tagOverlay, source, dragColKey])
+  }, [items, selected, visibleCols, colWidths, sort, compactKey, tags, copy, tagOverlay, source, dragColKey, tagMenuOpen])
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
-  const periodLabel = periodPreset === '30' ? 'Últimos 30 dias'
-    : periodPreset === '60' ? 'Últimos 60 dias'
-      : periodPreset === '90' ? 'Últimos 90 dias'
-        : periodPreset === 'all' ? 'Tudo' : 'Personalizado'
-
-  function renderDrawerField(key: DrawerFieldKey) {
-    const disabled = indexFieldDisabled(key)
-    const note = disabled ? 'Disponível quando a consulta indexada for ativada.' : ''
-    switch (key) {
-      case 'status':
-        return (
-          <div key={key}>
-            <label className="mb-1 block text-xs text-[var(--ink-muted)]">Status</label>
-            <select aria-label="Status" className={`${selectCls} w-full`} value={dStatus} onChange={(e) => setDStatus(e.target.value)}>
-              <option value="">Selecione</option>
-              <option value="autorizada">Autorizada</option>
-              <option value="cancelada">Cancelada</option>
-            </select>
-          </div>
-        )
-      case 'serie':
-        return (
-          <div key={key}>
-            <label className="mb-1 block text-xs text-[var(--ink-muted)]">Série</label>
-            <input aria-label="Série" className={`${selectCls} w-full`} value={dSerie} onChange={(e) => setDSerie(e.target.value)} placeholder="Série" />
-          </div>
-        )
-      case 'numero':
-        return (
-          <div key={key}>
-            <label className="mb-1 block text-xs text-[var(--ink-muted)]">Número</label>
-            <input aria-label="Número" disabled={disabled} title={note} className={`${selectCls} w-full disabled:opacity-50`}
-              value={dNumero} onChange={(e) => setDNumero(e.target.value)} placeholder="Número" />
-          </div>
-        )
-      case 'origem':
-        return (
-          <div key={key}>
-            <label className="mb-1 block text-xs text-[var(--ink-muted)]">Origem</label>
-            <select aria-label="Origem" className={`${selectCls} w-full`} value={dOrigem} onChange={(e) => setDOrigem(e.target.value)}>
-              <option value="">Selecione</option>
-              {cfg.originOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </select>
-          </div>
-        )
-      case 'valor':
-        return (
-          <div key={key} className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="mb-1 block text-xs text-[var(--ink-muted)]">Valor a partir de (R$)</label>
-              <input aria-label="Valor a partir de" type="number" className={`${selectCls} w-full`} value={dValorMin} onChange={(e) => setDValorMin(e.target.value)} />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs text-[var(--ink-muted)]">Valor até (R$)</label>
-              <input aria-label="Valor até" type="number" className={`${selectCls} w-full`} value={dValorMax} onChange={(e) => setDValorMax(e.target.value)} />
-            </div>
-          </div>
-        )
-      case 'imported':
-        return (
-          <div key={key} className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="mb-1 block text-xs text-[var(--ink-muted)]">Importadas a partir de</label>
-              <input aria-label="Importadas a partir de" type="date" disabled={disabled} title={note}
-                className={`${selectCls} w-full disabled:opacity-50`} value={dImportedFrom} onChange={(e) => setDImportedFrom(e.target.value)} />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs text-[var(--ink-muted)]">Importadas até</label>
-              <input aria-label="Importadas até" type="date" disabled={disabled} title={note}
-                className={`${selectCls} w-full disabled:opacity-50`} value={dImportedTo} onChange={(e) => setDImportedTo(e.target.value)} />
-            </div>
-          </div>
-        )
-      case 'tags':
-        return (
-          <TagFilter
-            key={key}
-            tags={tags}
-            value={{ tagIds: dTags, tagMode: dTagMode, untagged: dUntagged }}
-            onChange={(valor: TagFilterValue) => {
-              setDTags(valor.tagIds)
-              setDTagMode(valor.tagMode)
-              setDUntagged(valor.untagged)
-            }}
-          />
-        )
-      case 'cfops':
-        return (
-          <div key={key} className="col-span-2">
-            <label className="mb-1 block text-xs text-[var(--ink-muted)]">CFOPs</label>
-            <select aria-label="CFOPs" multiple disabled={disabled} title={note}
-              className={`${selectCls} h-24 w-full disabled:opacity-50`} value={dCfops}
-              onChange={(e) => setDCfops(Array.from(e.target.selectedOptions).map((o) => o.value))}>
-              {['5102', '5101', '1102', '1101', '5405', '1556'].map((c) => <option key={c} value={c}>{c}</option>)}
-            </select>
-          </div>
-        )
-      case 'finalidade':
-        return (
-          <div key={key}>
-            <label className="mb-1 block text-xs text-[var(--ink-muted)]">Finalidade da NF-e</label>
-            <select aria-label="Finalidade" disabled={disabled} title={note}
-              className={`${selectCls} w-full disabled:opacity-50`} value={dFinalidade} onChange={(e) => setDFinalidade(e.target.value)}>
-              <option value="">Selecione</option>
-              <option value="normal">Normal</option>
-              <option value="complementar">Complementar</option>
-              <option value="ajuste">Ajuste</option>
-              <option value="devolucao">Devolução</option>
-            </select>
-          </div>
-        )
-      case 'eventos':
-        return (
-          <div key={key}>
-            <label className="mb-1 block text-xs text-[var(--ink-muted)]">Eventos da Nota</label>
-            <select aria-label="Eventos da Nota" multiple disabled={disabled} title={note}
-              className={`${selectCls} h-24 w-full disabled:opacity-50`} value={dEventos}
-              onChange={(e) => setDEventos(Array.from(e.target.selectedOptions).map((o) => o.value))}>
-              <option value="cce">CCe</option>
-              <option value="cancelamento">Cancelamento</option>
-              <option value="manifesto">Manifestação</option>
-            </select>
-          </div>
-        )
-      case 'nivel':
-        return (
-          <div key={key}>
-            <label className="mb-1 block text-xs text-[var(--ink-muted)]">Completas/Resumo</label>
-            <select aria-label="Completas/Resumo" disabled={disabled} title={note}
-              className={`${selectCls} w-full disabled:opacity-50`} value={dNivel} onChange={(e) => setDNivel(e.target.value)}>
-              <option value="">Selecione</option>
-              <option value="completo">Completa</option>
-              <option value="resumo">Resumo</option>
-            </select>
-          </div>
-        )
-    }
-  }
+  const tagsAtuaisDetalhe = detailItem
+    ? (tagOverlay[keyOf(detailItem)]?.tags ?? detailItem.tags ?? [])
+    : []
+  const tagsDisponiveisDetalhe = detailItem
+    ? tags.filter((t) => !tagsAtuaisDetalhe.some((atual) => atual.id === t.id))
+    : []
 
   return (
-    <Dialog.Root open={drawerOpen} onOpenChange={setDrawerOpen}>
+    <>
       <div className="space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -1055,25 +1151,21 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
                 value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar..."
                 aria-label="Buscar documentos" />
             </div>
-            <Dialog.Trigger asChild>
-              <Button variant="secondary" aria-label="Abrir filtros avançados" className="h-10 shrink-0">
-                <SlidersHorizontal className="mr-2 h-4 w-4" />Filtros{drawerCount > 0 ? ` · ${drawerCount}` : ''}
-              </Button>
-            </Dialog.Trigger>
+            <Button ref={filtrosBtnRef} variant="secondary" aria-label="Abrir filtros avançados" className="h-10 shrink-0" onClick={openDrawer}>
+              <SlidersHorizontal className="mr-2 h-4 w-4" />Filtros{activeCount > 0 ? ` · ${activeCount}` : ''}
+            </Button>
           </div>
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-sm">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-[var(--ink-muted)]">Período de emissão:</span>
               <select aria-label="Período de emissão" className={`${selectCls} w-auto`}
-                value={periodPreset} onChange={(e) => setPeriodPreset(e.target.value)}>
-                <option value="30">Últimos 30 dias</option>
-                <option value="60">Últimos 60 dias</option>
-                <option value="90">Últimos 90 dias</option>
-                <option value="all">Tudo</option>
-                <option value="custom">Personalizado</option>
+                value={periodPreset} onChange={(e) => applyPeriod(e.target.value as PeriodPreset)}>
+                {(Object.keys(PRESET_LABEL) as PeriodPreset[]).map((preset) => (
+                  <option key={preset} value={preset}>{PRESET_LABEL[preset]}</option>
+                ))}
               </select>
-              {periodPreset === 'custom' && (
+              {periodPreset === 'personalizado' && (
                 <>
                   <input aria-label="Emissão de" type="date" className={selectCls} value={issueFrom} onChange={(e) => setIssueFrom(e.target.value)} />
                   <span className="text-[var(--ink-muted)]">até</span>
@@ -1188,12 +1280,16 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
               loading={tagsLoading}
               docs={selectedItems}
               selectionCount={selectionCount}
+              tagCounts={selectionTagCounts ?? undefined}
               canManage={canManage}
               applying={aplicarTags.isPending}
               error={aplicarTags.isError ? (aplicarTags.error as Error).message : null}
               job={job}
-              payloadBase={payloadBase}
-              onApply={(add, remove) => aplicar(add, remove)}
+              onApply={(changes) => aplicarChanges(changes, {
+                refs: selectedItems.map(refOf),
+                total: selectionCount,
+                title: 'Etiquetas atualizadas',
+              })}
               onManage={() => setTagManagerOpen(true)}
               onCreate={abrirNovaEtiqueta}
               onClearSelection={() => setSelected({})}
@@ -1273,29 +1369,39 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
         </div>
       </div>
 
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/30" />
-        <Dialog.Content className="fixed right-0 top-0 z-50 h-full w-full max-w-md overflow-y-auto border-l bg-[var(--surface,#fff)] p-5 shadow-xl focus:outline-none">
-          <div className="mb-4 flex items-center justify-between">
-            <Dialog.Title className="text-lg font-semibold">Filtros avançados</Dialog.Title>
-            <Dialog.Close asChild>
-              <Button variant="ghost" size="icon" aria-label="Fechar filtros"><X className="h-4 w-4" /></Button>
-            </Dialog.Close>
-          </div>
-          {cfg.drawerFields.some(indexFieldDisabled) && (
-            <p className="mb-4 rounded-sm border border-line bg-subtle p-2 text-xs text-[var(--ink-muted)]">
-              Campos acinzentados ficam disponíveis quando a consulta indexada for ativada.
-            </p>
-          )}
-          <div className="grid grid-cols-2 gap-4">
-            {cfg.drawerFields.map(renderDrawerField)}
-          </div>
-          <div className="mt-6 flex justify-between gap-2 border-t pt-4">
-            <Button variant="ghost" onClick={clearDrawer}>Limpar filtros</Button>
-            <Button onClick={applyDrawer}>Aplicar</Button>
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
+      <FilterDrawer
+        open={drawerOpen}
+        onOpenChange={(open) => {
+          setDrawerOpen(open)
+          if (!open) {
+            window.setTimeout(() => filtrosBtnRef.current?.focus(), 0)
+          }
+        }}
+        fields={fields}
+        values={draft}
+        onChange={(patch) => setDraft((atual) => ({ ...atual, ...patch }))}
+        dateFields={cfg.dateFields}
+        dateField={draftDateField}
+        onDateFieldChange={setDraftDateField}
+        issueFrom={draftFrom}
+        issueTo={draftTo}
+        onIssueFromChange={(value) => { setDraftFrom(value); setDraftPreset('personalizado') }}
+        onIssueToChange={(value) => { setDraftTo(value); setDraftPreset('personalizado') }}
+        periodPreset={draftPreset}
+        onPeriodPreset={draftPresetChange}
+        activeCount={draftCount}
+        onClear={clearDrawer}
+        onApply={applyDrawer}
+        facets={facets}
+        facetsLoading={facetsLoading}
+        facetsError={facetsError}
+        onRetryFacets={() => setFacetsRetry((v) => v + 1)}
+        capabilities={capabilities}
+        tags={tags}
+        canManageTags={canManage}
+        onCreateTag={() => { setDrawerOpen(false); abrirNovaEtiqueta() }}
+        onManageTags={() => { setDrawerOpen(false); setTagManagerOpen(true) }}
+      />
 
       <Modal open={detailItem !== null} onOpenChange={(open) => { if (!open) setDetailItem(null) }}
         title="Detalhes da nota" description={detailItem?.tipoLabel}>
@@ -1320,12 +1426,41 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
             </dl>
             <div>
               <p className="text-xs text-[var(--ink-muted)]">Etiquetas</p>
-              <div className="mt-1 flex flex-wrap gap-1">
-                {detailItem.tags?.length
-                  ? detailItem.tags.map((t) => (
-                    <span key={t.id} className="rounded-full px-2 py-0.5 text-[10px] text-white" style={{ background: t.color || '#64748b' }}>{t.name}</span>
+              <div className="mt-1 flex flex-wrap items-center gap-1">
+                {tagsAtuaisDetalhe.length
+                  ? tagsAtuaisDetalhe.map((t) => (
+                    <TagChip
+                      key={t.id}
+                      tag={t}
+                      onRemove={(id) => {
+                        const tag = tagsAtuaisDetalhe.find((item) => item.id === id)
+                        if (tag) void removerTagDaLinha(detailItem, tag)
+                      }}
+                      removeLabel={`Remover etiqueta ${t.name} da nota ${detailItem.numero || detailItem.chave}`}
+                    />
                   ))
                   : <span className="text-[var(--ink-muted)]">-</span>}
+                <DropdownMenu.Root>
+                  <DropdownMenu.Trigger asChild>
+                    <button type="button" className="focus-ring rounded-full border px-2 py-0.5 text-[11px]">
+                      + Etiqueta
+                    </button>
+                  </DropdownMenu.Trigger>
+                  <DropdownMenu.Portal>
+                    <DropdownMenu.Content align="start" sideOffset={4} className="surface-raised z-40 w-56 p-2 shadow">
+                      {tagsDisponiveisDetalhe.length === 0 && (
+                        <DropdownMenu.Item disabled className="text-xs text-[var(--ink-muted)]">Todas as etiquetas já estão na nota</DropdownMenu.Item>
+                      )}
+                      {tagsDisponiveisDetalhe.map((t) => (
+                        <DropdownMenu.Item key={t.id} onSelect={() => void adicionarTagNaLinha(detailItem, t)}
+                          className="flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-hover">
+                          <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: t.color || '#64748b' }} />
+                          {t.name}
+                        </DropdownMenu.Item>
+                      ))}
+                    </DropdownMenu.Content>
+                  </DropdownMenu.Portal>
+                </DropdownMenu.Root>
               </div>
             </div>
             <div className="flex flex-wrap gap-2 border-t pt-4">
@@ -1383,6 +1518,6 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
           documentKey={danfeViewer.documentKey}
         />
       )}
-    </Dialog.Root>
+    </>
   )
 }

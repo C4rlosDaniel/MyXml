@@ -2,12 +2,19 @@ import type { Tag } from '@/services/tags.service'
 
 export type TriState = 'checked' | 'mixed' | 'unchecked'
 
+export type TagCounts = Record<string, number>
+
 /** Estado de uma etiqueta dado o conjunto de notas selecionadas. */
 export function tagStateFor(tagId: string, docs: Array<{ tags: Array<{ id: string }> }>): TriState {
   if (docs.length === 0) return 'unchecked'
   const comTag = docs.filter((doc) => doc.tags.some((tag) => tag.id === tagId)).length
-  if (comTag === 0) return 'unchecked'
-  if (comTag === docs.length) return 'checked'
+  return tagStateFromCount(comTag, docs.length)
+}
+
+/** Estado a partir da contagem (servidor ou local). */
+export function tagStateFromCount(count: number, total: number): TriState {
+  if (total <= 0 || count <= 0) return 'unchecked'
+  if (count >= total) return 'checked'
   return 'mixed'
 }
 
@@ -16,7 +23,49 @@ export function nextToggleState(atual: TriState): TriState {
   return atual === 'checked' ? 'unchecked' : 'checked'
 }
 
-/** Diferença entre o estado persistido e o pendente (ainda não salvo). */
+export interface TagEffect {
+  tagId: string
+  name: string
+  action: 'add' | 'remove'
+  count: number
+}
+
+export interface DiffEffect {
+  changes: TagEffect[]
+  addTotal: number
+  removeTotal: number
+  hasChanges: boolean
+}
+
+/** Diff exato por etiqueta: quantas notas ganham/perdem cada etiqueta. */
+export function diffEffect(
+  tags: Tag[],
+  baseCounts: TagCounts,
+  pending: Record<string, TriState>,
+  total: number,
+): DiffEffect {
+  const changes: TagEffect[] = []
+  let addTotal = 0
+  let removeTotal = 0
+  for (const tag of tags) {
+    const baseCount = baseCounts[tag.id] ?? 0
+    const estado = pending[tag.id] ?? tagStateFromCount(baseCount, total)
+    const alvo = estado === 'checked' ? total : estado === 'unchecked' ? 0 : baseCount
+    const adicionar = Math.max(0, alvo - baseCount)
+    const remover = Math.max(0, baseCount - alvo)
+    if (adicionar > 0) {
+      changes.push({ tagId: tag.id, name: tag.name, action: 'add', count: adicionar })
+      addTotal += adicionar
+    }
+    if (remover > 0) {
+      changes.push({ tagId: tag.id, name: tag.name, action: 'remove', count: remover })
+      removeTotal += remover
+    }
+  }
+  return { changes, addTotal, removeTotal, hasChanges: changes.length > 0 }
+}
+
+/** Compat: diff por ids (sem contagem) usado por telas antigas. */
 export function diffTags(
   base: Record<string, TriState>,
   pending: Record<string, TriState>,
@@ -30,6 +79,24 @@ export function diffTags(
     else if (estado === 'unchecked') tagIdsToRemove.push(tagId)
   }
   return { tagIdsToAdd, tagIdsToRemove, hasChanges: tagIdsToAdd.length + tagIdsToRemove.length > 0 }
+}
+
+/** Rótulo do botão principal descrevendo o efeito exato. */
+export function resumoDiff(
+  tags: Tag[],
+  baseCounts: TagCounts,
+  pending: Record<string, TriState>,
+  total: number,
+): string {
+  const diff = diffEffect(tags, baseCounts, pending, total)
+  if (!diff.hasChanges) return 'Aplicar alterações'
+  if (diff.changes.length === 1) {
+    const item = diff.changes[0]
+    const sufixo = item.count === 1 ? 'nota' : 'notas'
+    if (item.action === 'add') return `Adicionar ${item.name} a ${item.count} ${sufixo}`
+    return `Remover ${item.name} de ${item.count} ${sufixo}`
+  }
+  return `Aplicar alterações (+${diff.addTotal} / −${diff.removeTotal})`
 }
 
 /** Contraste WCAG: texto escuro sobre cores claras e branco sobre cores escuras. */
@@ -69,6 +136,7 @@ export function aplicarTagsLocalmente<T extends { tags: Tag[] }>(
   })
 }
 
+/** Compat: resumo simples por ids (outras telas). */
 export function resumoAplicacao(
   catalogo: Tag[],
   add: string[],
@@ -76,7 +144,7 @@ export function resumoAplicacao(
   quantidade: number,
 ): string {
   const nome = (id: string) => catalogo.find((t) => t.id === id)?.name ?? id
-  if (add.length === 1 && remove.length === 0) return `Aplicar ${nome(add[0])} a ${quantidade} ${quantidade === 1 ? 'nota' : 'notas'}`
+  if (add.length === 1 && remove.length === 0) return `Adicionar ${nome(add[0])} a ${quantidade} ${quantidade === 1 ? 'nota' : 'notas'}`
   if (remove.length === 1 && add.length === 0) return `Remover ${nome(remove[0])} de ${quantidade} ${quantidade === 1 ? 'nota' : 'notas'}`
   return `Aplicar alterações a ${quantidade} ${quantidade === 1 ? 'nota' : 'notas'}`
 }

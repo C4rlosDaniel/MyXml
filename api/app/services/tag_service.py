@@ -184,6 +184,205 @@ def _evento(
     }
 
 
+def estado_selecao(
+    client: Any,
+    company_id: str,
+    refs: list[dict[str, str]],
+) -> dict[str, Any]:
+    """Contagem por etiqueta na seleção atual (fonte da verdade do tri-state)."""
+    pares = {(r["document_type"], r["document_key"]) for r in refs}
+    tags_rows = (
+        client.from_("tags")
+        .select("id, name, color, status")
+        .eq("company_id", company_id)
+        .execute()
+        .data
+        or []
+    )
+    links = (
+        client.from_("document_tags")
+        .select("document_type, document_key, tag_id")
+        .eq("company_id", company_id)
+        .execute()
+        .data
+        or []
+    )
+    contagem: dict[str, int] = {}
+    for row in links:
+        par = (str(row.get("document_type")), str(row.get("document_key")))
+        if par in pares:
+            tag_id = str(row.get("tag_id") or "")
+            if tag_id:
+                contagem[tag_id] = contagem.get(tag_id, 0) + 1
+    return {
+        "total": len(refs),
+        "tags": [
+            {
+                "tagId": str(row.get("id")),
+                "name": str(row.get("name") or ""),
+                "color": row.get("color"),
+                "count": contagem.get(str(row.get("id")), 0),
+            }
+            for row in tags_rows
+        ],
+    }
+
+
+def _links_por_documento(
+    client: Any, company_id: str
+) -> dict[tuple[str, str], set[str]]:
+    links = (
+        client.from_("document_tags")
+        .select("document_type, document_key, tag_id")
+        .eq("company_id", company_id)
+        .execute()
+        .data
+        or []
+    )
+    por_doc: dict[tuple[str, str], set[str]] = {}
+    for row in links:
+        par = (str(row.get("document_type")), str(row.get("document_key")))
+        por_doc.setdefault(par, set()).add(str(row.get("tag_id")))
+    return por_doc
+
+
+def preparar_changes(
+    client: Any,
+    company_id: str,
+    refs: list[dict[str, str]],
+    changes: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Calcula o diff exato por etiqueta e devolve operações + undo.
+
+    `changes` aceita {tagId, action, documentIds?}. Sem documentIds, usa a
+    seleção global; com documentIds (usado pelo Desfazer), respeita os refs
+    exatos alterados.
+    """
+    if not isinstance(changes, list) or not changes:
+        raise HTTPException(status_code=422, detail="Informe ao menos uma alteração de etiqueta.")
+    if len(refs) > LIMITE_SYNC:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Selecione no máximo {LIMITE_SYNC} documentos por operação.",
+        )
+    normalizadas: list[dict[str, Any]] = []
+    vistos: set[tuple[str, str]] = set()
+    for item in changes:
+        if not isinstance(item, dict):
+            continue
+        tag_id = str(item.get("tagId") or item.get("tag_id") or "").strip()
+        action = str(item.get("action") or "").strip().lower()
+        if not tag_id or action not in {"add", "remove"}:
+            raise HTTPException(status_code=422, detail="Alteração de etiqueta inválida.")
+        par = (tag_id, action)
+        if par in vistos:
+            continue
+        vistos.add(par)
+        refs_item = normalizar_refs(item.get("documentIds") or item.get("document_ids") or [])
+        normalizadas.append(
+            {"tag_id": tag_id, "action": action, "refs": refs_item or refs}
+        )
+    if not normalizadas:
+        raise HTTPException(status_code=422, detail="Informe ao menos uma alteração de etiqueta.")
+
+    add_ids = [c["tag_id"] for c in normalizadas if c["action"] == "add"]
+    remove_ids = [c["tag_id"] for c in normalizadas if c["action"] == "remove"]
+    nomes = {
+        **validar_tags(client, company_id, add_ids, exigir_ativas=True),
+        **validar_tags(client, company_id, remove_ids, exigir_ativas=False),
+    }
+    links = _links_por_documento(client, company_id)
+
+    ops: list[dict[str, Any]] = []
+    summary: list[dict[str, Any]] = []
+    undo: list[dict[str, Any]] = []
+    for change in normalizadas:
+        tag_id = change["tag_id"]
+        action = change["action"]
+        mudar: list[dict[str, str]] = []
+        for ref in change["refs"]:
+            par = (ref["document_type"], ref["document_key"])
+            tem = tag_id in links.get(par, set())
+            if action == "add" and not tem:
+                mudar.append(ref)
+            elif action == "remove" and tem:
+                mudar.append(ref)
+        if not mudar:
+            continue
+        ops.append({"tag_id": tag_id, "action": action, "items": mudar})
+        summary.append(
+            {
+                "tagId": tag_id,
+                "name": nomes.get(tag_id, ""),
+                "action": action,
+                "changed": len(mudar),
+            }
+        )
+        undo.append(
+            {
+                "tagId": tag_id,
+                "action": "remove" if action == "add" else "add",
+                "documentIds": mudar,
+            }
+        )
+
+    partes: list[str] = []
+    for item in summary:
+        nome = item["name"] or "Etiqueta"
+        verbo = "adicionada" if item["action"] == "add" else "removida"
+        preposicao = "a" if item["action"] == "add" else "de"
+        sufixo = "nota" if item["changed"] == 1 else "notas"
+        partes.append(f"{nome} {verbo} {preposicao} {item['changed']} {sufixo}")
+    return {
+        "ops": ops,
+        "summary": summary,
+        "undo": undo,
+        "message": "; ".join(partes) if partes else "Nenhuma alteração efetiva.",
+    }
+
+
+def mutar_changes(
+    client: Any,
+    company_id: str,
+    ops: list[dict[str, Any]],
+    user_id: str | None,
+) -> dict[str, int]:
+    """Aplica operações exatas por etiqueta em uma transação (RPC 0031)."""
+    if not ops:
+        return {"added": 0, "removed": 0, "affected": 0}
+    if hasattr(client, "rpc"):
+        resp = client.rpc(
+            "apply_document_tag_changes",
+            {
+                "p_company_id": company_id,
+                "p_changes": ops,
+                "p_actor": user_id,
+            },
+        ).execute()
+        data = getattr(resp, "data", None)
+        if isinstance(data, dict):
+            return {
+                "added": int(data.get("added") or 0),
+                "removed": int(data.get("removed") or 0),
+                "affected": int(data.get("affected") or 0),
+            }
+        return {"added": 0, "removed": 0, "affected": 0}
+    total = {"added": 0, "removed": 0, "affected": 0}
+    for op in ops:
+        refs = normalizar_refs(op.get("items") or [])
+        parcial = _mutar_direto(
+            client,
+            company_id,
+            refs,
+            [op["tag_id"]] if op["action"] == "add" else [],
+            [op["tag_id"]] if op["action"] == "remove" else [],
+            user_id,
+        )
+        for chave in total:
+            total[chave] += parcial[chave]
+    return total
+
+
 def resolver_filtro(
     client: Any,
     company_id: str,

@@ -16,8 +16,9 @@ import time
 from datetime import datetime, timezone
 
 from app.config import settings
-from app.services import cnpj as cnpj_service, document_papeis, nfe_distribuicao, sefaz_throttle
-from app.services.document_index_schema import tem_colunas_papeis
+from app.services import cnpj as cnpj_service, document_enrichment, document_papeis, nfe_distribuicao, sefaz_throttle
+from app.services.document_index_schema import tem_colunas_filtros, tem_colunas_papeis
+from app.services.document_ownership import nfe_recebida_pertence
 from app.services.supabase_client import get_supabase_admin, maybe_data
 
 logger = logging.getLogger("myxml.nfe")
@@ -294,6 +295,7 @@ def executar(job_id: str) -> None:
     baixadas = 0
     ja_existiam = 0
     erros = 0
+    ignoradas_pertencimento = 0
     linhas: list[str] = []
 
     def _cancelado() -> bool:
@@ -505,6 +507,19 @@ def executar(job_id: str) -> None:
                         atualizar_progresso(nsu, inicio, fim)
                         continue
 
+                    papel_info = document_papeis.classificar_papeis(xml, cnpj)
+                    papeis_da_empresa = list(papel_info.get("papeis") or [])
+                    if not nfe_recebida_pertence(dados, xml, cnpj, papeis_da_empresa):
+                        ignoradas_pertencimento += 1
+                        mensagem_log = f"[{item_nsu}] documento ignorado por não pertencer ao CNPJ da empresa"
+                        log(mensagem_log)
+                        ultimo_ok = item_nsu
+                        _salvar_estado(client, empresa, item_nsu)
+                        nsu = item_nsu + 1
+                        processados += 1
+                        atualizar_progresso(nsu, inicio, fim)
+                        continue
+
                     chave = dados.chave or chave or f"NSU-{item_nsu}"
                     caminho = f"{empresa}/nfe/{item_nsu}.xml"
                     try:
@@ -593,7 +608,6 @@ def executar(job_id: str) -> None:
 
                     # Enriquecimento do indice (best-effort). Nao rebaixa documento_nivel.
                     try:
-                        papel_info = document_papeis.classificar_papeis(xml, cnpj)
                         idx_patch = {
                             "emitente_nome": dados.emitente_nome or None,
                             "destinatario_nome": dados.destinatario_nome or None,
@@ -607,6 +621,10 @@ def executar(job_id: str) -> None:
                             idx_patch["papeis"] = list(papel_info.get("papeis") or [])
                         if tem_colunas_papeis(client) and papel_info.get("aba"):
                             idx_patch["aba"] = str(papel_info.get("aba"))
+                        if tem_colunas_filtros(client):
+                            enriquecido = document_enrichment.enriquecer_nfe(xml, cnpj)
+                            enriquecido.pop("situacao", None)  # situação vem de nfe_notes
+                            idx_patch.update(enriquecido)
                         if documento_nivel == "resumo":
                             atual = maybe_data(
                                 client.from_("document_index")
@@ -652,6 +670,8 @@ def executar(job_id: str) -> None:
 
         status_final = "concluido" if erros == 0 else "com_erros"
         mensagem = f"{baixadas} nota(s) nova(s) até o NSU {ultimo_ok}."
+        if ignoradas_pertencimento:
+            mensagem += f" {ignoradas_pertencimento} documento(s) ignorado(s) por não pertencer(em) ao CNPJ."
         if erros > 0 and parou_em is None:
             mensagem += f" A busca parou no NSU {ultimo_ok}; inicie novamente para continuar."
         if parou_em is not None:

@@ -26,8 +26,8 @@ export function TagFilter({ tags, value, onChange }: Props) {
       <legend className="mb-1 text-xs text-[var(--ink-muted)]">Etiquetadas com</legend>
       <div className="rounded border p-2">
         <div className="mb-2 flex items-center gap-2 text-xs">
-          <label htmlFor="tag-mode">Operador:</label>
-          <select id="tag-mode" aria-label="Operador das etiquetas" className="field h-8 rounded-sm px-2 text-xs"
+          <label htmlFor="tag-mode">Combinação:</label>
+          <select id="tag-mode" aria-label="Combinação das etiquetas" className="field h-8 rounded-sm px-2 text-xs"
             value={value.tagMode} onChange={(e) => onChange({ ...value, tagMode: e.target.value as 'and' | 'or' })}>
             <option value="or">OU (qualquer uma)</option>
             <option value="and">E (todas)</option>

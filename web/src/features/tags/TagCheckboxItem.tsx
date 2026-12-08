@@ -7,6 +7,7 @@ interface Props {
   tag: Tag
   state: TriState
   count: number
+  total: number
   active: boolean
   onToggle: () => void
   onFocus: () => void
@@ -20,7 +21,7 @@ const rotulo: Record<TriState, string> = {
 
 /** Linha com checkbox de três estados (aria-checked="mixed" quando parcial). */
 export const TagCheckboxItem = forwardRef<HTMLDivElement, Props>(function TagCheckboxItem(
-  { tag, state, count, active, onToggle, onFocus },
+  { tag, state, count, total, active, onToggle, onFocus },
   ref,
 ) {
   return (
@@ -44,7 +45,7 @@ export const TagCheckboxItem = forwardRef<HTMLDivElement, Props>(function TagChe
       </span>
       <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: tag.color || '#64748b' }} aria-hidden="true" />
       <span className="min-w-0 flex-1 truncate">{tag.name}</span>
-      <span className="shrink-0 text-xs text-[var(--ink-muted)]" aria-label={`${count} notas`}>{count}</span>
+      <span className="shrink-0 text-xs text-[var(--ink-muted)]" aria-label={`${count} de ${total} notas`}>{count} de {total}</span>
     </div>
   )
 })

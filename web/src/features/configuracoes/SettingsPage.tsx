@@ -41,10 +41,6 @@ export function SettingsPage() {
   const [authorizedCertificates, setAuthorizedCertificates] = useState<SyncCertificate[]>([])
   const [disableCertificateIds, setDisableCertificateIds] = useState<string[]>([])
 
-  const save = () => {
-    success('Configuracoes salvas.')
-  }
-
   useEffect(() => {
     if (!isApiConfigured || !selectedCompanyId) {
       setCertStatus(null)

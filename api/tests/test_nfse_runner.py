@@ -32,7 +32,7 @@ def _xml(nsu: int, dia: str = "2026-11-18T14:32:00") -> bytes:
     <serie>1</serie>
     <dhEmi>{dia}</dhEmi>
     <valores><vLiq>10.50</vLiq></valores>
-    <prest><CNPJ>30720420000103</CNPJ></prest>
+    <prest><CNPJ>30720420000294</CNPJ></prest>
     <toma><CNPJ>12345678000190</CNPJ></toma>
   </infNFSe>
 </nfse>""".encode("utf-8")
@@ -258,7 +258,7 @@ def test_baixa_o_lote_e_grava_o_ultimo_a_cada_item(cenario):
     assert [nota["nsu"] for nota in notas] == [1, 2]
     assert notas[0]["situacao"] == "autorizada"
     assert notas[0]["storage_path"] == "empresa-1/nfse/1.xml"
-    assert notas[0]["prestador_cnpj"] == "30720420000103"
+    assert notas[0]["prestador_cnpj"] == "30720420000294"
     assert notas[0]["tomador_cnpj"] == "12345678000190"
     assert len(cenario.storage.arquivos) == 2
 

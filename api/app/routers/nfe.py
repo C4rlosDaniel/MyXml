@@ -14,7 +14,7 @@ from fastapi.responses import Response
 from app.config import settings
 from app.schemas.license import MessageOut
 from app.security import get_current_user
-from app.services import nfe_distribuicao, nfe_runner, sefaz_throttle
+from app.services import cnpj as cnpj_service, nfe_distribuicao, nfe_runner, sefaz_throttle
 from app.services.access import allowed_company_ids
 from app.services.certificate_vault import load as carregar_certificado_cofre
 from app.services.supabase_client import get_supabase_admin, maybe_data
@@ -57,7 +57,8 @@ def verificar_certificado_nfe(
     aponta para certificado de homologação (AC SEFAZ) ou de produção (ICP-Brasil
     comercial), e testa a comunicação com a SEFAZ no ambiente configurado.
     """
-    _acesso(company_id, user, get_supabase_admin())
+    client = get_supabase_admin()
+    _acesso(company_id, user, client)
     try:
         pfx, senha = carregar_certificado_cofre(company_id)
         dados = ler_certificado(pfx, senha)
@@ -76,7 +77,15 @@ def verificar_certificado_nfe(
     comunica = False
     mensagem_sefaz = ""
     try:
-        cliente = nfe_distribuicao.DistribuicaoClient(company_id, dados.cnpj)
+        empresa = maybe_data(
+            client.from_("companies")
+            .select("cnpj")
+            .eq("id", company_id)
+            .maybe_single()
+            .execute()
+        )
+        cnpj_empresa = cnpj_service.normalizar((empresa or {}).get("cnpj"))
+        cliente = nfe_distribuicao.DistribuicaoClient(company_id, cnpj_empresa)
         resposta = cliente.consultar(0)
         comunica = resposta.cstat in {"137", "138", "589"} or resposta.cstat == ""
         mensagem_sefaz = f"cStat {resposta.cstat}" if resposta.cstat else "resposta recebida"

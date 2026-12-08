@@ -1,6 +1,6 @@
 import { Clock3, LogOut, RefreshCw, ShieldAlert, TimerOff } from 'lucide-react'
 import { Logo } from '@/components/Logo'
-import { Button, Card, Modal, useToast } from '@/design-system'
+import { Button, Card, useToast } from '@/design-system'
 import type { LicenseStatus } from '@/types'
 import { useAuth } from './AuthProvider'
 
@@ -30,7 +30,7 @@ const content: Record<
 
 export function LicensePendingPage() {
   const { profile, license, refreshLicense, signOut } = useAuth()
-  const { success, error: showError } = useToast()
+  const { success } = useToast()
   const status = (license?.status ?? 'pendente') as Exclude<LicenseStatus, 'ativo'>
   const config = content[status]
   const Icon = config.icon

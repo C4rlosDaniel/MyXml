@@ -243,6 +243,7 @@ class DocumentoNfse:
     tomador_cnpj: str
     cancelada: bool
     xml: bytes
+    substituida: bool = False
 
 
 def _campo(elemento: etree._Element, nomes: set[str]) -> str:
@@ -307,6 +308,7 @@ def interpretar_documento(xml: bytes, nsu: int) -> DocumentoNfse:
         ),
         cancelada=b"cancelamento" in xml.lower() or b"cancelada" in xml.lower(),
         xml=xml,
+        substituida=b"substituicao" in xml.lower() or b"substituida" in xml.lower(),
     )
 
 

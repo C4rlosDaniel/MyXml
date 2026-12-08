@@ -1,5 +1,5 @@
 import { Download, FileSearch, Search, Tag as TagIcon, X } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Button, Card, Modal, StatusBadge, Table, useToast, type Column } from '@/design-system'
 import { useCompany } from '@/features/empresas/CompanyProvider'
@@ -22,9 +22,8 @@ const statusOptions = [
   { value: '', label: 'Todos os status' },
   { value: 'autorizada', label: 'Autorizada' },
   { value: 'cancelada', label: 'Cancelada' },
-  { value: 'rejeitada', label: 'Rejeitada' },
-  { value: 'enviada', label: 'Enviada' },
-  { value: 'rascunho', label: 'Rascunho' },
+  { value: 'denegada', label: 'Denegada' },
+  { value: 'substituida', label: 'Substituída' },
 ]
 
 const sortOptions = [
@@ -105,7 +104,7 @@ export function NotesPage() {
         tagIds: tagFilter ? [tagFilter] : undefined,
         issueFrom: issueFrom || undefined,
         issueTo: issueTo || undefined,
-        status: status || undefined,
+        status: status ? [status] : undefined,
         q: q.trim() || undefined,
         dateField,
         page,

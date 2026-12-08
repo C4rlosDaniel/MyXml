@@ -82,6 +82,31 @@ function mapDoc(row: Row): DocumentItem {
   }
 }
 
+export interface FacetOption {
+  value: string
+  label: string
+  count: number
+}
+
+export interface FacetsResponse {
+  source: string
+  capabilities: Record<string, boolean>
+  manifestacao_enabled: boolean
+  statuses: FacetOption[]
+  cfops: FacetOption[]
+  eventos: FacetOption[]
+  finalidades: FacetOption[]
+  niveis: FacetOption[]
+  formas_pagamento: FacetOption[]
+  tipos_operacao: FacetOption[]
+  naturezas: FacetOption[]
+  modalidades_frete: FacetOption[]
+  citadas_como: FacetOption[]
+  municipios: FacetOption[]
+  codigos_servico: FacetOption[]
+  transportadores: FacetOption[]
+}
+
 export interface DocumentsFilters {
   companyId: string
   types?: DocumentType[]
@@ -90,25 +115,88 @@ export interface DocumentsFilters {
   untagged?: boolean
   issueFrom?: string
   issueTo?: string
-  status?: string
+  status?: string[]
   q?: string
-  dateField?: 'emitida_em' | 'created_at'
+  dateField?: 'emitida_em' | 'autorizada_em' | 'created_at' | 'competencia'
   serie?: string
   origem?: string
   valorMin?: number
   valorMax?: number
   numero?: string
-  importedFrom?: string
-  importedTo?: string
+  chave?: string
   cfops?: string[]
   finalidade?: string
   eventos?: string[]
   nivel?: string
+  tipoOperacao?: string
+  natureza?: string
+  modalidadeFrete?: string
+  transportador?: string
+  citadaComo?: string[]
+  manifestacao?: string
+  municipio?: string
+  codigoServico?: string[]
+  issRetido?: boolean
+  aliquotaMin?: number
+  aliquotaMax?: number
+  consumidorDocumento?: string
+  formaPagamento?: string
+  emitente?: string
+  destinatario?: string
+  prestador?: string
+  tomador?: string
+  intermediario?: string
   aba?: string
   qField?: FieldKey
   page?: number
   pageSize?: number
   sort?: 'issue_desc' | 'issue_asc' | 'valor_desc' | 'valor_asc'
+}
+
+function appendFilters(params: URLSearchParams, filters: DocumentsFilters): void {
+  params.set('company_id', filters.companyId)
+  for (const t of filters.types ?? []) params.append('type', t)
+  for (const t of filters.tagIds ?? []) params.append('tag_ids', t)
+  if (filters.tagMode) params.set('tag_mode', filters.tagMode)
+  if (filters.untagged) params.set('untagged', 'true')
+  if (filters.issueFrom) params.set('issue_from', filters.issueFrom)
+  if (filters.issueTo) params.set('issue_to', filters.issueTo)
+  for (const s of filters.status ?? []) if (s) params.append('status', s)
+  if (filters.q) params.set('q', filters.q)
+  if (filters.qField) params.set('q_field', filters.qField)
+  if (filters.dateField) params.set('date_field', filters.dateField)
+  if (filters.serie) params.set('serie', filters.serie)
+  if (filters.numero) params.set('numero', filters.numero)
+  if (filters.chave) params.set('chave', filters.chave)
+  if (filters.origem) params.set('origem', filters.origem)
+  if (filters.valorMin != null) params.set('valor_min', String(filters.valorMin))
+  if (filters.valorMax != null) params.set('valor_max', String(filters.valorMax))
+  for (const c of filters.cfops ?? []) params.append('cfop', c)
+  if (filters.finalidade) params.set('finalidade', filters.finalidade)
+  for (const e of filters.eventos ?? []) params.append('evento', e)
+  if (filters.nivel) params.set('nivel', filters.nivel)
+  if (filters.tipoOperacao) params.set('tipo_operacao', filters.tipoOperacao)
+  if (filters.natureza) params.set('natureza', filters.natureza)
+  if (filters.modalidadeFrete) params.set('modalidade_frete', filters.modalidadeFrete)
+  if (filters.transportador) params.set('transportador', filters.transportador)
+  for (const c of filters.citadaComo ?? []) params.append('citada_como', c)
+  if (filters.manifestacao) params.set('manifestacao', filters.manifestacao)
+  if (filters.municipio) params.set('municipio', filters.municipio)
+  for (const c of filters.codigoServico ?? []) params.append('codigo_servico', c)
+  if (filters.issRetido != null) params.set('iss_retido', filters.issRetido ? 'true' : 'false')
+  if (filters.aliquotaMin != null) params.set('aliquota_min', String(filters.aliquotaMin))
+  if (filters.aliquotaMax != null) params.set('aliquota_max', String(filters.aliquotaMax))
+  if (filters.consumidorDocumento) params.set('consumidor_documento', filters.consumidorDocumento)
+  if (filters.formaPagamento) params.set('forma_pagamento', filters.formaPagamento)
+  if (filters.emitente) params.set('emitente', filters.emitente)
+  if (filters.destinatario) params.set('destinatario', filters.destinatario)
+  if (filters.prestador) params.set('prestador', filters.prestador)
+  if (filters.tomador) params.set('tomador', filters.tomador)
+  if (filters.intermediario) params.set('intermediario', filters.intermediario)
+  if (filters.aba) params.set('aba', filters.aba)
+  params.set('page', String(filters.page ?? 1))
+  params.set('page_size', String(filters.pageSize ?? 15))
+  params.set('sort', filters.sort ?? 'issue_desc')
 }
 
 export const documentsService = {
@@ -121,32 +209,7 @@ export const documentsService = {
       return { items: [], total: 0, page: 1, pageSize: filters.pageSize ?? 15, valorTotal: null, source: 'legacy' }
     }
     const params = new URLSearchParams()
-    params.set('company_id', filters.companyId)
-    for (const t of filters.types ?? []) params.append('type', t)
-    for (const t of filters.tagIds ?? []) params.append('tag_ids', t)
-    if (filters.tagMode) params.set('tag_mode', filters.tagMode)
-    if (filters.untagged) params.set('untagged', 'true')
-    if (filters.issueFrom) params.set('issue_from', filters.issueFrom)
-    if (filters.issueTo) params.set('issue_to', filters.issueTo)
-    if (filters.status) params.set('status', filters.status)
-    if (filters.q) params.set('q', filters.q)
-    if (filters.qField) params.set('q_field', filters.qField)
-    if (filters.dateField) params.set('date_field', filters.dateField)
-    if (filters.serie) params.set('serie', filters.serie)
-    if (filters.numero) params.set('numero', filters.numero)
-    if (filters.origem) params.set('origem', filters.origem)
-    if (filters.valorMin != null) params.set('valor_min', String(filters.valorMin))
-    if (filters.valorMax != null) params.set('valor_max', String(filters.valorMax))
-    if (filters.importedFrom) params.set('imported_from', filters.importedFrom)
-    if (filters.importedTo) params.set('imported_to', filters.importedTo)
-    for (const c of filters.cfops ?? []) params.append('cfop', c)
-    if (filters.finalidade) params.set('finalidade', filters.finalidade)
-    for (const e of filters.eventos ?? []) params.append('evento', e)
-    if (filters.nivel) params.set('nivel', filters.nivel)
-    if (filters.aba) params.set('aba', filters.aba)
-    params.set('page', String(filters.page ?? 1))
-    params.set('page_size', String(filters.pageSize ?? 15))
-    params.set('sort', filters.sort ?? 'issue_desc')
+    appendFilters(params, filters)
     const res = await apiRequest<{ items: Row[]; total: number; page: number; page_size: number }>(`/documents?${params.toString()}`)
     return {
       items: (res.items ?? []).map(mapDoc),
@@ -172,32 +235,7 @@ export const documentsService = {
       return { items: [], total: 0, page: 1, pageSize: filters.pageSize ?? 15, valorTotal: null, source: 'document_index' }
     }
     const params = new URLSearchParams()
-    params.set('company_id', filters.companyId)
-    for (const t of filters.types ?? []) params.append('type', t)
-    for (const t of filters.tagIds ?? []) params.append('tag_ids', t)
-    if (filters.tagMode) params.set('tag_mode', filters.tagMode)
-    if (filters.untagged) params.set('untagged', 'true')
-    if (filters.issueFrom) params.set('issue_from', filters.issueFrom)
-    if (filters.issueTo) params.set('issue_to', filters.issueTo)
-    if (filters.status) params.set('status', filters.status)
-    if (filters.q) params.set('q', filters.q)
-    if (filters.qField) params.set('q_field', filters.qField)
-    if (filters.dateField) params.set('date_field', filters.dateField)
-    if (filters.serie) params.set('serie', filters.serie)
-    if (filters.numero) params.set('numero', filters.numero)
-    if (filters.origem) params.set('origem', filters.origem)
-    if (filters.valorMin != null) params.set('valor_min', String(filters.valorMin))
-    if (filters.valorMax != null) params.set('valor_max', String(filters.valorMax))
-    if (filters.importedFrom) params.set('imported_from', filters.importedFrom)
-    if (filters.importedTo) params.set('imported_to', filters.importedTo)
-    for (const c of filters.cfops ?? []) params.append('cfop', c)
-    if (filters.finalidade) params.set('finalidade', filters.finalidade)
-    for (const e of filters.eventos ?? []) params.append('evento', e)
-    if (filters.nivel) params.set('nivel', filters.nivel)
-    if (filters.aba) params.set('aba', filters.aba)
-    params.set('page', String(filters.page ?? 1))
-    params.set('page_size', String(filters.pageSize ?? 15))
-    params.set('sort', filters.sort ?? 'issue_desc')
+    appendFilters(params, filters)
     const res = await apiRequest<{ items: Row[]; total: number; page: number; page_size: number; valor_total?: number; source?: string }>(`/documents/query?${params.toString()}`)
     return {
       items: (res.items ?? []).map(mapDoc),
@@ -207,6 +245,13 @@ export const documentsService = {
       valorTotal: res.valor_total == null ? null : Number(res.valor_total),
       source: String(res.source ?? 'document_index'),
     }
+  },
+
+  async facets(companyId: string, types: DocumentType[], aba?: string): Promise<FacetsResponse> {
+    const params = new URLSearchParams({ company_id: companyId })
+    for (const tipo of types) params.append('type', tipo)
+    if (aba) params.set('aba', aba)
+    return apiRequest<FacetsResponse>(`/documents/facets?${params.toString()}`)
   },
 
   async exportXlsx(companyId: string, items: { document_type: DocumentType; document_key: string }[]): Promise<void> {

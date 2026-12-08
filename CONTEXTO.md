@@ -18,7 +18,7 @@
 - `DOCUMENT_INDEX_ENABLED=true` (consulta unificada ativa).
 - `SEFAZ_THROTTLE_ENABLED=true` (throttle por CNPJ/empresa/tipo; camada única).
 - `AUTO_SYNC_ENABLED=true` (worker/automação ativo; agendamentos por perfil ligados).
-- `MANIFESTACAO_ENABLED=false` (sem transmissão 210210; sem Ciência automática).
+- `MANIFESTACAO_ENABLED=false` (sem transmissão; sem Ciência automática).
 - `NFE_ENABLED=true` (`NFE_ENV=producao`), `NFSE_ENABLED=true` (`NFSE_ADN_ENV=homologacao`), `SPED_ENABLED=true`, `SPED_CAPTURE_ENABLED=false`.
 - `system_settings` (key `automation`): `{"auto_sync_enabled":true,"manifestacao_enabled":false,"sefaz_throttle_enabled":true}`.
 - Atenção: a regra original de "flags desligadas por padrão" foi alterada por pedido explícito do usuário para tornar o sistema funcional; manifestação continua desligada.
@@ -38,7 +38,7 @@
 ## Backend (API)
 - Routers principais: `api/app/routers/{documents,notes,nfe,nfe_emitidas,nfse,download,sync,tags,empresas,auth,...}.py`.
 - Consulta: `/documents` (legado, page_size máx. 50) e `/documents/query` (index). `/documents/query` aceita `q_field`, filtros e `valor_total`.
-- DANFE local: `api/app/services/danfe_service.py` + `GET /documents/danfe/dados`, `GET /documents/danfe/pdf`, `POST /documents/danfe/zip` (limite 50). Bloqueios classificados: resumo, xml_ausente (retenção 100 dias), nao_autorizado, xml_invalido. QR Code e URL de consulta lidos de `infNFeSupl` do XML. Contingência `tpEmis=9` com aviso.
+- DANFE local: `api/app/services/danfe_service.py` + `GET /documents/danfe/dados`, `GET /documents/danfe/pdf`, `POST /documents/danfe/zip` (limite 50). Bloqueios classificados: resumo, xml_ausente (retenção 100 dias), nao_autorizado, xml_invalido. QR Code e URL de consulta lidos de `infNFeSupl` do XML.
 - Sync: `/sync/config`, `/sync/schedules`, `/sync/schedules/group`, `/sync/schedules/bulk` (POST/DELETE), `/sync/jobs`, `/sync/authorize` (POST/DELETE), `/sync/authorized-certificates`.
 - NF-e recebida: `/nfe/*` com throttle/check; `GET /nfe/throttle`; `GET /nfe/certificate-check` (diagnóstico do A1: validade, emissor, ambiente detectado e teste de comunicação).
 - Validação de CNPJ: `api/app/services/cnpj.py` (normalizar/validar DV/mascarar); usada no cadastro, upload de certificado e antes da consulta SEFAZ, sem avançar NSU em erro.
@@ -51,7 +51,7 @@
 ## Front (web)
 - Páginas: `/documentos/nfe` (abas Recebidas/Emitidas), `/documentos/nfce`, `/documentos/nfse`, `/notas` (Busca global), `/nfe`, `/nfe/emitidas`, `/configuracoes`, `/historico`, `/sped`, `/empresas`.
 - Componente principal: `web/src/features/documentos/DocumentExplorer.tsx` (busca, filtros, drawer, chips, tags, Ver nota, colunas, export) — busca automática removida das consultas, centralizada em Configurações.
-- `DanfeViewer.tsx`: cupom web por tipo, Baixar PDF, Consulta oficial (`urlChave` do XML), contingência; abre por cima do modal de detalhes (`z-[60]`).
+- `DanfeViewer.tsx`: cupom web por tipo, Baixar PDF, Consulta oficial (`urlChave` do XML); abre por cima do modal de detalhes (`z-[60]`).
 - Busca automática: **somente em Configurações**; aceite dos termos uma vez (`myxml-automation-accepted`), múltipla escolha de certificados, desativação granular via `/sync/authorized-certificates`, mensagem `BUSCA AUTOMATICA ATIVADA`.
 - Login: e-mail/senha + empresa selecionada no topo. Sem login por certificado.
 - Topo: sininho de notificações e badge "Produção" removidos.
@@ -64,7 +64,7 @@
 - Deploy comprovado por commit no Render/Vercel e texto novo no bundle (não apenas `/health`).
 
 ## Pendências seguras
-- Não enviar Ciência da Operação (210210): depende de `MANIFESTACAO_ENABLED`, consentimento formal e homologação.
+- Não enviar Ciência da Operação: depende de `MANIFESTACAO_ENABLED`, consentimento formal e homologação.
 - Rotacionar segredos/tokens expostos fora do cofre; remover `token acess.txt` local. O service role key do Supabase foi exibido acidentalmente em log de diagnóstico — rotacionar.
 - Política de retenção: não guardar XML/PDF com mais de 100 dias; PDF nunca persistido.
 - Backfill de fingerprint é necessary apenas se houver certificado sem o campo; não expor segredos.

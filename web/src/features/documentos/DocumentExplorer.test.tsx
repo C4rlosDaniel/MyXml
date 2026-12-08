@@ -21,6 +21,8 @@ const {
   applyTagsMock,
   getJobMock,
   toastMock,
+  facetsMock,
+  selectionStateMock,
 } = vi.hoisted(() => ({
   listMock: vi.fn(),
   listQueryMock: vi.fn(),
@@ -33,9 +35,15 @@ const {
   downloadDanfeMock: vi.fn().mockResolvedValue(undefined),
   tagsListMock: vi.fn(),
   bulkTagMock: vi.fn().mockResolvedValue(undefined),
-  applyTagsMock: vi.fn().mockResolvedValue({ async: false, affected: 1, added: 1, removed: 0 }),
+  applyTagsMock: vi.fn().mockResolvedValue({
+    async: false, affected: 1, added: 1, removed: 0,
+    message: 'et-1 adicionada a 1 nota',
+    undo: [{ tagId: 'et-1', action: 'remove' }],
+  }),
   getJobMock: vi.fn().mockResolvedValue(null),
   toastMock: vi.fn(),
+  facetsMock: vi.fn(),
+  selectionStateMock: vi.fn().mockResolvedValue({ total: 0, tags: [] }),
 }))
 
 vi.mock('@/features/empresas/CompanyProvider', () => ({
@@ -61,6 +69,7 @@ vi.mock('@/services/documents.service', () => ({
     getSyncState: vi.fn().mockResolvedValue({ lastFullSyncAt: null, status: null }),
     downloadZip: vi.fn().mockResolvedValue(undefined),
     exportXlsx: vi.fn().mockResolvedValue(undefined),
+    facets: facetsMock,
   },
 }))
 
@@ -83,6 +92,7 @@ vi.mock('@/services/tags.service', () => ({
     unapply: vi.fn().mockResolvedValue(undefined),
     getJob: getJobMock,
     bulk: bulkTagMock,
+    selectionState: selectionStateMock,
   },
 }))
 
@@ -138,6 +148,23 @@ beforeEach(() => {
     { id: 'et-1', companyId: 'co-1', name: 'et-1', color: '#3b82f6', createdAt: '', status: 'ativa', usageCount: 0 },
   ] satisfies Tag[])
   updateTagMock.mockResolvedValue({ id: 'et-1', name: 'renomeada', color: '#22c55e' })
+  facetsMock.mockResolvedValue({
+    source: 'document_index',
+    capabilities: {
+      status: true, numero: true, serie: true, valor: true, chave: true, origem: true,
+      cfop: true, finalidade: true, eventos: true, nivel: true,
+      autorizada_em: true, formas_pagamento: true, consumidor_documento: true,
+      tipo_operacao: true, natureza_operacao: true, modalidade_frete: true,
+      transportador: true, citada_como: true, competencia: true, municipio: true,
+      codigo_servico: true, iss_retido: true, aliquota: true,
+      prestador: true, tomador: true, intermediario: true, manifestacao: false,
+    },
+    manifestacao_enabled: false,
+    statuses: [], cfops: [], eventos: [], finalidades: [], niveis: [],
+    formas_pagamento: [], tipos_operacao: [], naturezas: [], modalidades_frete: [],
+    citadas_como: [], municipios: [], codigos_servico: [], transportadores: [],
+  })
+  selectionStateMock.mockResolvedValue({ total: 0, tags: [] })
 })
 
 describe('DocumentExplorer — pacote (a)', () => {
@@ -221,7 +248,8 @@ describe('DocumentExplorer — pacote (a)', () => {
     const filtros = screen.getByRole('button', { name: /Abrir filtros avançados/i })
     expect(filtros).toHaveTextContent('Filtros')
     expect(filtros).not.toHaveTextContent('·')
-    fireEvent.change(screen.getByLabelText('Período de emissão'), { target: { value: '30' } })
+    fireEvent.change(screen.getByLabelText('Período de emissão'), { target: { value: 'personalizado' } })
+    fireEvent.change(screen.getByLabelText('Emissão de'), { target: { value: '2026-01-01' } })
     await waitFor(() => expect(screen.getByText(/Emissão: a partir de/)).toBeInTheDocument())
     expect(filtros).not.toHaveTextContent('·')
   })
@@ -259,7 +287,7 @@ describe('DocumentExplorer — pacote (a)', () => {
     await userEvent.click(screen.getByRole('button', { name: /Abrir filtros avançados/i }))
     const dialog = await screen.findByRole('dialog', { name: 'Filtros avançados' })
     await userEvent.click(within(dialog).getByLabelText('et-1'))
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Aplicar' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: /^Aplicar/ }))
     await waitFor(() => expect(screen.getByTestId('url').textContent).toContain('tag_ids=et-1'))
     expect(screen.getByTestId('url').textContent).not.toContain('&tag=')
   })
@@ -291,7 +319,7 @@ describe('DocumentExplorer — pacote (a)', () => {
     await userEvent.click(screen.getAllByRole('checkbox', { name: 'Selecionar 1000' })[0])
     await userEvent.click(screen.getByRole('button', { name: /Etiquetas/i }))
     expect(await screen.findByRole('button', { name: 'Criar primeira etiqueta' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Aplicar alterações a 1 nota' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Aplicar alterações' })).toBeDisabled()
   })
 
   it('marca uma etiqueta e aplica citando o nome e a quantidade de notas', async () => {
@@ -301,12 +329,13 @@ describe('DocumentExplorer — pacote (a)', () => {
     await userEvent.click(screen.getByRole('button', { name: /Etiquetas/i }))
     const linha = await screen.findByRole('checkbox', { name: 'et-1, não marcada' })
     expect(linha).toHaveAttribute('aria-checked', 'false')
-    expect(screen.queryByRole('button', { name: 'Aplicar et-1 a 1 nota' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Adicionar et-1 a 1 nota' })).not.toBeInTheDocument()
     await userEvent.click(linha)
     expect(linha).toHaveAttribute('aria-checked', 'true')
-    await userEvent.click(screen.getByRole('button', { name: 'Aplicar et-1 a 1 nota' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Adicionar et-1 a 1 nota' }))
     await waitFor(() => expect(applyTagsMock).toHaveBeenCalledWith(expect.objectContaining({
-      companyId: 'co-1', tagIdsToAdd: ['et-1'], tagIdsToRemove: [],
+      companyId: 'co-1',
+      changes: [expect.objectContaining({ tagId: 'et-1', action: 'add' })],
     })))
     await waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
       kind: 'success',

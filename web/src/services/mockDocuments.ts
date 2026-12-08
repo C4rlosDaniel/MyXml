@@ -76,7 +76,7 @@ export function mockDocuments(filters: DocumentsFilters): {
         .includes(needle),
     )
   }
-  if (filters.status) rows = rows.filter((it) => it.situacao === filters.status)
+  if (filters.status?.length) rows = rows.filter((it) => filters.status!.includes(it.situacao))
   if (filters.issueFrom) rows = rows.filter((it) => (it.emitidaEm ?? '') >= filters.issueFrom!)
   if (filters.issueTo) rows = rows.filter((it) => (it.emitidaEm ?? '') <= filters.issueTo!)
   if (filters.tagIds?.length) rows = []

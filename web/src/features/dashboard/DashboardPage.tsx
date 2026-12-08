@@ -11,7 +11,7 @@
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Button, Card, StatusBadge, Table, type Column } from '@/design-system'
+import { Button, Card, Skeleton, StatusBadge, Table, type Column } from '@/design-system'
 import { useCompany } from '@/features/empresas/CompanyProvider'
 import { useCountUp } from '@/hooks/useCountUp'
 import { formatCurrency, formatDate } from '@/lib/masks'
@@ -34,6 +34,8 @@ interface SyncInfo {
   status: string | null
 }
 
+export type CardState = 'loading' | 'loaded' | 'error'
+
 const TIPOS: Array<{ key: DocumentType; label: string; icon: typeof FileText }> = [
   { key: 'nfe_recebida', label: 'NF-e recebida', icon: FileText },
   { key: 'nfe_emitida', label: 'NF-e emitida', icon: FileText },
@@ -41,24 +43,54 @@ const TIPOS: Array<{ key: DocumentType; label: string; icon: typeof FileText }> 
   { key: 'nfse', label: 'NFS-e', icon: Receipt },
 ]
 
-function StatCard({ label, value, hint, icon: Icon, tone = 'default' }: {
+export function StatCard({
+  label,
+  value,
+  hint,
+  icon: Icon,
+  tone = 'default',
+  state = 'loaded',
+  onRetry,
+}: {
   label: string
   value: string
   hint?: string
   icon: typeof FileText
   tone?: 'default' | 'success' | 'warning'
+  state?: CardState
+  onRetry?: () => void
 }) {
   const color = tone === 'success' ? 'text-success-fg' : tone === 'warning' ? 'text-warning-fg' : 'text-primary-fg'
+  const carregando = state === 'loading'
+  const erro = state === 'error'
   return (
-    <Card className="p-5">
+    <Card className="p-5" aria-busy={carregando}>
       <div className="flex items-start justify-between gap-3">
         <span className="text-xs font-medium text-txt-secondary">{label}</span>
         <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-subtle ${color}`}>
           <Icon className="h-4 w-4" />
         </span>
       </div>
-      <p className="tabular mt-3 text-2xl font-semibold tracking-tight text-txt-primary">{value}</p>
-      {hint && <p className="mt-1 text-xs text-txt-muted">{hint}</p>}
+      {carregando ? (
+        <div className="mt-3 space-y-2">
+          <Skeleton className="h-8 w-24 motion-reduce:animate-none" />
+          <Skeleton className="h-4 w-32 motion-reduce:animate-none" />
+        </div>
+      ) : erro ? (
+        <div className="mt-3 space-y-1" role="alert">
+          <p className="text-sm font-medium text-txt-primary">Não foi possível carregar</p>
+          {onRetry && (
+            <button type="button" onClick={onRetry} className="focus-ring inline-flex items-center gap-1 rounded-sm text-xs font-medium underline">
+              <RefreshCw className="h-3 w-3" aria-hidden="true" /> Tentar novamente
+            </button>
+          )}
+        </div>
+      ) : (
+        <>
+          <p className="tabular mt-3 min-h-8 text-2xl font-semibold tracking-tight text-txt-primary">{value}</p>
+          {hint && <p className="mt-1 min-h-4 text-xs text-txt-muted">{hint}</p>}
+        </>
+      )}
     </Card>
   )
 }
@@ -90,76 +122,116 @@ export function DashboardPage() {
   const [autoSync, setAutoSync] = useState(false)
   const [certCheck, setCertCheck] = useState<Awaited<ReturnType<typeof nfeService.certificateCheck>> | null>(null)
   const [checkingCert, setCheckingCert] = useState(false)
+  const [totalState, setTotalState] = useState<CardState>('loading')
+  const [valorState, setValorState] = useState<CardState>('loading')
+  const [autoSyncState, setAutoSyncState] = useState<CardState>('loading')
+  const [certificateState, setCertificateState] = useState<CardState>('loading')
+  const [reloadVersion, setReloadVersion] = useState(0)
+  const retry = () => setReloadVersion((v) => v + 1)
 
   useEffect(() => {
     let ativo = true
-    if (!selectedCompanyId) {
-      setDocs([])
-      setTotal(0)
-      setLoading(false)
-      return
-    }
-    setLoading(true)
+    const empresa = selectedCompanyId
+    setDocs([])
+    setTotal(0)
+    setCertInfo(null)
+    setSyncInfo({})
+    setAutoSync(false)
     setCertCheck(null)
 
-    // Busca todos os documentos em páginas de 50 (limite do servidor),
-    // vinculados à empresa do certificado (CNPJ do A1) quando possível.
-    async function carregar() {
-      const [cert, cfg] = await Promise.all([
-        nfeService.certificateCheck(selectedCompanyId!).catch(() => null),
-        syncService.config().catch(() => null),
-      ])
-      if (!ativo) return
-      setCertCheck(cert)
-      setAutoSync(Boolean(cfg?.autoSyncEnabled))
+    if (!empresa) {
+      setLoading(false)
+      setTotalState('loaded')
+      setValorState('loaded')
+      setAutoSyncState('loaded')
+      setCertificateState('loaded')
+      return
+    }
 
-      let companyId = selectedCompanyId!
-      const certCnpj = cert?.cnpj
-      if (certCnpj) {
-        const companies = await cadastrosService.listCompanies().catch(() => [])
-        const match = companies.find((c) => c.cnpj === certCnpj)
-        if (match) companyId = match.id
-      }
-      if (!ativo) return
+    // Cada card controla carregamento/erro; dados são sempre filtrados pela empresa selecionada.
+    setLoading(true)
+    setTotalState('loading')
+    setValorState('loading')
+    setAutoSyncState('loading')
+    setCertificateState('loading')
 
-      const [first, certStatus, ...syncs] = await Promise.all([
-        documentsService.list({ companyId, page: 1, pageSize: 50, sort: 'issue_desc' }),
-        cadastrosService.getCertificateStatus(companyId).catch(() => null),
-        ...TIPOS.map((t) => documentsService.getSyncState(companyId, t.key).catch(() => ({ lastFullSyncAt: null, status: null }))),
-      ])
-      if (!ativo) return
-
-      let itens = first.items
-      const totalReal = first.total
-      const paginas = Math.ceil(totalReal / 50)
-      if (paginas > 1) {
-        const restantes = await Promise.all(
-          Array.from({ length: paginas - 1 }, (_, i) =>
-            documentsService.list({ companyId, page: i + 2, pageSize: 50, sort: 'issue_desc' })
-              .catch(() => ({ items: [], total: totalReal, page: i + 2, pageSize: 50 })),
-          ),
-        )
+    async function carregarBuscaAutomatica() {
+      try {
+        const cfg = await syncService.config()
         if (!ativo) return
-        itens = [...itens, ...restantes.flatMap((r) => r.items)]
+        setAutoSync(Boolean(cfg?.autoSyncEnabled))
+        setAutoSyncState('loaded')
+      } catch {
+        if (!ativo) return
+        setAutoSync(false)
+        setAutoSyncState('error')
       }
+    }
 
-      setDocs(itens)
-      setTotal(totalReal)
-      setCertInfo(certStatus)
+    async function carregarCertificado() {
+      try {
+        const status = await cadastrosService.getCertificateStatus(empresa!)
+        if (!ativo) return
+        setCertInfo(status)
+        setCertificateState('loaded')
+      } catch {
+        if (!ativo) return
+        setCertInfo(null)
+        setCertificateState('error')
+      }
+    }
+
+    async function carregarDocumentos() {
+      let totalRecebido = false
+      try {
+        // A empresa selecionada é a única fonte de company_id; certificado não reatribui.
+        const first = await documentsService.list({ companyId: empresa!, page: 1, pageSize: 50, sort: 'issue_desc' })
+        if (!ativo) return
+        let itens = first.items
+        const totalReal = Number(first.total) || 0
+        setTotal(totalReal)
+        setTotalState('loaded')
+        totalRecebido = true
+        const paginas = Math.ceil(totalReal / 50)
+        if (paginas > 1) {
+          const restantes = await Promise.all(
+            Array.from({ length: paginas - 1 }, (_, i) =>
+              documentsService.list({ companyId: empresa!, page: i + 2, pageSize: 50, sort: 'issue_desc' }),
+            ),
+          )
+          if (!ativo) return
+          itens = [...itens, ...restantes.flatMap((r) => r.items)]
+        }
+        setDocs(itens)
+        setValorState('loaded')
+      } catch {
+        if (!ativo) return
+        setDocs([])
+        if (!totalRecebido) {
+          setTotal(0)
+          setTotalState('error')
+        }
+        setValorState('error')
+      } finally {
+        if (ativo) setLoading(false)
+      }
+    }
+
+    async function carregarSincronizacoes() {
+      const syncs = await Promise.all(
+        TIPOS.map((t) =>
+          documentsService.getSyncState(empresa!, t.key).catch(() => ({ lastFullSyncAt: null, status: null })),
+        ),
+      )
+      if (!ativo) return
       const map: Partial<Record<DocumentType, SyncInfo>> = {}
       TIPOS.forEach((t, i) => { map[t.key] = syncs[i] as SyncInfo })
       setSyncInfo(map)
-      setLoading(false)
     }
 
-    carregar().catch(() => {
-      if (!ativo) return
-      setDocs([])
-      setTotal(0)
-      setLoading(false)
-    })
+    void Promise.all([carregarBuscaAutomatica(), carregarCertificado(), carregarDocumentos(), carregarSincronizacoes()])
     return () => { ativo = false }
-  }, [selectedCompanyId])
+  }, [selectedCompanyId, reloadVersion])
 
   async function verificarCertificado() {
     if (!selectedCompanyId) return
@@ -259,26 +331,44 @@ export function DashboardPage() {
         </div>
       </header>
 
-      <section aria-label="Indicadores" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard label="Documentos no sistema" value={Math.round(animatedTotal).toLocaleString('pt-BR')} hint="Total real carregado" icon={FileText} />
-        <StatCard label="Valor total" value={formatCurrency(valorTotal)} hint="Soma dos documentos carregados" icon={CheckCircle2} />
+      <section aria-label="Indicadores" aria-live="polite" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard
+          label="Documentos no sistema"
+          value={Math.round(animatedTotal).toLocaleString('pt-BR')}
+          hint="Total real carregado"
+          icon={FileText}
+          state={totalState}
+          onRetry={retry}
+        />
+        <StatCard
+          label="Valor total"
+          value={formatCurrency(valorTotal)}
+          hint="Soma dos documentos carregados"
+          icon={CheckCircle2}
+          state={valorState}
+          onRetry={retry}
+        />
         <StatCard
           label="Busca automatica"
           value={autoSync ? 'Ativa' : 'Inativa'}
           hint={autoSync ? 'Consultas automaticas de 12 em 12h' : 'Ative em Configuracoes'}
           icon={RefreshCw}
           tone={autoSync ? 'success' : 'warning'}
+          state={autoSyncState}
+          onRetry={retry}
         />
         <StatCard
           label="Certificado A1"
-          value={certInfo?.cadastrado ? (certVencido ? 'Vencido' : 'Ativo') : 'Nao cadastrado'}
+          value={certInfo?.cadastrado ? (certVencido ? 'Vencido' : 'Ativo') : 'Não cadastrado'}
           hint={dias !== null ? `Vence em ${dias} dia(s)` : certInfo?.cadastrado ? 'Validade nao informada' : 'Cadastre em Cadastros'}
           icon={ShieldCheck}
           tone={!certInfo?.cadastrado || certVencido ? 'warning' : certProximo ? 'warning' : 'success'}
+          state={certificateState}
+          onRetry={retry}
         />
       </section>
 
-      {(certVencido || certProximo) && (
+      {certificateState === 'loaded' && (certVencido || certProximo) && (
         <div className="mt-4 flex items-start gap-3 rounded-sm border border-warning-border bg-warning-soft p-4 text-sm text-warning-fg">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <div>

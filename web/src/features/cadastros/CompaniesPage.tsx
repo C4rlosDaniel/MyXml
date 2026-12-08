@@ -79,24 +79,20 @@ export function CompaniesPage() {
     setValidating(true)
     try {
       let dados = {
-        cnpj: '30720420000103',
-        razaoSocial: 'Villa Santa Maria Agro Ltda',
+        cnpj: '',
+        razaoSocial: '',
         validade: '2027-04-18T00:00:00Z',
       }
       if (isApiConfigured && certFile) {
-        // A API lê o .pfx com cryptography e devolve os dados — nada fica no browser.
+        // A API lê o .pfx com cryptography; CNPJ/razão da empresa não vêm do A1.
         dados = await cadastrosService.previewCertificate(certFile, password)
       } else {
         await new Promise((resolve) => setTimeout(resolve, 800))
       }
-      setForm({
-        cnpj: dados.cnpj,
-        razaoSocial: dados.razaoSocial,
-        nomeExibicao: dados.razaoSocial,
-        certValidade: dados.validade.slice(0, 10),
-      })
+      // Certificado só autentica. Não sobrescrever CNPJ/razão social da matriz/filial.
+      setForm((atual) => ({ ...atual, certValidade: dados.validade.slice(0, 10) }))
       setValidated(true)
-      success('Certificado validado!', 'Os dados da empresa foram preenchidos automaticamente.')
+      success('Certificado validado!', 'Confira os dados próprios da empresa; o certificado só autentica.')
     } catch (err) {
       showError('Não foi possível validar', err instanceof Error ? err.message : undefined)
     } finally {

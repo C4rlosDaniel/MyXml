@@ -165,7 +165,6 @@ def dados_cupom(conteudo: bytes) -> dict[str, Any]:
         "serie": _local(ide, "serie"),
         "numero": _local(ide, "nNF"),
         "emitida_em": _local(ide, "dhEmi") or _local(ide, "dEmi"),
-        "tp_emis": _local(ide, "tpEmis"),
         "chave": chave,
         "emitente": {
             "nome": _local(emit, "xNome"),

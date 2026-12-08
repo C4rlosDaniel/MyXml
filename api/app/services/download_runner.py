@@ -20,7 +20,9 @@ from app.config import settings
 logger = logging.getLogger("myxml.download")
 
 
-from app.services import certificate_vault
+from app.services import certificate_vault, document_enrichment
+from app.services.document_index_schema import tem_colunas_filtros
+from app.services.document_ownership import chave_nfce_pertence, nfce_xml_pertence
 from app.services.supabase_client import get_supabase_admin, maybe_data
 from core import excel, notas, sefaz_nfce
 
@@ -37,18 +39,19 @@ INTERVALO_HEARTBEAT = 20.0
 # Um job que não dá sinal de vida por este tempo é considerado interrompido.
 SEGUNDOS_SEM_SINAL = 180
 
-# Tradução de códigos SEFAZ para os rótulos do front (apenas apresentação).
+# Tradução de códigos SEFAZ para situações finais persistidas no document_index.
 _SITUACAO: dict[str, str] = {
     "100": "autorizada",
     "101": "cancelada",
-    "110": "rejeitada",
-    "301": "rejeitada",
-    "302": "rejeitada",
+    "110": "denegada",
+    "301": "denegada",
+    "302": "denegada",
+    "303": "denegada",
 }
 
 
 def _situacao(codigo: str) -> str:
-    return _SITUACAO.get(str(codigo).strip(), "enviada")
+    return _SITUACAO.get(str(codigo).strip(), "autorizada")
 
 
 def _valor(raw: str) -> float:
@@ -56,6 +59,21 @@ def _valor(raw: str) -> float:
         return float(str(raw or "0").replace(",", "."))
     except ValueError:
         return 0.0
+
+
+def _digitos(raw: object) -> str:
+    return "".join(ch for ch in str(raw or "") if ch.isdigit())
+
+
+def _cnpj_da_empresa(client, company_id: str) -> str:
+    row = maybe_data(
+        client.from_("companies")
+        .select("cnpj")
+        .eq("id", company_id)
+        .maybe_single()
+        .execute()
+    )
+    return _digitos((row or {}).get("cnpj"))
 
 
 def _agora() -> str:
@@ -232,6 +250,7 @@ def executar(job_id: str) -> None:
     cancelado_cache = False
     progresso_atual = 5
     persistidas = 0
+    descartadas_pertencimento = 0
     salvas_antes = 0
     linhas: list[str] = []
     buffer: list[dict] = []
@@ -301,6 +320,10 @@ def executar(job_id: str) -> None:
                 return
             lote = {str(registro["chave"]): registro for registro in buffer}
             buffer.clear()
+            patches = {
+                chave: reg.pop("_index_patch", {})
+                for chave, reg in lote.items()
+            }
             client.from_("notes").upsert(
                 list(lote.values()), on_conflict="company_id,chave"
             ).execute()
@@ -308,11 +331,20 @@ def executar(job_id: str) -> None:
             # Enriquecimento minimo do indice (best-effort; trigger ja cobre base).
             for chave, reg in lote.items():
                 try:
-                    client.from_("document_index").update({
+                    patch = {
                         "origem": "sefaz_nfce",
                         "documento_nivel": "completo",
                         "updated_at": _agora(),
-                    }).eq("company_id", str(reg.get("company_id"))).eq("document_type", "nfce").eq("document_key", str(chave)).execute()
+                    }
+                    patch.update(patches.get(chave) or {})
+                    if not tem_colunas_filtros(client):
+                        for campo in (
+                            "autorizada_em",
+                            "formas_pagamento",
+                            "consumidor_documento",
+                        ):
+                            patch.pop(campo, None)
+                    client.from_("document_index").update(patch).eq("company_id", str(reg.get("company_id"))).eq("document_type", "nfce").eq("document_key", str(chave)).execute()
                 except Exception:
                     pass
 
@@ -323,8 +355,15 @@ def executar(job_id: str) -> None:
                 logger.warning("job %s: falha ao gravar lote final: %s", job_id, exc)
 
         def persistir(chave: str, caminho: Path) -> None:
+            nonlocal descartadas_pertencimento
             if _cancelado():
                 raise sefaz_nfce.ExecucaoCancelada()
+
+            xml_nfce = caminho.read_bytes()
+            if not nfce_xml_pertence(xml_nfce, cnpj_empresa):
+                descartadas_pertencimento += 1
+                log("  documento ignorado por não pertencer ao CNPJ da empresa")
+                return
 
             dados = notas.dados_da_nota(caminho)
             if not dados or not dados.get("chave"):
@@ -349,6 +388,13 @@ def executar(job_id: str) -> None:
                         ) from exc
                     linhas.append(f"# aviso: evento {arquivo.name} não foi guardado")
 
+            patch: dict[str, object] = {}
+            if tem_colunas_filtros(client):
+                try:
+                    patch = document_enrichment.enriquecer_nfe(xml_nfce)
+                    patch.pop("situacao", None)  # o trigger de notes mantém a situação
+                except Exception:  # noqa: BLE001 - enriquecimento best-effort
+                    patch = {}
             buffer.append({
                 "company_id": job["company_id"],
                 "chave": dados["chave"],
@@ -359,6 +405,7 @@ def executar(job_id: str) -> None:
                 "valor": _valor(dados.get("valor", "0")),
                 "situacao": _situacao(dados.get("situacao", "")),
                 "storage_path": caminho_xml,
+                "_index_patch": patch,
             })
             if len(buffer) >= 5:
                 _flush()
@@ -371,6 +418,11 @@ def executar(job_id: str) -> None:
             finished_at=None,
             log="Iniciando download na nuvem...",
         )
+        cnpj_empresa = _cnpj_da_empresa(client, str(job["company_id"]))
+        if len(cnpj_empresa) != 14:
+            raise sefaz_nfce.SefazErro(
+                "CNPJ da empresa não configurado. Corrija o cadastro antes de consultar."
+            )
         pfx_bytes, senha = certificate_vault.load(str(job["company_id"]))
 
         log(f"  Período: {inicio:%d/%m/%Y %H:%M} até {fim:%d/%m/%Y %H:%M}")
@@ -381,6 +433,13 @@ def executar(job_id: str) -> None:
         if cstat not in ("100", "101", "107"):
             extra = sefaz_nfce.MOTIVOS.get(cstat, "ver nota técnica")
             raise sefaz_nfce.SefazErro(f"SEFAZ recusou: {cstat} - {motivo} ({extra})")
+
+        chaves_recebidas = len(chaves)
+        chaves = [chave for chave in chaves if chave_nfce_pertence(chave, cnpj_empresa)]
+        ignoradas_chave = chaves_recebidas - len(chaves)
+        descartadas_pertencimento += ignoradas_chave
+        if ignoradas_chave:
+            log(f"  {ignoradas_chave} documento(s) ignorado(s) por não pertencer(em) ao CNPJ da empresa.")
 
         if not chaves:
             log(f"  Nenhuma NFC-e emitida nesse período ({motivo or 'sem registros'}).")

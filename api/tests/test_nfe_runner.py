@@ -18,6 +18,7 @@ CHAVE = "35261130720420000294550010000000011000000019"
 
 RESUMO = f"""<resNFe xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.01">
 <chNFe>{CHAVE}</chNFe><dhEmi>2026-11-18T14:32:00-03:00</dhEmi><vNF>258.90</vNF>
+<CNPJDest>30720420000294</CNPJDest>
 </resNFe>""".encode("utf-8")
 
 NFE_COMPLETA = f"""<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">

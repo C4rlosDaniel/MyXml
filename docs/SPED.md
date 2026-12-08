@@ -113,7 +113,7 @@ geração.
 
 | Opção | Vantagens | Limitações | Custo |
 | --- | --- | --- | --- |
-| **Arquivo + PVA oficial** (escolhida para v1) | Validador oficial, sem integração adicional, menor risco de rejeição por regra local | Processo manual, sem retorno automático, depende do operador | Sem custo de licença; custo operacional |
+| **Arquivo + PVA oficial** (escolhida para v1) | Validador oficial, sem integração adicional, menor risco de rejeição por regra local | Processo manual, sem retorno automático, depende de revisão manual | Sem custo de licença; custo operacional |
 | Validador próprio | Feedback imediato dentro do MyXml | Alto custo de manutenção, precisa acompanhar leiaute/regras estaduais, risco de falso positivo/negativo | Desenvolvimento e manutenção contínuos |
 | API de terceiro / transmissão automática | Pode automatizar validação e envio | Dependência de fornecedor, custo recorrente, exige contrato/credenciamento e tratamento de indisponibilidade | Conforme cotação do fornecedor |
 

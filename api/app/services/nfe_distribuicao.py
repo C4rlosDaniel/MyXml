@@ -268,11 +268,15 @@ def interpretar_documento(xml: bytes) -> DocumentoNfe:
         chave = _campo(prot, {"chnfe"})
 
     cstat = _campo(prot, {"cstat"}) or _campo(raiz, {"cstatsitnfe", "cstat"})
-    situacao = (
-        "cancelada"
-        if cstat in {"101", "102", "135", "151", "155"} or b"cancelamento" in xml.lower()
-        else "autorizada"
-    )
+    if eh_resumo:
+        c_sit = _campo(raiz, {"csitnfe"})
+        cstat = {"1": "100", "2": "110", "3": "101"}.get(c_sit, cstat)
+    if cstat in {"101", "102", "135", "151", "155"} or b"cancelamento" in xml.lower():
+        situacao = "cancelada"
+    elif cstat in {"110", "301", "302", "303"}:
+        situacao = "denegada"
+    else:
+        situacao = "autorizada"
 
     emit_nome = _campo(emit, {"xnome"}) or _campo(raiz, {"xnome"})
     dest_nome = _campo(dest, {"xnome"})

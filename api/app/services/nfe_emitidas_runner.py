@@ -13,8 +13,8 @@ import time
 from datetime import datetime, timezone
 
 from app.config import settings
-from app.services import document_papeis, nfe_consulta, nfe_distribuicao
-from app.services.document_index_schema import tem_colunas_papeis
+from app.services import document_enrichment, document_papeis, nfe_consulta, nfe_distribuicao
+from app.services.document_index_schema import tem_colunas_filtros, tem_colunas_papeis
 from app.services.supabase_client import get_supabase_admin, maybe_data
 
 logger = logging.getLogger("myxml.nfe.emitidas")
@@ -155,6 +155,7 @@ def executar(job_id: str) -> None:
     consultadas = 0
     ja_existiam = 0
     erros = 0
+    ignoradas_pertencimento = 0
     linhas: list[str] = []
 
     def _cancelado() -> bool:
@@ -299,6 +300,20 @@ def executar(job_id: str) -> None:
                 _atualizar(job_id, indice=indice, erros=erros)
                 continue
 
+            if re.sub(r"\D", "", dados.emitente_cnpj or "") != cnpj:
+                ignoradas_pertencimento += 1
+                log(
+                    f"[{numero_item}/{total}] documento ignorado por não pertencer ao CNPJ da empresa"
+                )
+                indice += 1
+                _atualizar(
+                    job_id,
+                    indice=indice,
+                    erros=erros,
+                    progresso=min(99, 10 + int((indice / total) * 85)),
+                )
+                continue
+
             chave = dados.chave or chave
             caminho = f"{empresa}/nfe/emitidas/{chave}.xml"
             try:
@@ -367,6 +382,10 @@ def executar(job_id: str) -> None:
                     idx_patch["papeis"] = list(papel_info.get("papeis") or [])
                 if tem_colunas_papeis(client) and papel_info.get("aba"):
                     idx_patch["aba"] = str(papel_info.get("aba"))
+                if tem_colunas_filtros(client):
+                    enriquecido = document_enrichment.enriquecer_nfe(xml, cnpj)
+                    enriquecido.pop("situacao", None)  # situação vem de nfe_emitidas_notes
+                    idx_patch.update(enriquecido)
                 if not idx_patch.get("cfops"):
                     idx_patch.pop("cfops", None)
                 idx_patch = {k: v for k, v in idx_patch.items() if v is not None}
@@ -388,6 +407,8 @@ def executar(job_id: str) -> None:
 
         status_final = "concluido" if erros == 0 else "com_erros"
         mensagem = f"{consultadas} nota(s) consultada(s) até a chave {indice} de {total}."
+        if ignoradas_pertencimento:
+            mensagem += f" {ignoradas_pertencimento} documento(s) ignorado(s) por não pertencer(em) ao CNPJ."
         if parar_no_indice is not None:
             mensagem += " A consulta parou nesta chave; use 'Retomar' para continuar."
         _atualizar(

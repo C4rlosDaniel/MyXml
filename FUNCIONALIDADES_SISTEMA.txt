@@ -11,7 +11,7 @@ Versão de referência: commit 5287d6a em produção (Render live + Vercel READY
 - Flags em produção: DOCUMENT_INDEX_ENABLED=true (consulta unificada ativa), SEFAZ_THROTTLE_ENABLED=true, AUTO_SYNC_ENABLED=true (busca automática ativa, agendamentos por perfil ligados), MANIFESTACAO_ENABLED=false, NFE_ENABLED=true (NFE_ENV=producao), NFSE_ENABLED=true (NFSE_ADN_ENV=homologacao), SPED_ENABLED=true (SPED_CAPTURE_ENABLED=false).
 - system_settings (key automation): auto_sync_enabled=true, manifestacao_enabled=false, sefaz_throttle_enabled=true.
 - Consulta: /documents (legado, page_size máximo 50) e /documents/query (índice ativo; q_field, filtros e valor_total).
-- Flag MANIFESTACAO_ENABLED = DESLIGADA. Nao ha transmissao de eventos a SEFAZ nem Ciência da Operação (210210).
+- Flag MANIFESTACAO_ENABLED = DESLIGADA. Nao ha transmissao de eventos a SEFAZ nem Ciência da Operação.
 - Flags ligadas por pedido explícito do usuário para tornar o sistema funcional; manifestação continua desligada.
 - Escopo do produto: ONLY consulta / baixa / organizacao de documentos fiscais.
   O sistema NAO emite, NAO cancela e NAO transmite notas fiscais.
@@ -32,8 +32,9 @@ Versão de referência: commit 5287d6a em produção (Render live + Vercel READY
 2) EMPRESAS E CERTIFICADO DIGITAL
 =====================================================================
 - Cadastro e gestao de empresas (CNPJ, razao social, nome de exibicao) com validacao de CNPJ (14 digitos, nao zerado, DV valido) antes de salvar.
-- Upload de certificado digital A1 (.pfx) com validacao no servidor; aviso specifico quando o CNPJ do certificado diverge do cadastro.
-- Certificado/senha armazenados de forma criptografada (cofre) com fingerprint_sha256.
+- Upload de certificado digital A1 (.pfx) com validacao no servidor; aviso/erro quando o CNPJ do certificado nao pertence a mesma raiz de CNPJ (8 primeiros digitos) da empresa. Aviso NAO dispara para matriz/filial da mesma raiz; dispara para raizes diferentes. Certificado nao preenche nem sobrescreve CNPJ/razao social da empresa; certificado autentica, nao define a que nota pertence.
+- Certificado/senha armazenados de forma criptografada (cofre) com fingerprint_sha256; mesmo certificado/fingerprint pode ser cadastrado em mais de uma empresa (matriz/filial mesma raiz ou autorizacao compartilhada); migration 0032 remove `uq_company_certificates_fingerprint`, cria indice nao unico.
+- Cota `max_certificados_empresas` conta empresas com certificado cadastrado (`company_certificates` por `company_id`), nao fingerprints unicos: certificado compartilhado conta para cada empresa; re-upload na mesma empresa nao consome nova cota. Admin (`role=admin`) nao e bloqueado. Decisao registrada em docs/DECISIONS.md.
 - Consulta de status do certificado por empresa e diagnostico de ambiente (GET /nfe/certificate-check).
 - CNPJs em producao: Vila 30720420000103 (DV valido), Empório 30720420000294, Lanchonete 07.053.106/0001-00.
 - Seletor global de empresa no topo; todas as telas respeitam a empresa selecionada. Sininho e badge de ambiente removidos do topo.
@@ -42,7 +43,16 @@ Versão de referência: commit 5287d6a em produção (Render live + Vercel READY
 3) DASHBOARD
 =====================================================================
 - Visao geral por empresa selecionada.
-- KPIs e indicadores calculados a partir das notas carregadas (atualmente NFC-e).
+- KPIs e indicadores calculados a partir das notas carregadas; contagem/valor/exportacao/listagem nunca incluem documentos de outra empresa.
+- **Carregamento sem valores padrao enganosos (Tarefa 1):** cards `Documentos no sistema`, `Valor total`, `Busca automatica`, `Certificado A1`.
+  - Estados independentes por card: `loading`, `loaded`, `error`; `Certificado A1` nao usa `certCheck`; dados por `company_id`.
+  - Durante `loading`, titulo e icone permanecem; valor e apoio viram skeleton; nenhum `0`, `R$ 0,00`, `Inativa`, `Nao cadastrado`/`Não cadastrado`, `Ative em Configuracoes`, `Cadastre em Cadastros`, `Vencido`, `Ativo`, `Validade nao informada`, `Vence em...`, `Nao registrado` etc. aparece como valor real. Lista `Ultimos documentos` mantem skeleton proprio.
+  - `Certificado A1` padroniza skeleton; `Empresa do certificado` `—` permanece inalterado (fora de escopo).
+  - Depois de `loaded`, `0`, `R$ 0,00`, `Não cadastrado`, `Inativa`, etc. aparecem quando forem valor real; `0` documentos + `R$ 0,00` + sem certificado + busca inativa em resposta legitima.
+  - Erro por card `Não foi possível carregar` + `Tentar novamente`; nunca `0`/valor padrao; `retry` reexecuta.
+  - Troca de `company_id`: limpa docs/total/cert/sync/auto; status volta `loading`; `certCheck` limpo; resposta atrasada de empresa anterior ignorada (`ativo` + guarda); valores da empresa anterior nao aparecem. Consultas recebem `company_id` da empresa selecionada; chave de cache, quando houver, e por `company_id`. Sem reaproveitar dado de outra empresa.
+  - Skeletons dimensoes aproximadas (`min-h`, `h-8`, `h-4`, `w-24`, `w-32`); `aria-hidden`; container `aria-busy="true"`; secao `aria-live="polite"` ao terminar; `prefers-reduced-motion` global + `motion-reduce:animate-none`; tema claro/escuro; responsivo 1366/1024/390; estrutura nao pula.
+  - KPIs calculo nao alterado; company scope do document loading alterado para usar `company_id` da empresa selecionada, nao certificado (Tarefa 2).
 - Atalhos de navegacao e Busca global (Ctrl+K ou /).
 
 =====================================================================
@@ -75,14 +85,15 @@ Componente unico (DocumentExplorer) configurado por tipo; nao ha barras copiadas
 - "Transporte" lista NF-e em que o CNPJ da empresa e o transportador; "Citadas" lista NF-e em que o CNPJ aparece em campo de terceiro (autXML/retirada/entrega). Cada nota aparece em UMA aba, pela precedencia Emitidas > Recebidas > Transporte > Citadas.
 - NFC-e e NFS-e: sem abas.
 - Seletor de campo: Conteudo / Nome-CNPJ / Chave de Acesso / Numero (rotulos NF-e: "Conteudo da NF-e", "Nome/CNPJ da Empresa", "Chave de Acesso", "Numero da NF-e").
-  Condicao: apenas "Conteudo" esta habilitado; os demais aparecem desabilitados com "Disponivel em breve" porque o servidor ainda nao filtra por q_field.
+  Condicao: habilitado quando DOCUMENT_INDEX_ENABLED/consulta indexada esta ativa; `q_field` e enviado ao servidor; no modo legado apenas Conteudo fica habilitado.
 - Input com lupa interna, largura flexivel.
-- Botao "Filtros" com contador: conta somente filtros do drawer. Periodo e busca NAO entram no contador.
+- Botao "Filtros" com contador: conta somente filtros ativos do drawer, incluindo etiquetas; periodo padrao e busca NAO entram no contador; periodo personalizado/alterado aparece como chip mas nao infla o contador.
 
 5.3) Faixa de periodo e total
-- "Periodo de emissao: Ultimos 90 dias" (padrao) com opcoes 30/60/90 dias, Tudo e Personalizado (De/Até so no Personalizado).
-- Periodo padrao NAO e filtro ativo: nao gera chip, nao conta no botao Filtros e nao dispara "Limpar filtros".
-- A direita: "Valor total das N notas: R$ X" quando o servidor fornece valor_total (consulta indexada ligada em producao). Se o servidor nao fornecer, exibe apenas "N notas" sem somar a pagina.
+- "Periodo de emissao" com padrao Ultimos 90 dias e atalhos Hoje, Ontem, Ultimos 7 dias, Mes atual, Mes anterior, Personalizado; Personalizado mostra De/ATE; no drawer o mesmo atalho altera periodo + data.
+- Alternancia por tipo: NFC-e Emissao / Autorizacao / Importacao; NF-e recebida e emitida Emissao / Importacao; NFS-e Emissao / Competencia / Importacao. `date_field`, `issue_from`, `issue_to`, `period` ficam na URL. Datas exibidas DD/MM/AAAA.
+- Periodo padrao NAO e filtro ativo: nao gera chip, nao conta no botao Filtros e nao dispara "Limpar filtros" sozinho; periodo alterado gera chip removivel e "Limpar filtros" volta ao padrao.
+- A direita: "Valor total das N notas: R$ X" quando o servidor fornece valor_total (consulta indexada ligada); `valor_total` e `total` somam todo o conjunto filtrado, nao apenas a pagina. Se o servidor nao fornecer, exibe apenas "N notas" sem somar a pagina.
 
 5.4) Chips e Limpar filtros
 - Chips removiveis aparecem somente quando ha filtro diferente do padrao.
@@ -90,23 +101,26 @@ Componente unico (DocumentExplorer) configurado por tipo; nao ha barras copiadas
 - "Limpar filtros" volta ao estado padrao e tambem aparece dentro do drawer.
 
 5.5) Drawer de filtros (lateral direito, Radix Dialog)
-- Filtros ativos: Status, Serie, Origem (campo de selecao por tipo), Valor de/ate e Etiquetadas com (multiselect).
-- Filtros preparados por configuracao de tipo, porem DESABILITADOS enquanto a consulta indexada nao esta ativa: Numero, Importadas no sistema de/ate, CFOPs, Finalidade, Eventos da Nota, Completas/Resumo.
-- Rodape fixo: "Limpar filtros" e "Aplicar".
-- Esc fecha e devolve o foco ao botao Filtros; clicar fora tambem fecha; Aplicar fecha e aplica.
+- Secoes: Principais aberta; Avancados e Etiquetas recolhidas; controles uniformes multi-selecao pesquisavel com chips, faixa de data, faixa numerica, CPF/CNPJ/44 digitos com mascara, selecao simples, chave/código sem mascara quando permitido.
+- **NFC-e:** status Autorizada/Cancelada/Denegada; numero, serie, valor; avancados chave, CPF/CNPJ consumidor, forma de pagamento, origem. Periodo Emissao/Autorizacao/Importacao.
+- **NF-e recebida/emitida:** status Autorizada/Cancelada/Denegada; numero, serie, emitente/destinatario, valor; avancados chave, CFOP, finalidade, tipo/natureza da operacao, eventos, nivel, modalidade do frete, origem. Recebidas na taba Transporte: transportador. Recebidas na taba Citadas: citada como. Recebidas na taba Recebidas com flag: manifestacao somente se habilitada. Periodo Emissao/Importacao.
+- **NFS-e:** status Normal/Cancelada/Substituida; numero, valor; avancados chave/código de verificacao, prestador, tomador, intermediario, municipio, codigo/item servico, ISS retido, aliquota. Periodo Emissao/Competencia/Importacao. Sem série, CFOP, finalidade.
+- Filtros desabilitados por capability/migration mostram estado; nada e habilitado só por migration local. Filtros proibidos por tipo nao renderizam nem ficam em URL. Facets dinamicos trazem opcoes com contagem por empresa + tipo/taba; carregando/vazio/erro com retry.
+- Chips removiveis para todos os filtros ativos, rotulos claros, `tag_ids`, `tag_mode`, `untagged`; datas DD/MM/AAAA. `Limpar filtros` volta ao padrao.
+- Rodape fixo: "Limpar filtros" e "Aplicar". Contador coerente. Esc fecha e devolve foco ao botao Filtros; clicar fora fecha; Aplicar fecha e aplica. Foco preso; teclado acessivel; responsivo claro/escuro.
 
 5.6) Tabela e acoes
 - Checkbox por linha (selecao explicita). Nao existe "Selecionar todas": o usuario marca apenas as notas que deseja processar, respeitando o limite de processamento por vez.
 - Coluna "Ver nota": botao que abre modal "Detalhes da nota" (nao navega para a propria lista).
   Modal mostra: tipo, chave completa com botao copiar, numero/serie, emissao, valor, situacao, emitente/destinatario, origem, nivel Resumo/Completo e etiquetas.
   Botoes: "Baixar XML" (habilitado quando xml_disponivel; senao tooltip "XML indisponivel (retencao ou resumo)") e "Visualizar DANFE" (habilitado para NFC-e, NF-e recebida e NF-e emitida com XML autorizado e nivel Completo; abre cupom/PDF gerado localmente, com Baixar PDF e Consulta oficial). Nota em Resumo ou sem XML por retencao de 100 dias: bloqueada com explicacao. Lote de DANFE em ZIP limitado a 50.
-- Colunas: Ver nota, Emissao (ordenavel por clique, ciclo desc/asc/padrao), Numero, Valor (ordenacao desc/asc quando a consulta indexada esta ativa), Chave de acesso COMPLETA em fonte monoespacada com botao copiar (opcao "compacta" so se o usuario escolher), Status (selo colorido), Etiquetas (selos coloridos, "- " quando vazias e "+N" quando excedem 3), CNPJ/CPF emitente e destinatario formatados com nome em segunda linha menor. Coluna Tipo disponivel, desmarcada por padrao em tela de tipo unico.
-- Acao por linha: icone de etiqueta abre menu com marcar/desmarcar etiquetas da nota.
+- Colunas: Ver nota, Emissao (ordenavel por clique, ciclo desc/asc/padrao), Numero, Valor (ordenacao desc/asc quando a consulta indexada esta ativa), Chave de acesso COMPLETA em fonte monoespacada com botao copiar (opcao "compacta" so se o usuario escolher), Status (selo colorido), Etiquetas (selos coloridos, "- " quando vazias e "+N" quando excedem 2; +N abre todas com `x`), CNPJ/CPF emitente e destinatario formatados com nome em segunda linha menor. Coluna Tipo disponivel, desmarcada por padrao em tela de tipo unico.
+- Acao por linha: icone de etiqueta abre menu com marcar/desmarcar etiquetas da nota; chips de etiqueta tem `x` visivel com `Remover etiqueta {nome} da nota {número}`; remocao otimista, toast `Etiqueta removida` + `Desfazer`, reversao em erro; `+N` abre popover com todas as etiquetas e `x`; `+ Etiqueta` no detalhe.
 - "Colunas": popover com busca, secoes (Dados da nota / Partes / Organizacao), marcar/desmarcar coluna, atalho "+N ocultas", "Restaurar padroes" e fechamento por Esc/clique fora. Colunas fixas (checkbox, Ver nota, Etiquetar) nao podem ser removidas.
 - Reordenacao das colunas por arrastar o cabecalho; redimensionamento por arrastar a alca na borda direita (limites 80-640 px). Cabeçalhos ordenaveis sao botoes acessiveis por teclado.
 - Preferencia de colunas (ordem, visibilidade e larguras) salva no localStorage com chave versionada por usuario + tipo + aba.
-- "Etiquetas": mostra as etiquetas criadas; sem etiquetas, exibe apenas "Gerenciar etiquetas". "Aplicar etiqueta" e "Remover etiqueta" aparecem somente apos selecionar uma etiqueta. Botao desabilitado sem selecao de notas, com tooltip.
-- "Baixar e compartilhar": menu Radix com XML (ZIP), Excel e DANFE (somente NF-e emitida). Acoes sem suporte ficam desabilitadas com tooltip.
+- "Etiquetas": selecao multipla explicita; sem etiquetas oferece `Nova etiqueta` + `Gerenciar etiquetas`. Busca; `Desmarcar selecao`; tri-state `checked/mixed/unchecked`, `count de total` (`2 de 3`). Clique Gmail: mixed/unchecked -> checked; checked -> unchecked. Botao principal exato `Adicionar X a N nota(s)`, `Remover X de N nota(s)`, `Aplicar alteracoes (+A / -R)`, `Aplicar alteracoes`; desabilitado sem mudanca efetiva e sem selecao. `POST /documents/tags/selection-state`; `POST /documents/tags/apply` por etiqueta `{tagId, action, documentIds?}` ou legado; `summary`, `undo`, `message`; `apply_document_tag_changes`; `document_tag_events`; idempotente; ate 100 refs sincrono.
+- "Baixar e compartilhar": menu Radix com XML (ZIP), Excel e DANFE (NFC-e, NF-e recebida e NF-e emitida com XML autorizado; lote ZIP ate 50). Acoes sem suporte ficam desabilitadas com tooltip.
 - "Relatórios" NAO aparece (nao ha acao real implementada). Menu "Manifestar" NAO aparece (flag desligada).
 - Itens por pagina 15/30/50 e paginacao no rodape da tabela.
 - Estados: vazio com orientacao para "Consulta completa"; carregamento com skeleton; erro com mensagem e botao "Tentar novamente".
@@ -116,31 +130,39 @@ Componente unico (DocumentExplorer) configurado por tipo; nao ha barras copiadas
 =====================================================================
 6) ETIQUETAS (por empresa)
 =====================================================================
-- CRUD: criar, renomear, trocar cor (paleta fixa) e excluir.
+- CRUD: criar, renomear, trocar cor (paleta fixa) e excluir; `Nova etiqueta`; `Gerenciar etiquetas`.
 - Nome unico por empresa, sem diferenciar maiusculas/minusculas; duplicidade gera mensagem clara.
-- Aplicar/remover por nota (individual) e em lote.
-- Vinculo por empresa + tipo de documento + chave/identificador.
-- Filtro por etiqueta no drawer, com chip e parametro tag_ids na URL (aceita o legado tag).
+- Aplicar/remover por nota (individual) e em lote; remocao direta no chip + Desfazer; remocao no detalhe; adicao + Etiqueta; `+N`.
+- Bulk tri-state `checked/mixed/unchecked`, `count de total`, exemplo `2 de 3`; diff exato por etiqueta `{tagId, action:add|remove, documentIds}`; mixed/unchecked -> checked; checked -> unchecked; mixed adiciona nas restantes, nao remove das que ja tem; aplica somente diff; `+` / `-`; `summary`, `undo`, `message`; `Nenhuma alteração efetiva`; resposta exata do servidor.
+- Botao `Adicionar X a N nota(s)`; `Remover X de N nota(s)`; `Aplicar alteracoes (+A / -R)`; `Aplicar alteracoes`; `Nova etiqueta`; `Gerenciar etiquetas`; busca; `Desmarcar selecao`.
+- Vinculo por empresa + tipo de documento + chave/identificador; `company_id` em todas as leituras/escritas; sem cruzamento entre empresas; RLS preservado.
+- Filtro por etiqueta no drawer, com chip e parametro tag_ids na URL (aceita o legado tag); `tag_mode=and|or`; `untagged`; `any|all`; tags ativas/inativas em historico seguem exibidas; aplicar exige ativa.
 - Exclusao de etiqueta remove vinculos, sem apagar notas.
-- Auditoria de vincular/desvincular (quem e quando).
-- Gestao (criar, renomear, cor, inativar/reativar e excluir) restrita a administradores; contadores aplicam/removem etiquetas existentes nas notas.
+- Auditoria `document_tag_events` de vincular/desvincular, quem e quando; um evento por vinculo alterado; sem evento para no-op; RPC `apply_document_tag_changes`; fallback local só testes; legado `apply_document_tags` mantido; lote sincrono ate 100; jobs legados por filtro/legado nao usados pela UI nova; sem `select all`.
+- Gestao restrita a administradores; contadores aplicam/removem etiquetas existentes nas notas; `canManage`.
 
 =====================================================================
 7) DOWNLOAD / CONSULTA NFC-e (SEFAZ-SP)
 =====================================================================
 - Consulta e download de NFC-e por periodo/empresa.
-- Execucao com progresso, log e status; retomada de jobs interrompidos.
-- Exportacao de XMLs (ZIP) e Excel do periodo baixado.
+- **CNPJ consultado = CNPJ da empresa selecionada**, nunca `company_certificates.cnpj`/CNPJ do A1. Certificado só autentica. Empresa certificado matriz/filial compartilhado nao reatribui `company_id`. CNPJ da empresa invalido interrompe antes da consulta.
+- **Validacao de pertencimento antes de gravar:** NFC-e `emit/CNPJ` = CNPJ da empresa; se houver chave, CNPJ na chave NFC-e (`chNFCe`, posicoes 7 a 20, slice 6:20) = CNPJ da empresa; `emit/CNPJ`, chave e XML incompativel descarta; `document_index` só recebe nota validada. Chave 44 digitos; `key` invalido conta descarte.
+- Descartes contados no log `N documentos ignorados por não pertencer(em) ao CNPJ` / `documento ignorado por não pertencer ao CNPJ da empresa`; nao sao erros SEFAZ nem expõem segredos. Chaves recebidas de outros CNPJs em certificado compartilhado sao descartadas, nao gravadas.
+- `document_index`, notes, Storage, `nfe_*` quando aplicável sempre `company_id` da empresa; Storage prefix `company_id`; identidade `(company_id,document_type,document_key)`; mesma chave em empresas diferentes só se ambas sao partes legitimas com papel proprio. Cancelamento `company_id` + chave.
+- Execucao com progresso, log e status; retomada de jobs interrompidos. `download_runs`, `nfe_sync_state`, `document_sync_state`, `sefaz_throttle_state`, jobs automaticos por `company_id` (+CNPJ +tipo); mesmo certificado/fingerprint nao compartilha NSU/max_nsu/throttle; serializacao em `sync_worker` para empresas com fingerprint compartilhado (mesmo tipo); nenhuma dupla consulta simultanea; repetidas respeitam throttle 656; `_chaves_salvas` por `company_id`.
+- Exportacao de XMLs (ZIP) e Excel do periodo baixado. Excel, ZIP XML, ZIP DANFE, `documentsService`, `GET /documents`, `/documents/query`, `/documents/export/xlsx`, `/documents/xml/zip`, `/documents/danfe/*`, `/notas`, `/documents` filtram por `company_id`, validacao de pertencimento e `company_id` no Storage; nenhum XML/documento de outra empresa. Storage nao e servido cross-company.
 - Armazenamento dos XMLs no Storage e metadados no banco.
 - Somente consulta/download (sem emissao/cancelamento).
 
 =====================================================================
 8) NF-e RECEBIDA (AMBIENTE NACIONAL)
 =====================================================================
-- Consulta de NF-e recebida por NSU (Distribuicao DFe).
-- Falha no consChNFe NAO interrompe o lote: salva resumo, avanca o NSU e segue.
-- Quando o XML completo chega, o documento e promovido de Resumo para Completo (nunca rebaixado).
-- Listagem de notas recebidas e download do XML quando disponivel.
+- Consulta de NF-e recebida por NSU (Distribuicao DFe); `DistribuicaoClient(company_id, CNPJ_da_empresa)`; `distNSU`/`consNSU`/`consChNFe` usa CNPJ da empresa selecionada, nunca certificado. NSU, `max_nsu`, `document_sync_state`, `nfe_sync_state`, throttle e jobs por `company_id` + CNPJ + tipo; mesmo certificado nao compartilha estado.
+- **Validacao de pertencimento antes de gravar:** NF-e recebida se aceita quando a empresa e emitente, destinatario, transportador, retirada/entrega, autXML ou citada conforme XML completo; em resumo `resNFe`, exige campo de CNPJ/emitente/destinatario da empresa (`CNPJ`, `CNPJDest`, `CNPJDestinatario`, `CNPJEmit`, `CNPJEmitente`, `emit`, `dest`, `destinatario`, `emitente`, `CNPJDest` etc.); `dest/CNPJ` e demais papeis conforme `document_papeis`. Documento sem prova de CNPJ da empresa ou com CNPJ exclusivo de outra empresa NAO e gravado; descartes contados no log `N documentos ignorados por não pertencer(em) ao CNPJ`; NSU pode avancar para nao travar a fila compartilhada; nenhum XML em Storage.
+- Falha no consChNFe NAO interrompe o lote: salva resumo SOMENTE quando o proprio resumo comprova pertencimento ao CNPJ da empresa, avanca o NSU e segue; sem prova/outro CNPJ descarta. Falha de XML invalido tambem avanca quando impossivel verificar, mas nao grava. Falha de Storage nao grava indevido e controle conforme runner.
+- Quando o XML completo chega, verifica pertencimento antes de gravar; documento e promovido de Resumo para Completo (nunca rebaixado); resumo indevido nao permanece.
+- **Matriz/filial:** a mesma chave pode existir em empresas diferentes quando ambas sao partes legitimas (ex. matriz emitida + filial recebida) com `company_id`, papel/aba corretos; nao duplicar para empresa que nao pertence.
+- Listagem de notas recebidas e download do XML quando disponivel; filtros/exportacoes por `company_id`.
 - Execucao com acompanhamento de status/progresso.
 
 =====================================================================
@@ -172,7 +194,6 @@ Componente unico (DocumentExplorer) configurado por tipo; nao ha barras copiadas
 - Nao depende de servico externo pago e NAO salva PDF no banco nem no Storage.
 - QR Code e URL de consulta oficial vem de infNFeSupl/qrCode e urlChave do proprio XML; nao sao recalculados.
 - Visor unico DanfeViewer: cupom web, Baixar PDF, Abrir consulta oficial (noopener noreferrer), deep link por chave; abre por cima do modal de detalhes (z-60).
-- Contingencia (tpEmis=9): aviso/watermark DANFE EM CONTINGENCIA.
 - Resumo: bloqueado com "DANFE indisponivel: nota em resumo, sem XML completo"; sem Ciencia automatica.
 - XML removido pela retencao de 100 dias: bloqueado com mensagem clara.
 - Lote: DANFE (ZIP de PDFs) com limite de 50; notas sem XML sao listadas em _nao_gerados.txt sem falhar o lote.
@@ -190,14 +211,17 @@ Componente unico (DocumentExplorer) configurado por tipo; nao ha barras copiadas
 14) INDICE DOCUMENTAL E CONSULTA UNIFICADA (base tecnica)
 =====================================================================
 - Tabela document_index (Postgres/Supabase) consolida metadados de NFC-e, NF-e recebida, NF-e emitida e NFS-e.
-- Identidade logica: (company_id, document_type, document_key). Triggers + backfill aplicados.
-- Regras: documento_nivel nunca rebaixa; enriquecimento preservado; situacao nula quando desconhecida.
-- Papeis NF-e: colunas aditivas `papeis text[]` e `aba` derivada (recebida | emitida | transporte | citada) via migration 0030 (rollback em supabase/rollbacks/0030_document_papeis_aba_down.sql). Precedencia Emitidas > Recebidas > Transporte > Citadas; resumo (resNFe) nunca classifica Transporte/Citada.
-- Classificacao no backend: app/services/document_papeis.py (funcao pura) usada pelos runners de NF-e recebida e emitida; falha de classificacao nao bloqueia o download.
+- Identidade logica: (company_id, document_type, document_key); `company_id` em leituras/escritas; RLS; dados existentes. Triggers + backfill aplicados ate migration 0030; migration 0031 aditiva criada, NAO aplicada; migration 0032 aditiva certificado compartilhado criada, NAO aplicada; nenhuma production migration/backfill/write; as 705 NFC-e permanecem.
+- Regras: documento_nivel nunca rebaixa; enriquecimento preservado; situacao nula quando desconhecida; `total` + `valor_total`; `id` tie-break; ordenacao `issue_desc|issue_asc|valor_desc|valor_asc`; pagina estavel; `DOCUMENT_INDEX_ENABLED=true`. Status `autorizada|cancelada|denegada|substituida|normal`; `normal`->autorizada; `denegada` NFC-e/NF-e; `substituida` NFS-e; NFS-e `autorizada` rotulada Normal.
+- **Pertencimento:** validar antes de qualquer insert/update fonte + `document_index` + Storage; NFC-e `emit/CNPJ`, `emitida` `emit/CNPJ`, NF-e recebida papeis + `dest/CNPJ`, NFS-e prestador/tomador conforme aba + empresa; NFC-e chave posicoes 7-20; CNPJ empresa nunca vem do certificado; nota nao pertencente nao e gravada; contagem de descartados; `company_id` + `document_type` + `document_key`, `company_id`, `document_type`, `document_key`, `storage_path` por empresa; matriz/filial nao se contaminam.
+- Migration 0031: `autorizada_em`, `formas_pagamento`, `consumidor_documento`, `tipo_operacao`, `natureza_operacao`, `modalidade_frete`, `transportador_cnpj`, `transportador_nome`, `citada_como`, `competencia`, `municipio_incidencia`, `codigo_servico`, `iss_retido`, `aliquota`, `prestador_nome`, `tomador_nome`, `intermediario_cnpj`, `intermediario_nome`; `cfops`, `eventos_tipos`, `finalidade`, `documento_nivel`, `origem`, `search_text`, `imported_at`, `emitente_cnpj`, `emitente_nome`, `destinatario_cnpj`, `destinatario_nome`. Indices por empresa; arrays GIN. Rollback `supabase/rollbacks/0031_document_index_filtros_down.sql`.
+- Filtros server-side por tipo/taba; `q_field`; `serie`; `numero`; `chave`; `origem`; `valor_min/max`; `status`; `date_field=emitida_em|autorizada_em|created_at|competencia`; `issue_from/to`; `aba`; `cfop`; `finalidade`; `tipo_operacao`; `natureza_operacao`; `eventos`; `nivel`; `modalidade_frete`; `transportador`; `citada_como`; `manifestacao`; `consumidor_documento`; `forma_pagamento`; `emitente`; `destinatario`; `prestador`; `tomador`; `intermediario`; `municipio`; `codigo_servico`; `iss_retido`; `aliquota_min/max`. `manifestacao` só NF-e recebida + taba Recebidas + flag. Campos inexistentes 422; migration pendente 409; capabilities `false`. `GET /documents/facets`: opcoes `value,label,count`, `statuses`, `cfops`, `eventos`, `finalidades`, `niveis`, `formas_pagamento`, `tipos_operacao`, `naturezas`, `modalidades_frete`, `citadas_como`, `municipios`, `codigos_servico`, `transportadores`, `manifestacao_enabled`, `source`, `company_id`, `aba`.
+- Papeis NF-e: `papeis text[]`, `aba` recebida|emitida|transporte|citada via migration 0030. Precedencia Emitidas > Recebidas > Transporte > Citadas; resumo nunca classifica Transporte/Citada. `document_papeis`. `aba=recebida|emitida|transporte|citada`.
+- Enriquecimento `document_enrichment`, runners `download_runner`, `nfe_runner`, `nfe_emitidas_runner`, `nfse_runner`; XML ja armazenado; campos reais; `_index_patch` removido; NFC-e `_situacao` 100/101/110/301/302/303; NFS-e cancelada/substituida. Sem SEFAZ/ADN; sem emit/cancel/transmit; sem secrets. Filtros NFC-e sem CFOP/finalidade; NFS-e sem CFOP/finalidade/série; exclusões ADENDO só em docs/DECISIONS.md.
 - document_sync_state guarda ultima consulta completa/status por empresa/tipo; NSU/max_nsu permanecem nas tabelas de sync.
-- Endpoints: GET /documents/query (flag ligada; aceita `aba` e sort `issue_desc|issue_asc|valor_desc|valor_asc`), GET /documents/sync-state, POST /documents/export/xlsx, POST /documents/xml/zip, endpoints de DANFE (secao 12).
-- Backfill de papeis: scripts/backfill_document_papeis_dryrun.py (dry-run por padrao; `--apply` explicito; promove papeis, nunca rebaixa). Execucao em producao pendente de confirmacao do usuario.
-- Rotas legadas /documents permanecem intactas e continuam disponíveis. Dashboard pagina em lotes de 50 para carregar todos os documentos.
+- Endpoints GET /documents/query, GET /documents/facets, GET /documents/sync-state, POST /documents/export/xlsx, POST /documents/xml/zip, DANFE; POST /documents/tags/selection-state; POST /documents/tags/apply. Tags `apply_document_tag_changes`, `summary`, `undo`, `document_tag_events`; legado `apply_document_tags`.
+- Backfill `scripts/backfill_document_index_enrichment_dryrun.py` + `.sql`; dry-run; `--apply` explicito; backup; confirmacao. Backfill papeis `scripts/backfill_document_papeis_dryrun.py`. Sem execucao em producao.
+- Rotas legadas /documents e /notas permanecem intactas e disponiveis. Dashboard pagina em lotes de 50.
 
 =====================================================================
 =====================================================================
@@ -209,7 +233,9 @@ Componente unico (DocumentExplorer) configurado por tipo; nao ha barras copiadas
 - Usuario escolhe quais certificados cadastrados no perfil terao busca automatica (multipla escolha; nome de exibicao da empresa em Cadastros).
 - Aceite dos termos uma vez (localStorage myxml-automation-accepted) antes de ativar; toast "BUSCA AUTOMATICA ATIVADA" (titulo unico, botao X).
 - Desativacao granular: card lista somente certificados autorizados; revoga apenas os selecionados.
-- Horario automatico escalonado pelo sistema; throttle SEFAZ por CNPJ (camada unica), sem campo de horario na UI.
+- Horario automatico escalonado pelo sistema; throttle SEFAZ por CNPJ + empresa + tipo (`company_id` + `document_type`, nunca apenas fingerprint do certificado); sem campo de horario na UI.
+- Jobs/schedules por empresa; `document_sync_state`, NSU, `max_nsu`, `document_sync_jobs`, `document_sync_schedules`, `sefaz_throttle_state`, `nfe_sync_state`, `nfse_sync_state` independentes. Mesmo certificado/fingerprint em matriz/filial permite schedules, mas `claim_job` serializa empresas com fingerprint compartilhado para nao executar consultas simultaneas do mesmo tipo; repetidas respeitam throttle e filtros por CNPJ; nenhum estado compartilhado por `fingerprint_sha256`. `_empresas_mesmo_certificado`/`_empresas_mesmo_certificado` so agrupa para escolha de schedules quando aplicavel; nao compartilha `company_id`.
+- Migration 0032 permite `company_certificates.fingerprint_sha256` repetido (indice nao unico); cota conta empresas, nao certificados unicos; aviso certificado por mesma raiz; `MANIFESTACAO_ENABLED=false`.
 - Worker/consumidor da fila implementado para os 4 tipos; executa quando AUTO_SYNC_ENABLED=true e reenfileira agendamentos a cada 12h.
 - API inicia thread do worker no startup (poll ~60s), sem processo separado.
 - Flags em producao: SEFAZ_THROTTLE_ENABLED=true, AUTO_SYNC_ENABLED=true (ligadas por pedido do usuario); MANIFESTACAO_ENABLED=false.
@@ -229,7 +255,7 @@ Componente unico (DocumentExplorer) configurado por tipo; nao ha barras copiadas
 - Colunas reservadas em document_index: situacao/prazo/atualizada_em/origem de manifestacao.
 - Flag MANIFESTACAO_ENABLED = false: sem transmissao SEFAZ e sem Ciência automática.
 - Com flag desligada, Consulta Completa de NF-e recebida não envia Ciência; notas podem ficar como Resumo quando XML não vier.
-- Evento 210210 (Ciência) previsto; 210200/210220/210240 fora de escopo.
+- Eventos de manifestação permanecem desligados; nenhuma transmissão automática.
 
 =====================================================================
 18) SEGURANCA / BANCO (atualizado)
@@ -243,7 +269,7 @@ Componente unico (DocumentExplorer) configurado por tipo; nao ha barras copiadas
 =====================================================================
 19) ESTADO DE VALIDACAO E PUBLICACAO
 =====================================================================
-- Web: typecheck e Vitest aprovados (36 testes). API: 146 testes pytest aprovados; nenhuma falha conhecida.
+- Web: typecheck, lint e Vitest aprovados (47 testes). API: 155 testes pytest aprovados; `npm run build`; nenhuma falha conhecida.
 - Reconciliação prod (read-only): document_index=713, todos nfce, 0 NF-e; migrations 0029 (etiquetas profissionais) e 0030 (papeis/aba) aplicadas e verificadas em 08/12/2026.
 - Deploy atual: commit 5542f8f — Render live (dep-dcbmk4e7bikc7387ci30, API 31333f0) e Vercel READY (dpl_EwxmNrgVpuB4uikMiQoW1BSutANj), mesmo hash em main.
 - Bundle verificado: sem "Selecionar todas"; abas Recebidas/Emitidas/Transporte/Citadas e gerenciador de colunas presentes.
@@ -253,14 +279,16 @@ Componente unico (DocumentExplorer) configurado por tipo; nao ha barras copiadas
 =====================================================================
 20) NAO IMPLEMENTADO / DEPENDE DE LIBERACAO
 =====================================================================
-- Transmissão 210210 (Ciência) — requer MANIFESTACAO_ENABLED + consentimento formal + homologação. Nao ativar automaticamente.
+- **Aplicar migration 0031** (`supabase/migrations/0031_document_index_filtros.sql`) somente com confirmacao do usuario, backup e `supabase/migrations/0030*`/0029 ja aplicadas; nao remover dados. Verificar `tem_colunas_filtros`, capabilities, checks `denegada`/`substituida`, `apply_document_tag_changes`. Nenhuma production migration aplicada nesta entrega. Rollback `supabase/rollbacks/0031_document_index_filtros_down.sql` nao remove dados de outras migrations; situações novas exigem tratamento separado.
+- **Aplicar migration 0032** (`supabase/migrations/0032_company_certificates_shared_fingerprint.sql`) com backup; remove unicidade `uq_company_certificates_fingerprint`, cria `idx_company_certificates_fingerprint` nao unico; permite certificado compartilhado; nao mover/remover dados. Rollback `supabase/rollbacks/0032_company_certificates_shared_fingerprint_down.sql` falha sem apagar se houver fingerprint repetido.
+- **Backfill** `scripts/backfill_document_index_enrichment_dryrun.py` (+`.sql`): rodar dry-run; revisar contagens NFC-e/NF-e/NFS-e; backup; só entao `--apply` autorizado; verificar `autorizada_em`, `formas_pagamento`, `consumidor_documento`, `cfops`, `finalidade`, `eventos_tipos`, `transportador`, `citada_como`, NFS-e, NFC-e; `_index_patch`; não rodar em producao sem confirmacao. Backfill de papeis migration 0030 separado `scripts/backfill_document_papeis_dryrun.py` se ainda pendente; nenhuma escrita realizada.
+- **Validar NF-e real recebida/emitida** com XML completo; verificar CFOP/finalidade/tipo/natureza/frete/transportador/citada, `denegada`, eventos, nivel, `emitente`/`destinatario`, facets, `company_id`, `total`/`valor_total`, responsivo claro/escuro 1366/1024/390; DANFE; certificado; NF-e recebida real; teste letra B. NFC-e regressao das 705; nenhuma NF-e/NFS-e em producao assumida.
+- **Validar NFS-e real** com XML completo; verificar Normal/Cancelada/Substituída, chave/código verificacao, prestador/tomador/intermediário, município, código/item serviço, ISS retido, alíquota, competencia, `substituida`, facets, `company_id`, `total`/`valor_total`, responsivo claro/escuro. Não validar emissao/cancelamento/transmissao.
+- **Auditoria/correcao de documentos mal atribuidos em producao:** `scripts/audit_document_ownership_dryrun.py` read-only/dry-run; contagens por empresa+tipo+motivo; `affected_storage_paths`; nao imprimir segredos. Revisar `storage_path`, `document_index`, origem, `document_tags`, `document_tag_events`. `scripts/correct_document_ownership_dryrun.py` dry-run por padrao; `--apply` explicito + `--backup-confirmed` + backup DB/Storage; reassign quando empresa correta existe, remover só vinculo indevido após backup; nao apagar XML original; backup JSON + XML local; `rollback`; auditoria; contagens antes/depois; `company_id`. Nada executado. Relatorio local sintetico `--demo` disponivel.
+- **Rotacionar service role key** do Supabase exibido acidentalmente em log de diagnostico; remover segredo; não expor em notes/logs/commits; verificar integrações com nova chave por canal seguro.
+- **Remover `token acess.txt` local**; verificar que não está em Git/logs/notas; não apagar dados de producao. `token acess.txt` existe no workspace e não foi lido nem exposto.
 - Backfill de fingerprint de certificados existentes (somente se houver registro sem o campo; sem expor segredo).
-- Credenciamento NFS-e no ADN/gov.br (NFSE_ADN_ENV=homologacao) nao verificado; NFSE_ENABLED=true depende de credencial valida.
-- Rotacionar service role key do Supabase exibido acidentalmente em log de diagnostico e remover token acess.txt local.
-- Validar na interface: DANFE de NF-e recebida com XML de terceiros e lote ZIP ate 50; NF-e recebida real com certificado da filial 0002 (teste letra B autorizado).
-- /notas migrado para barra/DocumentExplorer único; ⌘K com resultados de documentos.
-- q_field/valor_total/ordenação por Valor ativos no front dependem de DOCUMENT_INDEX_ENABLED.
-- Colunas "Transporte" e "Citadas" dependem da migration 0030 e do backfill de papeis (script dry-run) — execucao em producao pendente de confirmacao.
-- Eventos_tipos completos, Excel server-side generico completo.
-- Emissao, cancelamento e transmissao de documentos — fora do escopo.
+- Credenciamento NFS-e no ADN/gov.br (`NFSE_ADN_ENV=homologacao`) nao verificado; `NFSE_ENABLED=true` depende de credencial valida; validar por canal seguro. Flags producao inalterados nesta entrega: `MANIFESTACAO_ENABLED=false`; `NFSE_ADN_ENV`; `NFSE_ENABLED`. Manifestacao so se flag habilitada + consentimento + homologacao + taba/field renderiza; nao ativar automaticamente.
+- Eventos_tipos completos, Excel server-side generico completo; DANFE; tags B1/B2 validar E2E; documentos legados `/documents`, `/notas`; `DOCUMENT_INDEX_ENABLED`; advanced filters; `q_field`; `valor_total`; ordenacao.
+- Emissao, cancelamento e transmissao de documentos — fora do escopo; sem nova chamada SEFAZ/ADN; sem production writes; sem secrets.
 

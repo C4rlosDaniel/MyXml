@@ -15,7 +15,6 @@ export interface DanfeDados {
   serie?: string
   numero?: string
   emitida_em?: string | null
-  tp_emis?: string
   chave?: string
   emitente?: {
     nome: string

@@ -16,7 +16,7 @@ from app.config import settings
 from app.security import get_current_user
 from app.services import danfe_service, tag_service
 from app.services.access import allowed_company_ids
-from app.services.document_index_schema import tem_colunas_papeis
+from app.services.document_index_schema import tem_colunas_filtros, tem_colunas_papeis
 from app.services.document_refs import (
     TIPOS_VALIDOS,
     normalizar_chave as _normalizar_chave,
@@ -28,6 +28,61 @@ router = APIRouter(prefix="/documents", tags=["documents"])
 
 CHAVE_RE = re.compile(r"\d{44}")
 
+# Situações finais permitidas nos filtros.
+STATUS_FILTRO_VALIDOS = {
+    "autorizada",
+    "cancelada",
+    "denegada",
+    "substituida",
+    "normal",
+}
+
+# Campos derivados que dependem da migration 0031.
+CAMPOS_FILTROS_0031 = {
+    "autorizada_em",
+    "formas_pagamento",
+    "consumidor_documento",
+    "tipo_operacao",
+    "natureza_operacao",
+    "modalidade_frete",
+    "transportador_cnpj",
+    "transportador_nome",
+    "citada_como",
+    "competencia",
+    "municipio_incidencia",
+    "codigo_servico",
+    "iss_retido",
+    "aliquota",
+    "prestador_nome",
+    "tomador_nome",
+    "intermediario_cnpj",
+    "intermediario_nome",
+}
+
+FORMAS_PAGAMENTO_LABEL = {
+    "dinheiro": "Dinheiro",
+    "pix": "PIX",
+    "cartao_credito": "Cartão de crédito",
+    "cartao_debito": "Cartão de débito",
+    "voucher": "Vale/Voucher",
+    "outros": "Outros",
+}
+
+MODALIDADE_FRETE_LABEL = {
+    "remetente": "Contratação pelo remetente",
+    "destinatario": "Contratação pelo destinatário",
+    "terceiros": "Contratação por terceiros",
+    "proprio_remetente": "Próprio remetente",
+    "proprio_destinatario": "Próprio destinatário",
+    "sem_frete": "Sem frete",
+}
+
+CITADA_COMO_LABEL = {
+    "autxml": "Autorizada a emitir XML",
+    "retirada": "Local de retirada",
+    "entrega": "Local de entrega",
+}
+
 
 def _guard() -> None:
     if settings.mock_mode:
@@ -38,6 +93,15 @@ def _acesso_empresa(company_id: str, user: dict, client) -> None:
     ids = allowed_company_ids(user, client)
     if ids is not None and company_id not in ids:
         raise HTTPException(status_code=403, detail="Sem acesso a esta empresa.")
+
+
+def _lista_param(valor: object) -> list:
+    """Normaliza listas de query string, inclusive em chamadas diretas de teste."""
+    if isinstance(valor, str):
+        return [valor]
+    if isinstance(valor, (list, tuple)):
+        return list(valor)
+    return []
 
 
 def _normalizar_tag_mode(valor: object) -> str:
@@ -274,6 +338,25 @@ def listar_etiquetas_do_documento(
     return {"items": itens}
 
 
+@router.post("/tags/selection-state")
+def estado_tags_selecao(payload: dict, user: dict = Depends(get_current_user)) -> dict:
+    """Contagem por etiqueta na seleção (tri-state do painel de lote)."""
+    _guard()
+    client = get_supabase_admin()
+    company_id = str(payload.get("company_id", "")).strip()
+    if not company_id:
+        raise HTTPException(status_code=422, detail="Empresa não informada.")
+    _acesso_empresa(company_id, user, client)
+    refs = tag_service.normalizar_refs(payload.get("documentIds") or payload.get("items") or [])
+    filtro = payload.get("filter") if isinstance(payload.get("filter"), dict) else None
+    if not refs and filtro is not None:
+        exclude_refs = tag_service.normalizar_refs(payload.get("excludeIds") or [])
+        refs = tag_service.resolver_filtro(client, company_id, filtro, exclude_refs)
+    if len(refs) > 5000:
+        refs = refs[:5000]
+    return tag_service.estado_selecao(client, company_id, refs)
+
+
 @router.post("/tags/apply")
 def aplicar_tags_em_lote(payload: dict, user: dict = Depends(get_current_user)):
     """Endpoint único para aplicar/remover etiquetas em lote.
@@ -295,6 +378,34 @@ def aplicar_tags_em_lote(payload: dict, user: dict = Depends(get_current_user)):
             raise HTTPException(status_code=422, detail=f"{campo} deve ser uma lista.")
         return [str(v).strip() for v in valor if str(v).strip()]
 
+    changes = payload.get("changes")
+    refs = tag_service.normalizar_refs(payload.get("documentIds") or payload.get("items") or [])
+    exclude_refs = tag_service.normalizar_refs(payload.get("excludeIds") or [])
+    filtro = payload.get("filter") if isinstance(payload.get("filter"), dict) else None
+    total = int(payload.get("total") or len(refs))
+
+    if isinstance(changes, list) and changes:
+        if filtro is not None:
+            raise HTTPException(
+                status_code=422,
+                detail="Alterações por etiqueta exigem a lista explícita de documentos.",
+            )
+        if not refs:
+            raise HTTPException(status_code=422, detail="Selecione ao menos uma nota.")
+        preparado = tag_service.preparar_changes(client, company_id, refs, changes)
+        resultado = tag_service.mutar_changes(
+            client, company_id, preparado["ops"], user.get("id")
+        )
+        return {
+            "message": preparado["message"],
+            "added": resultado["added"],
+            "removed": resultado["removed"],
+            "affected": resultado["affected"],
+            "summary": preparado["summary"],
+            "undo": preparado["undo"],
+            "async": False,
+        }
+
     add = list(dict.fromkeys(_ids("tagIdsToAdd") or _ids("tag_ids_to_add")))
     remove = list(dict.fromkeys(_ids("tagIdsToRemove") or _ids("tag_ids_to_remove")))
     if not add and not remove:
@@ -302,11 +413,6 @@ def aplicar_tags_em_lote(payload: dict, user: dict = Depends(get_current_user)):
 
     tag_service.validar_tags(client, company_id, add, exigir_ativas=True)
     tag_service.validar_tags(client, company_id, remove, exigir_ativas=False)
-
-    refs = tag_service.normalizar_refs(payload.get("documentIds") or payload.get("items") or [])
-    exclude_refs = tag_service.normalizar_refs(payload.get("excludeIds") or [])
-    filtro = payload.get("filter") if isinstance(payload.get("filter"), dict) else None
-    total = int(payload.get("total") or len(refs))
 
     if filtro is not None or len(refs) > tag_service.LIMITE_SYNC:
         job = tag_service.criar_job(
@@ -475,10 +581,10 @@ def _map_nfse(row: dict) -> dict:
     }
 
 
-def _fetch_table(client, table: str, select: str, company_id: str, issue_from: datetime | None, issue_to: datetime | None, status: str | None, date_field: str = 'emitida_em') -> list[dict]:
+def _fetch_table(client, table: str, select: str, company_id: str, issue_from: datetime | None, issue_to: datetime | None, status: list[str] | None, date_field: str = 'emitida_em') -> list[dict]:
     q = client.from_(table).select(select).eq("company_id", company_id)
     if status:
-        q = q.eq("situacao", status)
+        q = q.in_("situacao", status)
     col = date_field if date_field in {'emitida_em', 'created_at'} else 'emitida_em'
     if issue_from:
         q = q.gte(col, issue_from.isoformat())
@@ -498,7 +604,7 @@ def listar_documentos(
     untagged: bool = Query(default=False),
     issue_from: str | None = Query(default=None),
     issue_to: str | None = Query(default=None),
-    status: str | None = Query(default=None),
+    status: list[str] = Query(default=[]),
     q: str | None = Query(default=None),
     date_field: str = Query(default="emitida_em"),
     serie: str | None = Query(default=None),
@@ -517,7 +623,7 @@ def listar_documentos(
     # Chamadas diretas (testes) recebem objetos Query como default; normalize.
     issue_from = issue_from if isinstance(issue_from, str) else None
     issue_to = issue_to if isinstance(issue_to, str) else None
-    status = status if isinstance(status, str) else None
+    status_bruto = _lista_param(status)
     q = q if isinstance(q, str) else None
     serie = serie if isinstance(serie, str) else None
     origem = origem if isinstance(origem, str) else None
@@ -525,12 +631,13 @@ def listar_documentos(
     page = page if isinstance(page, int) else 1
     page_size = page_size if isinstance(page_size, int) else 15
 
-    tipos = [_normalizar_tipo(t) for t in (type or [])] or ["nfce", "nfe_recebida", "nfe_emitida", "nfse"]
+    tipos = [_normalizar_tipo(t) for t in _lista_param(type)] or ["nfce", "nfe_recebida", "nfe_emitida", "nfse"]
     tag_mode = _normalizar_tag_mode(tag_mode)
     ids_filtro = _normalizar_lista_tag_ids(tag, tag_ids)
     dt_from = _parse_date(issue_from, fim=False)
     dt_to = _parse_date(issue_to, fim=True)
-    status_norm = str(status).strip().lower() if status else None
+    status_lista = _normalizar_status_lista(status_bruto)
+    status_norm = status_lista or None
     q_norm = str(q or "").strip()
     date_field_norm = 'created_at' if str(date_field).strip().lower() == 'created_at' else 'emitida_em'
 
@@ -654,9 +761,102 @@ def _map_index_row(row: dict) -> dict:
     }
 
 
-def _apply_index_filters(query, *, tipos: list[str], dt_from, dt_to, status_norm: str | None, q_norm: str, date_field_norm: str, serie: str | None = None, origem: str | None = None, valor_min: float | None = None, valor_max: float | None = None, q_field: str = "conteudo", aba: str | None = None):
+def _pg_array_elem(valor: str) -> str:
+    escapado = str(valor).replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escapado}"'
+
+
+def _aplicar_array(query, campo: str, valores: list[str] | None):
+    limpos = [str(v).strip() for v in (valores or []) if str(v).strip()]
+    if not limpos:
+        return query
+    if len(limpos) == 1:
+        return query.contains(campo, limpos)
+    expressao = ",".join(f"{campo}.cs.{{{_pg_array_elem(v)}}}" for v in limpos)
+    return query.or_(expressao)
+
+
+def _aplicar_parte(query, cnpj_col: str, nome_col: str, valor: str | None):
+    termo = str(valor or "").strip()
+    if not termo:
+        return query
+    digitos = re.sub(r"\D", "", termo)
+    if len(digitos) >= 11:
+        return query.eq(cnpj_col, digitos)
+    return query.ilike(nome_col, f"%{termo}%")
+
+
+def _normalizar_status_lista(
+    valores: list[str] | None, tipos: list[str] | None = None
+) -> list[str]:
+    permitidos = STATUS_FILTRO_VALIDOS
+    if tipos:
+        permitidos = {"autorizada", "cancelada"}
+        if any(t in {"nfce", "nfe_recebida", "nfe_emitida"} for t in tipos):
+            permitidos.add("denegada")
+        if any(t == "nfse" for t in tipos):
+            permitidos.add("substituida")
+        permitidos.add("normal")
+    saida: list[str] = []
+    for bruto in valores or []:
+        valor = str(bruto or "").strip().lower()
+        if not valor:
+            continue
+        if valor not in permitidos:
+            raise HTTPException(status_code=422, detail="Situação de documento inválida.")
+        if valor == "normal":
+            valor = "autorizada"
+        if valor not in saida:
+            saida.append(valor)
+    return saida
+
+
+def _apply_index_filters(
+    query,
+    *,
+    tipos: list[str],
+    dt_from,
+    dt_to,
+    status_norm: str | None,
+    q_norm: str,
+    date_field_norm: str,
+    serie: str | None = None,
+    origem: str | None = None,
+    valor_min: float | None = None,
+    valor_max: float | None = None,
+    q_field: str = "conteudo",
+    aba: str | None = None,
+    status_list: list[str] | None = None,
+    numero: str | None = None,
+    chave: str | None = None,
+    cfop: list[str] | None = None,
+    finalidade: str | None = None,
+    eventos: list[str] | None = None,
+    nivel: str | None = None,
+    tipo_operacao: str | None = None,
+    natureza: str | None = None,
+    modalidade_frete: str | None = None,
+    transportador: str | None = None,
+    citada_como: list[str] | None = None,
+    municipio: str | None = None,
+    codigo_servico: list[str] | None = None,
+    iss_retido: bool | None = None,
+    aliquota_min: float | None = None,
+    aliquota_max: float | None = None,
+    consumidor_documento: str | None = None,
+    forma_pagamento: str | None = None,
+    emitente: str | None = None,
+    destinatario: str | None = None,
+    prestador: str | None = None,
+    tomador: str | None = None,
+    intermediario: str | None = None,
+    manifestacao: str | None = None,
+):
     query = query.in_("document_type", tipos)
-    if status_norm:
+    status_aplicar = _normalizar_status_lista(status_list, tipos)
+    if status_aplicar:
+        query = query.in_("situacao", status_aplicar)
+    elif status_norm:
         query = query.eq("situacao", status_norm)
     if serie:
         query = query.eq("serie", serie)
@@ -668,11 +868,85 @@ def _apply_index_filters(query, *, tipos: list[str], dt_from, dt_to, status_norm
         query = query.gte("valor", valor_min)
     if valor_max is not None:
         query = query.lte("valor", valor_max)
+
+    if numero:
+        normalizado = str(numero).strip().lstrip("0") or "0"
+        query = query.eq("numero", normalizado)
+    if chave:
+        termo = str(chave).strip()
+        digitos = re.sub(r"\D", "", termo)
+        if len(digitos) == 44:
+            query = query.eq("document_key", digitos)
+        elif digitos:
+            query = query.ilike("document_key", f"%{digitos}%")
+        elif termo:
+            query = query.ilike("document_key", f"%{termo}%")
+    query = _aplicar_array(query, "cfops", cfop)
+    if finalidade:
+        query = query.eq("finalidade", finalidade)
+    query = _aplicar_array(query, "eventos_tipos", eventos)
+    if nivel:
+        query = query.eq("documento_nivel", nivel)
+    if tipo_operacao:
+        query = query.eq("tipo_operacao", tipo_operacao)
+    if natureza:
+        query = query.ilike("natureza_operacao", f"%{natureza.strip()}%")
+    if modalidade_frete:
+        query = query.eq("modalidade_frete", modalidade_frete)
+    if transportador:
+        query = _aplicar_parte(
+            query, "transportador_cnpj", "transportador_nome", transportador
+        )
+    query = _aplicar_array(query, "citada_como", citada_como)
+    if municipio:
+        query = query.eq("municipio_incidencia", municipio)
+    query = _aplicar_array(query, "codigo_servico", codigo_servico)
+    if iss_retido is not None:
+        query = query.eq("iss_retido", bool(iss_retido))
+    if aliquota_min is not None:
+        query = query.gte("aliquota", aliquota_min)
+    if aliquota_max is not None:
+        query = query.lte("aliquota", aliquota_max)
+    if consumidor_documento:
+        digitos = re.sub(r"\D", "", str(consumidor_documento))
+        if digitos:
+            query = query.eq("consumidor_documento", digitos)
+    if forma_pagamento:
+        query = query.contains("formas_pagamento", [forma_pagamento])
+    if emitente:
+        query = _aplicar_parte(query, "emitente_cnpj", "emitente_nome", emitente)
+    if destinatario:
+        query = _aplicar_parte(
+            query, "destinatario_cnpj", "destinatario_nome", destinatario
+        )
+    if prestador:
+        query = _aplicar_parte(query, "emitente_cnpj", "prestador_nome", prestador)
+    if tomador:
+        query = _aplicar_parte(query, "destinatario_cnpj", "tomador_nome", tomador)
+    if intermediario:
+        query = _aplicar_parte(
+            query, "intermediario_cnpj", "intermediario_nome", intermediario
+        )
+    if manifestacao:
+        query = query.eq("manifestacao_situacao", manifestacao)
+
     col = "created_at" if date_field_norm == "created_at" else "emitida_em"
+    if date_field_norm in {"autorizada_em", "competencia"}:
+        col = date_field_norm
     if dt_from:
-        query = query.gte(col, dt_from.isoformat())
+        valor_inicio = (
+            dt_from.date().isoformat()
+            if date_field_norm == "competencia"
+            else dt_from.isoformat()
+        )
+        query = query.gte(col, valor_inicio)
     if dt_to:
-        query = query.lte(col, dt_to.isoformat())
+        valor_fim = (
+            dt_to.date().isoformat()
+            if date_field_norm == "competencia"
+            else dt_to.isoformat()
+        )
+        query = query.lte(col, valor_fim)
     if q_norm:
         digits = re.sub(r"\D", "", q_norm)
         qf = (q_field or "conteudo").strip().lower()
@@ -692,6 +966,7 @@ def _apply_index_filters(query, *, tipos: list[str], dt_from, dt_to, status_norm
                 term = q_norm.lower().strip()
                 query = query.ilike("search_text", f"%{term}%")
     return query
+
 
 
 @router.get("/sync-state")
@@ -717,6 +992,252 @@ def estado_sincronizacao(
     return row
 
 
+def _facets_opcoes(mapa: dict[str, int], labels: dict[str, str] | None = None, limite: int = 200) -> list[dict]:
+    itens = [
+        {
+            "value": valor,
+            "label": (labels or {}).get(valor, valor),
+            "count": quantidade,
+        }
+        for valor, quantidade in mapa.items()
+        if valor
+    ]
+    itens.sort(key=lambda item: (-int(item["count"]), str(item["label"]).lower()))
+    return itens[:limite]
+
+
+def _facets_contar(mapa: dict[str, int], valor: object) -> None:
+    texto = _norm_text(valor)
+    if texto:
+        mapa[texto] = mapa.get(texto, 0) + 1
+
+
+@router.get("/facets")
+def facets_documentos(
+    company_id: str = Query(..., min_length=1),
+    type: list[str] = Query(default=[]),
+    aba: str | None = Query(default=None),
+    user: dict = Depends(get_current_user),
+) -> dict:
+    """Opções dinâmicas dos filtros, sempre isoladas por empresa."""
+    if not settings.document_index_enabled:
+        raise HTTPException(status_code=404, detail="Consulta por índice desabilitada.")
+    _guard()
+    client = get_supabase_admin()
+    _acesso_empresa(company_id, user, client)
+    tipos = [_normalizar_tipo(t) for t in _lista_param(type)] or [
+        "nfce",
+        "nfe_recebida",
+        "nfe_emitida",
+        "nfse",
+    ]
+    tem_filtros = tem_colunas_filtros(client)
+    tem_papeis = tem_colunas_papeis(client)
+    aba_norm: str | None = None
+    if isinstance(aba, str) and aba.strip():
+        aba_raw = aba.strip().lower()
+        aba_norm = {
+            "recebidas": "recebida",
+            "emitidas": "emitida",
+            "transportes": "transporte",
+            "citadas": "citada",
+        }.get(aba_raw, aba_raw)
+
+    campos = [
+        "document_type",
+        "situacao",
+        "cfops",
+        "eventos_tipos",
+        "finalidade",
+        "documento_nivel",
+    ]
+    if tem_filtros:
+        campos.extend(
+            [
+                "formas_pagamento",
+                "tipo_operacao",
+                "natureza_operacao",
+                "modalidade_frete",
+                "transportador_cnpj",
+                "transportador_nome",
+                "citada_como",
+                "municipio_incidencia",
+                "codigo_servico",
+                "prestador_nome",
+                "tomador_nome",
+                "intermediario_cnpj",
+                "intermediario_nome",
+            ]
+        )
+    if tem_papeis:
+        campos.append("aba")
+
+    def _carregar(selecao: list[str]) -> list[dict]:
+        linhas: list[dict] = []
+        off = 0
+        chunk = 1000
+        while off < 50000:
+            qy = (
+                client.from_("document_index")
+                .select(",".join(selecao))
+                .eq("company_id", company_id)
+                .in_("document_type", tipos)
+            )
+            if aba_norm and tem_papeis:
+                qy = qy.eq("aba", aba_norm)
+            resp = qy.range(off, off + chunk - 1).execute()
+            parte = resp.data or []
+            linhas.extend(parte)
+            if len(parte) < chunk:
+                break
+            off += chunk
+        return linhas
+
+    try:
+        linhas = _carregar(campos)
+    except Exception:
+        # Degradação segura se a sonda de colunas estiver adiantada em relação ao banco.
+        tem_filtros = False
+        campos = [
+            "document_type",
+            "situacao",
+            "cfops",
+            "eventos_tipos",
+            "finalidade",
+            "documento_nivel",
+        ]
+        if tem_papeis:
+            campos.append("aba")
+        linhas = _carregar(campos)
+
+    status: dict[str, int] = {}
+    cfops: dict[str, int] = {}
+    eventos: dict[str, int] = {}
+    finalidades: dict[str, int] = {}
+    niveis: dict[str, int] = {}
+    formas: dict[str, int] = {}
+    tipos_operacao: dict[str, int] = {}
+    naturezas: dict[str, int] = {}
+    modalidades: dict[str, int] = {}
+    citadas: dict[str, int] = {}
+    municipios: dict[str, int] = {}
+    servicos: dict[str, int] = {}
+    transportadores: dict[str, dict] = {}
+
+    for row in linhas:
+        situacao = _norm_text(row.get("situacao")).lower()
+        if situacao in STATUS_FILTRO_VALIDOS:
+            status[situacao] = status.get(situacao, 0) + 1
+        for cfop in row.get("cfops") or []:
+            _facets_contar(cfops, cfop)
+        for evento in row.get("eventos_tipos") or []:
+            _facets_contar(eventos, evento)
+        _facets_contar(finalidades, row.get("finalidade"))
+        _facets_contar(niveis, row.get("documento_nivel"))
+        _facets_contar(tipos_operacao, row.get("tipo_operacao"))
+        _facets_contar(naturezas, row.get("natureza_operacao"))
+        _facets_contar(modalidades, row.get("modalidade_frete"))
+        _facets_contar(municipios, row.get("municipio_incidencia"))
+        _facets_contar(servicos, row.get("codigo_servico"))
+        for forma in row.get("formas_pagamento") or []:
+            _facets_contar(formas, forma)
+        for papel in row.get("citada_como") or []:
+            _facets_contar(citadas, papel)
+        cnpj_transportador = _norm_text(row.get("transportador_cnpj"))
+        if cnpj_transportador:
+            atual = transportadores.setdefault(
+                cnpj_transportador,
+                {
+                    "value": cnpj_transportador,
+                    "label": _norm_text(row.get("transportador_nome")) or cnpj_transportador,
+                    "count": 0,
+                },
+            )
+            atual["count"] += 1
+            if not atual.get("label") and row.get("transportador_nome"):
+                atual["label"] = _norm_text(row.get("transportador_nome"))
+
+    transportadores_opcoes = sorted(
+        transportadores.values(), key=lambda item: (-int(item["count"]), str(item["label"]).lower())
+    )[:200]
+
+    capabilities = {
+        "status": True,
+        "numero": True,
+        "serie": True,
+        "valor": True,
+        "chave": True,
+        "origem": True,
+        "cfop": True,
+        "finalidade": True,
+        "eventos": True,
+        "nivel": True,
+        "autorizada_em": tem_filtros,
+        "formas_pagamento": tem_filtros,
+        "consumidor_documento": tem_filtros,
+        "tipo_operacao": tem_filtros,
+        "natureza_operacao": tem_filtros,
+        "modalidade_frete": tem_filtros,
+        "transportador": tem_filtros,
+        "citada_como": tem_filtros,
+        "competencia": tem_filtros,
+        "municipio": tem_filtros,
+        "codigo_servico": tem_filtros,
+        "iss_retido": tem_filtros,
+        "aliquota": tem_filtros,
+        "prestador": tem_filtros,
+        "tomador": tem_filtros,
+        "intermediario": tem_filtros,
+        "manifestacao": bool(settings.manifestacao_enabled),
+    }
+
+    return {
+        "source": "document_index",
+        "company_id": company_id,
+        "aba": aba_norm,
+        "capabilities": capabilities,
+        "manifestacao_enabled": bool(settings.manifestacao_enabled),
+        "statuses": _facets_opcoes(
+            status,
+            {
+                "autorizada": "Autorizada",
+                "cancelada": "Cancelada",
+                "denegada": "Denegada",
+                "substituida": "Substituída",
+            },
+        ),
+        "cfops": _facets_opcoes(cfops),
+        "eventos": _facets_opcoes(
+            eventos,
+            {
+                "cancelamento": "Cancelamento",
+                "cce": "Carta de correção",
+                "manifestacao": "Manifestação",
+            },
+        ),
+        "finalidades": _facets_opcoes(
+            finalidades,
+            {
+                "normal": "Normal",
+                "complementar": "Complementar",
+                "ajuste": "Ajuste",
+                "devolucao": "Devolução",
+            },
+        ),
+        "niveis": _facets_opcoes(niveis, {"completo": "Completa", "resumo": "Resumo"}),
+        "formas_pagamento": _facets_opcoes(formas, FORMAS_PAGAMENTO_LABEL),
+        "tipos_operacao": _facets_opcoes(
+            tipos_operacao, {"entrada": "Entrada", "saida": "Saída"}
+        ),
+        "naturezas": _facets_opcoes(naturezas),
+        "modalidades_frete": _facets_opcoes(modalidades, MODALIDADE_FRETE_LABEL),
+        "citadas_como": _facets_opcoes(citadas, CITADA_COMO_LABEL),
+        "municipios": _facets_opcoes(municipios),
+        "codigos_servico": _facets_opcoes(servicos),
+        "transportadores": transportadores_opcoes,
+    }
+
+
 @router.get("/query")
 def listar_documentos_query(
     company_id: str = Query(..., min_length=1),
@@ -727,7 +1248,7 @@ def listar_documentos_query(
     untagged: bool = Query(default=False),
     issue_from: str | None = Query(default=None),
     issue_to: str | None = Query(default=None),
-    status: str | None = Query(default=None),
+    status: list[str] = Query(default=[]),
     q: str | None = Query(default=None),
     q_field: str = Query(default="conteudo"),
     date_field: str = Query(default="emitida_em"),
@@ -736,6 +1257,30 @@ def listar_documentos_query(
     valor_min: float | None = Query(default=None),
     valor_max: float | None = Query(default=None),
     aba: str | None = Query(default=None),
+    numero: str | None = Query(default=None),
+    chave: str | None = Query(default=None),
+    cfop: list[str] = Query(default=[]),
+    finalidade: str | None = Query(default=None),
+    evento: list[str] = Query(default=[]),
+    nivel: str | None = Query(default=None),
+    tipo_operacao: str | None = Query(default=None),
+    natureza: str | None = Query(default=None),
+    modalidade_frete: str | None = Query(default=None),
+    transportador: str | None = Query(default=None),
+    citada_como: list[str] = Query(default=[]),
+    municipio: str | None = Query(default=None),
+    codigo_servico: list[str] = Query(default=[]),
+    iss_retido: bool | None = Query(default=None),
+    aliquota_min: float | None = Query(default=None),
+    aliquota_max: float | None = Query(default=None),
+    consumidor_documento: str | None = Query(default=None),
+    forma_pagamento: str | None = Query(default=None),
+    emitente: str | None = Query(default=None),
+    destinatario: str | None = Query(default=None),
+    prestador: str | None = Query(default=None),
+    tomador: str | None = Query(default=None),
+    intermediario: str | None = Query(default=None),
+    manifestacao: str | None = Query(default=None),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=15, ge=1, le=50),
     sort: str = Query(default="issue_desc"),
@@ -751,24 +1296,120 @@ def listar_documentos_query(
     # Chamadas diretas (testes) recebem objetos Query como default; normalize.
     issue_from = issue_from if isinstance(issue_from, str) else None
     issue_to = issue_to if isinstance(issue_to, str) else None
-    status = status if isinstance(status, str) else None
     q = q if isinstance(q, str) else None
     serie = serie if isinstance(serie, str) else None
     origem = origem if isinstance(origem, str) else None
     sort = sort if isinstance(sort, str) else 'issue_desc'
     page = page if isinstance(page, int) else 1
     page_size = page_size if isinstance(page_size, int) else 15
+    numero = numero if isinstance(numero, str) else None
+    chave = chave if isinstance(chave, str) else None
+    finalidade = finalidade if isinstance(finalidade, str) else None
+    nivel = nivel if isinstance(nivel, str) else None
+    tipo_operacao = tipo_operacao if isinstance(tipo_operacao, str) else None
+    natureza = natureza if isinstance(natureza, str) else None
+    modalidade_frete = modalidade_frete if isinstance(modalidade_frete, str) else None
+    transportador = transportador if isinstance(transportador, str) else None
+    municipio = municipio if isinstance(municipio, str) else None
+    consumidor_documento = consumidor_documento if isinstance(consumidor_documento, str) else None
+    forma_pagamento = forma_pagamento if isinstance(forma_pagamento, str) else None
+    emitente = emitente if isinstance(emitente, str) else None
+    destinatario = destinatario if isinstance(destinatario, str) else None
+    prestador = prestador if isinstance(prestador, str) else None
+    tomador = tomador if isinstance(tomador, str) else None
+    intermediario = intermediario if isinstance(intermediario, str) else None
+    manifestacao = manifestacao if isinstance(manifestacao, str) else None
+    aba = aba if isinstance(aba, str) else None
+    status_bruto = _lista_param(status)
+    valor_min = valor_min if isinstance(valor_min, (int, float)) and not isinstance(valor_min, bool) else None
+    valor_max = valor_max if isinstance(valor_max, (int, float)) and not isinstance(valor_max, bool) else None
+    aliquota_min = aliquota_min if isinstance(aliquota_min, (int, float)) and not isinstance(aliquota_min, bool) else None
+    aliquota_max = aliquota_max if isinstance(aliquota_max, (int, float)) and not isinstance(aliquota_max, bool) else None
+    iss_retido = iss_retido if isinstance(iss_retido, bool) else None
 
-    tipos = [_normalizar_tipo(t) for t in (type or [])] or ["nfce", "nfe_recebida", "nfe_emitida", "nfse"]
+    tipos = [_normalizar_tipo(t) for t in _lista_param(type)] or ["nfce", "nfe_recebida", "nfe_emitida", "nfse"]
     tag_mode = _normalizar_tag_mode(tag_mode)
     ids_filtro = _normalizar_lista_tag_ids(tag, tag_ids)
     dt_from = _parse_date(issue_from, fim=False)
     dt_to = _parse_date(issue_to, fim=True)
-    status_norm = str(status).strip().lower() if status else None
+    status_lista = _normalizar_status_lista(status_bruto, tipos)
+    status_norm = status_lista[0] if len(status_lista) == 1 else None
     q_norm = str(q or "").strip()
     q_field = q_field if isinstance(q_field, str) else 'conteudo'
     q_field_norm = q_field.strip().lower() or 'conteudo'
-    date_field_norm = "created_at" if str(date_field).strip().lower() == "created_at" else "emitida_em"
+    date_field_norm = str(date_field if isinstance(date_field, str) else "emitida_em").strip().lower()
+    if date_field_norm not in {"emitida_em", "created_at", "autorizada_em", "competencia"}:
+        date_field_norm = "emitida_em"
+    cfop_lista = [str(v).strip() for v in _lista_param(cfop) if str(v).strip()]
+    evento_lista = [str(v).strip() for v in _lista_param(evento) if str(v).strip()]
+    citada_lista = [str(v).strip() for v in _lista_param(citada_como) if str(v).strip()]
+    servico_lista = [str(v).strip() for v in _lista_param(codigo_servico) if str(v).strip()]
+
+    def _exige_tipo(ativo: bool, campo: str, permitidos: set[str]) -> None:
+        if ativo and not any(t in permitidos for t in tipos):
+            raise HTTPException(status_code=422, detail=f"Filtro indisponível para este tipo: {campo}.")
+
+    _exige_tipo(date_field_norm == "autorizada_em", "date_field", {"nfce"})
+    _exige_tipo(date_field_norm == "competencia", "date_field", {"nfse"})
+    serie_ativa = bool(str(serie or "").strip())
+    origem_ativa = bool(str(origem or "").strip())
+    finalidade_ativa = bool(str(finalidade or "").strip())
+    _exige_tipo(bool(cfop_lista), "cfop", {"nfe_recebida", "nfe_emitida"})
+    _exige_tipo(finalidade_ativa, "finalidade", {"nfe_recebida", "nfe_emitida"})
+    _exige_tipo(serie_ativa, "serie", {"nfce", "nfe_recebida", "nfe_emitida"})
+    _exige_tipo(origem_ativa, "origem", {"nfce", "nfe_recebida", "nfe_emitida"})
+    _exige_tipo(bool(str(consumidor_documento or "").strip()), "consumidor_documento", {"nfce"})
+    _exige_tipo(bool(str(forma_pagamento or "").strip()), "forma_pagamento", {"nfce"})
+    _exige_tipo(bool(str(emitente or "").strip()), "emitente", {"nfe_recebida", "nfe_emitida"})
+    _exige_tipo(bool(str(destinatario or "").strip()), "destinatario", {"nfe_recebida", "nfe_emitida"})
+    _exige_tipo(bool(str(tipo_operacao or "").strip()), "tipo_operacao", {"nfe_recebida", "nfe_emitida"})
+    _exige_tipo(bool(str(natureza or "").strip()), "natureza_operacao", {"nfe_recebida", "nfe_emitida"})
+    _exige_tipo(bool(evento_lista), "eventos", {"nfe_recebida", "nfe_emitida"})
+    _exige_tipo(bool(str(nivel or "").strip()), "nivel", {"nfe_recebida", "nfe_emitida"})
+    _exige_tipo(bool(str(modalidade_frete or "").strip()), "modalidade_frete", {"nfe_recebida", "nfe_emitida"})
+    _exige_tipo(bool(str(transportador or "").strip()), "transportador", {"nfe_recebida"})
+    _exige_tipo(bool(citada_lista), "citada_como", {"nfe_recebida"})
+    _exige_tipo(bool(str(manifestacao or "").strip()), "manifestacao", {"nfe_recebida"})
+    _exige_tipo(bool(str(prestador or "").strip()), "prestador", {"nfse"})
+    _exige_tipo(bool(str(tomador or "").strip()), "tomador", {"nfse"})
+    _exige_tipo(bool(str(intermediario or "").strip()), "intermediario", {"nfse"})
+    _exige_tipo(bool(str(municipio or "").strip()), "municipio", {"nfse"})
+    _exige_tipo(bool(servico_lista), "codigo_servico", {"nfse"})
+    _exige_tipo(iss_retido is not None, "iss_retido", {"nfse"})
+    _exige_tipo(aliquota_min is not None or aliquota_max is not None, "aliquota", {"nfse"})
+    if manifestacao and not settings.manifestacao_enabled:
+        raise HTTPException(status_code=422, detail="Filtro de manifestação indisponível.")
+    tem_filtros = tem_colunas_filtros(client)
+    precisa_filtros = bool(
+        cfop_lista
+        or finalidade
+        or evento_lista
+        or nivel
+        or tipo_operacao
+        or natureza
+        or modalidade_frete
+        or transportador
+        or citada_lista
+        or municipio
+        or servico_lista
+        or iss_retido is not None
+        or aliquota_min is not None
+        or aliquota_max is not None
+        or consumidor_documento
+        or forma_pagamento
+        or emitente
+        or destinatario
+        or prestador
+        or tomador
+        or intermediario
+        or date_field_norm in {"autorizada_em", "competencia"}
+    )
+    if precisa_filtros and not tem_filtros:
+        raise HTTPException(
+            status_code=409,
+            detail="Filtros avançados indisponíveis até aplicar a migration 0031.",
+        )
+
 
     # Aba: recebidas | emitidas | transporte | citadas (normaliza chaves com "s" plural).
     aba_norm: str | None = None
@@ -813,9 +1454,50 @@ def listar_documentos_query(
         # vez de quebrar a consulta por coluna inexistente.
         aba_norm = None
     qy = client.from_("document_index").select(base_select, count="exact").eq("company_id", company_id)
-    qy = _apply_index_filters(qy, tipos=tipos, dt_from=dt_from, dt_to=dt_to, status_norm=status_norm, q_norm=q_norm, date_field_norm=date_field_norm, serie=serie, origem=origem, valor_min=valor_min, valor_max=valor_max, q_field=q_field_norm, aba=aba_norm)
+    filtros = dict(
+        tipos=tipos,
+        dt_from=dt_from,
+        dt_to=dt_to,
+        status_norm=status_norm,
+        q_norm=q_norm,
+        date_field_norm=date_field_norm,
+        serie=serie,
+        origem=origem,
+        valor_min=valor_min,
+        valor_max=valor_max,
+        q_field=q_field_norm,
+        aba=aba_norm,
+        status_list=status_lista,
+        numero=numero,
+        chave=chave,
+        cfop=cfop_lista,
+        finalidade=finalidade,
+        eventos=evento_lista,
+        nivel=nivel,
+        tipo_operacao=tipo_operacao,
+        natureza=natureza,
+        modalidade_frete=modalidade_frete,
+        transportador=transportador,
+        citada_como=citada_lista,
+        municipio=municipio,
+        codigo_servico=servico_lista,
+        iss_retido=iss_retido,
+        aliquota_min=aliquota_min,
+        aliquota_max=aliquota_max,
+        consumidor_documento=consumidor_documento,
+        forma_pagamento=forma_pagamento,
+        emitente=emitente,
+        destinatario=destinatario,
+        prestador=prestador,
+        tomador=tomador,
+        intermediario=intermediario,
+        manifestacao=manifestacao,
+    )
+    qy = _apply_index_filters(qy, **filtros)
 
     col = "created_at" if date_field_norm == "created_at" else "emitida_em"
+    if date_field_norm in {"autorizada_em", "competencia"}:
+        col = date_field_norm
     sort_norm = str(sort or "issue_desc").strip().lower()
     if sort_norm in ("valor", "valor_desc", "valor_descending", "valor_total"):
         col = "valor"
@@ -845,7 +1527,7 @@ def listar_documentos_query(
             while off < total and off < 50000:
                 vr = _apply_index_filters(
                     client.from_("document_index").select("valor").eq("company_id", company_id),
-                    tipos=tipos, dt_from=dt_from, dt_to=dt_to, status_norm=status_norm, q_norm=q_norm, date_field_norm=date_field_norm, serie=serie, origem=origem, valor_min=valor_min, valor_max=valor_max, q_field=q_field_norm, aba=aba_norm,
+                    **filtros,
                 ).range(off, off + chunk - 1).execute()
                 part = vr.data or []
                 if not part:

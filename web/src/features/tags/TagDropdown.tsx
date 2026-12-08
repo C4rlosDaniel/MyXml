@@ -2,12 +2,10 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { ChevronDown, Loader2, Plus, Settings2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { Button } from '@/design-system'
-import type { ApplyTagsPayload, Tag, TagJob } from '@/services/tags.service'
+import type { Tag, TagJob } from '@/services/tags.service'
 import { Skeleton } from '@/design-system/Skeleton'
 import { TagCheckboxItem } from './TagCheckboxItem'
-import { diffTags, nextToggleState, resumoAplicacao, tagStateFor, type TriState } from './tagUtils'
-
-type BasePayload = Omit<ApplyTagsPayload, 'companyId' | 'tagIdsToAdd' | 'tagIdsToRemove'>
+import { diffEffect, nextToggleState, resumoDiff, tagStateFromCount, type TriState } from './tagUtils'
 
 interface Props {
   open: boolean
@@ -16,12 +14,12 @@ interface Props {
   loading: boolean
   docs: Array<{ tags: Tag[] }>
   selectionCount: number
+  tagCounts?: Record<string, number>
   canManage: boolean
   applying: boolean
   error?: string | null
   job?: TagJob | null
-  payloadBase: BasePayload
-  onApply: (add: string[], remove: string[]) => Promise<void>
+  onApply: (changes: Array<{ tagId: string; action: 'add' | 'remove' }>) => Promise<void>
   onManage: () => void
   onCreate: (term?: string) => void
   onClearSelection?: () => void
@@ -29,8 +27,8 @@ interface Props {
 
 /** Painel de etiquetas: seleção explícita, estados tri-state e aplicação pendente. */
 export function TagDropdown({
-  open, onOpenChange, tags, loading, docs, selectionCount, canManage,
-  applying, error, job, payloadBase, onApply, onManage, onCreate, onClearSelection,
+  open, onOpenChange, tags, loading, docs, selectionCount, tagCounts, canManage,
+  applying, error, job, onApply, onManage, onCreate, onClearSelection,
 }: Props) {
   const [search, setSearch] = useState('')
   const [pending, setPending] = useState<Record<string, TriState>>({})
@@ -38,12 +36,23 @@ export function TagDropdown({
   const rows = useRef<Array<HTMLDivElement | null>>([])
   const busca = useRef<HTMLInputElement | null>(null)
 
+  const contagens = useMemo(
+    () =>
+      tagCounts ??
+      Object.fromEntries(
+        tags.map((tag) => [
+          tag.id,
+          docs.filter((doc) => doc.tags.some((item) => item.id === tag.id)).length,
+        ]),
+      ),
+    [tags, docs, tagCounts],
+  )
   const base = useMemo(
-    () => Object.fromEntries(tags.map((t) => [t.id, tagStateFor(t.id, docs)])),
-    [tags, docs],
+    () => Object.fromEntries(tags.map((t) => [t.id, tagStateFromCount(contagens[t.id] ?? 0, selectionCount)])),
+    [tags, contagens, selectionCount],
   )
   const estado = (id: string): TriState => pending[id] ?? base[id] ?? 'unchecked'
-  const diff = useMemo(() => diffTags(base, pending), [base, pending])
+  const diff = useMemo(() => diffEffect(tags, contagens, pending, selectionCount), [tags, contagens, pending, selectionCount])
   const filtradas = useMemo(() => {
     const termo = search.trim().toLocaleLowerCase()
     return termo ? tags.filter((t) => t.name.toLocaleLowerCase().includes(termo)) : tags
@@ -85,14 +94,14 @@ export function TagDropdown({
   async function aplicar() {
     if (!diff.hasChanges || applying) return
     try {
-      await onApply(diff.tagIdsToAdd, diff.tagIdsToRemove)
+      await onApply(diff.changes.map(({ tagId, action }) => ({ tagId, action })))
       setPending({})
     } catch {
       // Erro/toast tratado pelo componente pai; painel permanece aberto.
     }
   }
 
-  const rotuloAplicar = resumoAplicacao(tags, diff.tagIdsToAdd, diff.tagIdsToRemove, selectionCount)
+  const rotuloAplicar = resumoDiff(tags, contagens, pending, selectionCount)
   const emProgresso = Boolean(job && (job.status === 'queued' || job.status === 'running'))
 
   return (
@@ -171,7 +180,8 @@ export function TagDropdown({
                   ref={(el) => { rows.current[index] = el }}
                   tag={tag}
                   state={estado(tag.id)}
-                  count={tag.usageCount}
+                  count={contagens[tag.id] ?? 0}
+                  total={selectionCount}
                   active={activeIndex === index}
                   onToggle={() => alternar(tag.id)}
                   onFocus={() => setActiveIndex(index)}

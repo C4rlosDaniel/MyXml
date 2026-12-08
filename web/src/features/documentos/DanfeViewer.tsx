@@ -25,14 +25,8 @@ function chaveFormatada(chave?: string): string {
 
 function Cupom({ dados }: { dados: DanfeDados }) {
   const emit = dados.emitente
-  const contingencia = String(dados.tp_emis || '') === '9'
   return (
     <div className="mx-auto w-full max-w-[360px] bg-white p-4 font-mono text-[11px] leading-tight text-black">
-      {contingencia && (
-        <div className="mb-2 border-2 border-black p-2 text-center text-xs font-bold">
-          DANFE EM CONTINGÊNCIA
-        </div>
-      )}
       <div className="text-center text-sm font-bold">{emit?.fantasia || emit?.nome || '—'}</div>
       <div className="text-center">{emit?.nome}</div>
       <div className="text-center">
