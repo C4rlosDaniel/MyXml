@@ -60,6 +60,10 @@ import {
 import { FilterDrawer, type PeriodPreset } from './FilterDrawer'
 import { DanfeViewer } from './DanfeViewer'
 
+import { useSelecaoDocumentos } from './useSelecaoDocumentos'
+
+const EXPORT_MAX_ROWS = 1000
+
 export interface DocumentTab {
   key: string
   label: string
@@ -208,7 +212,8 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   const [source, setSource] = useState('legacy')
   const [lastSync, setLastSync] = useState<string | null>(null)
   const [throttle, setThrottle] = useState<NfeThrottleState | null>(null)
-  const [selected, setSelected] = useState<Record<string, boolean>>({})
+  const selecao = useSelecaoDocumentos()
+  const [exportingReport, setExportingReport] = useState<null | 'selecionadas' | 'todas'>(null)
   const [detailItem, setDetailItem] = useState<DocumentItem | null>(null)
   const [danfeViewer, setDanfeViewer] = useState<{ documentType: DanfeTipo; documentKey: string } | null>(null)
 
@@ -327,9 +332,9 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   }, [selectedCompanyId, q, qField, filtersKey, dateField, issueFrom, issueTo, pageSize, sort, types.join(',')])
 
   useEffect(() => {
-    setSelected({})
+    selecao.limpar()
     setTagOverlay({})
-  }, [selectedCompanyId, page, types.join(','), filtersKey, activeAba])
+  }, [selectedCompanyId, types.join(','), filtersKey, activeAba, q, qField, dateField, issueFrom, issueTo, sort])
 
   useEffect(() => {
     if (!selectedCompanyId) return
@@ -461,17 +466,22 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
 
   const keyOf = (item: DocumentItem) => `${item.documentType}:${item.chave}`
   const refOf = (item: DocumentItem): DocumentRef => ({ document_type: item.documentType, document_key: item.chave })
-  const selectedItems = items.filter((i) => selected[keyOf(i)])
-  const selectionCount = selectedItems.length
-  const selectionKey = selectedItems.map(keyOf).join('|')
-  const canExport = selectionCount > 0
+  const selectedItems = items.filter((i) => selecao.isSelected(keyOf(i)))
+  const pageSelectionCount = selectedItems.length
+  const selectionCount = selecao.selectedCount(total)
+  const selectionKey = `${selecao.state.modo}:${selectionCount}:${pageSelectionCount}:${total}`
+  const canExportReport = selectionCount > 0
   const hasServerTotal = valorTotal != null && source === 'document_index'
+  const allSelected = total > 0 && selectionCount >= total
+  const someSelected = selectionCount > 0 && !allSelected
 
   useEffect(() => {
     if (!selectedCompanyId || selectedItems.length === 0) {
       setSelectionTagCounts(null)
       return
     }
+    // Em modo "todas" pode haver muitos selecionados fora da p?gina; contagem de tags usa apenas itens carregados.
+
     let alive = true
     tagsService.selectionState(selectedCompanyId, selectedItems.map(refOf))
       .then((res) => {
@@ -493,7 +503,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   }
 
   async function downloadSelectedXml() {
-    if (!selectedCompanyId || !canExport) return
+    if (!selectedCompanyId || !canExportReport) return
     try {
       await documentsService.downloadZip(selectedCompanyId, selectedItems.map((i) => ({ document_type: i.documentType, document_key: i.chave })))
       toast.success('ZIP gerado', `${selectedItems.length} item(ns).`)
@@ -508,13 +518,79 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
     setDanfeViewer({ documentType: item.documentType as DanfeTipo, documentKey: item.chave })
   }
 
-  async function exportXlsx() {
-    if (!selectedCompanyId || !canExport) return
+  function buildExportFilters() {
+    return {
+      company_id: selectedCompanyId,
+      tipo: types[0],
+      types,
+      aba: activeAba,
+      q: q.trim() || undefined,
+      q_field: qField,
+      status: filters.status.length ? filters.status : undefined,
+      issue_from: issueFrom || undefined,
+      issue_to: issueTo || undefined,
+      date_field: dateField,
+      serie: filters.serie || undefined,
+      numero: filters.numero || undefined,
+      chave: filters.chave || undefined,
+      origem: filters.origem || undefined,
+      valor_min: filters.valorMin ? Number(filters.valorMin) : undefined,
+      valor_max: filters.valorMax ? Number(filters.valorMax) : undefined,
+      cfop: filters.cfops.length ? filters.cfops : undefined,
+      finalidade: filters.finalidade || undefined,
+      evento: filters.eventos.length ? filters.eventos : undefined,
+      nivel: filters.nivel || undefined,
+      tipo_operacao: filters.tipoOperacao || undefined,
+      natureza: filters.natureza || undefined,
+      modalidade_frete: filters.modalidadeFrete || undefined,
+      transportador: filters.transportador || undefined,
+      citada_como: filters.citadaComo.length ? filters.citadaComo : undefined,
+      manifestacao: filters.manifestacao || undefined,
+      municipio: filters.municipio || undefined,
+      codigo_servico: filters.codigoServico.length ? filters.codigoServico : undefined,
+      iss_retido: filters.issRetido ? filters.issRetido === 'sim' : undefined,
+      aliquota_min: filters.aliquotaMin ? Number(filters.aliquotaMin) : undefined,
+      aliquota_max: filters.aliquotaMax ? Number(filters.aliquotaMax) : undefined,
+      consumidor_documento: filters.consumidorDocumento || undefined,
+      forma_pagamento: filters.formaPagamento || undefined,
+      emitente: filters.emitente || undefined,
+      destinatario: filters.destinatario || undefined,
+      prestador: filters.prestador || undefined,
+      tomador: filters.tomador || undefined,
+      intermediario: filters.intermediario || undefined,
+      tag_ids: filters.tagIds.length ? filters.tagIds : undefined,
+      tag_mode: filters.tagMode,
+      untagged: filters.untagged,
+      sort,
+    }
+  }
+
+  async function exportarRelatorio(escopoColunas: 'selecionadas' | 'todas') {
+    if (!selectedCompanyId || !canExportReport) return
+    if (selectionCount > EXPORT_MAX_ROWS) {
+      toast.error('Exporta??o muito grande', `Esta exporta??o tem ${selectionCount} notas. O limite ? ${EXPORT_MAX_ROWS}. Refine o per?odo ou os filtros.`)
+      return
+    }
+    const colunasSelecionadas = visibleCols
+      .map((c) => ({ emissao: 'emissao', numero: 'numero', valor: 'valor', chave: 'chave', situacao: 'situacao', etiquetas: 'etiquetas', emitente: 'emitente_cnpj', destinatario: 'destinatario_cnpj', nome: 'nome_partes', tipo: 'tipo', chaveCompacta: 'chave' } as Record<string,string>)[c])
+      .filter(Boolean)
+    const payload: Record<string, unknown> = {
+      ...buildExportFilters(),
+      modo: selecao.state.modo,
+      ids_excluidos: selecao.state.modo === 'todas' ? Array.from(selecao.state.idsExcluidos).map((k) => k.split(':').slice(1).join(':')) : undefined,
+      ids: selecao.state.modo === 'manual' ? Array.from(selecao.state.idsSelecionados).map((k) => k.split(':').slice(1).join(':')) : undefined,
+      colunas: escopoColunas === 'selecionadas' ? colunasSelecionadas : undefined,
+      escopo_colunas: escopoColunas,
+    }
+    setExportingReport(escopoColunas)
     try {
-      await documentsService.exportXlsx(selectedCompanyId, selectedItems.map((i) => ({ document_type: i.documentType, document_key: i.chave })))
-      toast.success('Excel gerado', `${selectedItems.length} item(ns).`)
+      await documentsService.exportReport(payload)
+      toast.success('Relat?rio gerado', `${selectionCount} nota(s) exportada(s).`)
     } catch (e: unknown) {
-      toast.error('Falha ao gerar Excel', e instanceof Error ? e.message : 'Tente novamente.')
+      const msg = e instanceof Error ? e.message : 'N?o foi poss?vel gerar o relat?rio.'
+      toast.error('Falha ao gerar relat?rio', `${msg} A primeira gera??o pode demorar (servidor iniciando).`)
+    } finally {
+      setExportingReport(null)
     }
   }
 
@@ -870,9 +946,18 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
       {
         key: 'sel',
         header: '',
+        headerRender: () => (
+          <input
+            aria-label="Selecionar todas"
+            type="checkbox"
+            checked={allSelected}
+            ref={(el) => { if (el) el.indeterminate = someSelected }}
+            onChange={() => selecao.toggleAll(total)}
+          />
+        ),
         render: (r) => (
-          <input aria-label={`Selecionar ${r.numero || r.chave}`} type="checkbox" checked={!!selected[keyOf(r)]}
-            onChange={(e) => setSelected((s) => ({ ...s, [keyOf(r)]: e.target.checked }))} />
+          <input aria-label={`Selecionar ${r.numero || r.chave}`} type="checkbox" checked={selecao.isSelected(keyOf(r))}
+            onChange={(e) => selecao.toggleOne(keyOf(r), e.target.checked)} />
         ),
       },
       {
@@ -1076,7 +1161,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
         ),
       }
     })
-  }, [items, selected, visibleCols, colWidths, sort, compactKey, tags, copy, tagOverlay, source, dragColKey, tagMenuOpen])
+  }, [items, selecao.state, visibleCols, colWidths, sort, compactKey, tags, tagOverlay, source, dragColKey, tagMenuOpen, total, allSelected, someSelected])
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
   const tagsAtuaisDetalhe = detailItem
@@ -1279,7 +1364,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
               tags={tags}
               loading={tagsLoading}
               docs={selectedItems}
-              selectionCount={selectionCount}
+              selectionCount={pageSelectionCount}
               tagCounts={selectionTagCounts ?? undefined}
               canManage={canManage}
               applying={aplicarTags.isPending}
@@ -1287,33 +1372,56 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
               job={job}
               onApply={(changes) => aplicarChanges(changes, {
                 refs: selectedItems.map(refOf),
-                total: selectionCount,
+                total: pageSelectionCount,
                 title: 'Etiquetas atualizadas',
               })}
               onManage={() => setTagManagerOpen(true)}
               onCreate={abrirNovaEtiqueta}
-              onClearSelection={() => setSelected({})}
+              onClearSelection={() => selecao.limpar()}
             />
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs text-[var(--ink-muted)]" aria-live="polite">
+              {`Selecionadas: ${selectionCount} / ${total}`}
+            </span>
+
+            <DropdownMenu.Root>
+              <DropdownMenu.Trigger asChild>
+                <Button variant="secondary" disabled={!!exportingReport} aria-label="Relat?rios">
+                  {exportingReport ? 'Gerando relat?rio...' : 'Relat?rios'} <ChevronDown className="ml-1 h-4 w-4" />
+                </Button>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Portal>
+                <DropdownMenu.Content align="end" sideOffset={6} className="surface-raised z-40 w-72 p-2 shadow">
+                  <DropdownMenu.Item disabled={!canExportReport || !!exportingReport} onSelect={() => void exportarRelatorio('selecionadas')}
+                    className="cursor-pointer rounded-sm px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-hover">
+                    Exportar colunas selecionadas
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Item disabled={!canExportReport || !!exportingReport} onSelect={() => void exportarRelatorio('todas')}
+                    className="cursor-pointer rounded-sm px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-hover">
+                    Exportar todas as colunas
+                  </DropdownMenu.Item>
+                  <div className="px-2 pt-2 text-[11px] text-[var(--ink-muted)]">
+                    A primeira gera??o pode demorar (servidor iniciando).
+                  </div>
+                </DropdownMenu.Content>
+              </DropdownMenu.Portal>
+            </DropdownMenu.Root>
+
             <DropdownMenu.Root>
               <DropdownMenu.Trigger asChild>
                 <Button variant="secondary">Baixar e compartilhar <ChevronDown className="ml-1 h-4 w-4" /></Button>
               </DropdownMenu.Trigger>
               <DropdownMenu.Portal>
                 <DropdownMenu.Content align="end" sideOffset={6} className="surface-raised z-40 w-60 p-2 shadow">
-                  <DropdownMenu.Item disabled={!canExport} onSelect={() => void downloadSelectedXml()}
+                  <DropdownMenu.Item disabled={selectedItems.length === 0} onSelect={() => void downloadSelectedXml()}
                     className="cursor-pointer rounded-sm px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-hover">
                     <Download className="mr-2 inline h-4 w-4" />XML (ZIP)
                   </DropdownMenu.Item>
-                  <DropdownMenu.Item disabled={!canExport} onSelect={() => void exportXlsx()}
-                    className="cursor-pointer rounded-sm px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-hover">
-                    <FileText className="mr-2 inline h-4 w-4" />Excel
-                  </DropdownMenu.Item>
                   <DropdownMenu.Item
-                    disabled={!canExport || selectedItems.length === 0 || !selectedItems.every((i) => ['nfce', 'nfe_recebida', 'nfe_emitida'].includes(i.documentType) && i.xmlDisponivel && i.documentoNivel !== 'resumo')}
-                    title="DANFE disponível para notas com XML autorizado (máx. 50 por lote)"
+                    disabled={selectedItems.length === 0 || !selectedItems.every((i) => ['nfce', 'nfe_recebida', 'nfe_emitida'].includes(i.documentType) && i.xmlDisponivel && i.documentoNivel !== 'resumo')}
+                    title="DANFE dispon??vel para notas com XML autorizado (m?x. 50 por lote)"
                     onSelect={() => {
                       const itens = selectedItems.filter((i) => ['nfce', 'nfe_recebida', 'nfe_emitida'].includes(i.documentType))
                       if (!selectedCompanyId || itens.length === 0) return

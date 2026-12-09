@@ -44,6 +44,8 @@ class Settings(BaseSettings):
     auto_sync_enabled: bool = True
     # Fase 6: Manifestacao do destinatario. NUNCA transmitir eventos quando desligado.
     manifestacao_enabled: bool = False
+    # Exportacao de documentos (relatorio). Limite conservador para Render free.
+    export_max_rows: int = 1000
 
     model_config = SettingsConfigDict(
         env_file=".env",
