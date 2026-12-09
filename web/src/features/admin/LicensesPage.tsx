@@ -46,6 +46,7 @@ export function LicensesPage() {
   const [revealedPassword, setRevealedPassword] = useState<string | null>(null)
   const [showRevealed, setShowRevealed] = useState(false)
   const [sensitiveBusy, setSensitiveBusy] = useState(false)
+  const [deleteData, setDeleteData] = useState(false)
   const [newUser, setNewUser] = useState({
     fullName: '',
     email: '',
@@ -145,6 +146,7 @@ export function LicensesPage() {
     setShowAdminPassword(false)
     setRevealedPassword(null)
     setShowRevealed(false)
+    setDeleteData(false)
   }
 
   const openSensitive = (row: License, kind: SensitiveAction) => {
@@ -154,6 +156,7 @@ export function LicensesPage() {
     setShowAdminPassword(false)
     setRevealedPassword(null)
     setShowRevealed(false)
+    setDeleteData(false)
   }
 
   const handleSensitive = async () => {
@@ -173,7 +176,7 @@ export function LicensesPage() {
         setRevealedPassword(senha)
         setShowRevealed(true)
       } else {
-        await licenseService.deleteUser(selected.id, adminPassword, profile?.id)
+        await licenseService.deleteUser(selected.id, adminPassword, profile?.id, deleteData)
         success('Usuário removido!', `${selected.userName} foi apagado do sistema.`)
         closeSensitive()
         await load()
@@ -497,9 +500,25 @@ export function LicensesPage() {
               {showAdminPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
               {showAdminPassword ? 'Ocultar senha do administrador' : 'Mostrar senha do administrador'}
             </button>
-            {sensitive === 'delete' && (
-              <div className="rounded-sm border border-danger-border bg-danger-soft p-3 text-sm text-danger-fg">
-                Esta ação remove o usuário, a licença e o acesso ao sistema. Não pode ser desfeita.
+                        {sensitive === 'delete' && (
+              <div className="space-y-3">
+                <div className="rounded-sm border border-danger-border bg-danger-soft p-3 text-sm text-danger-fg">
+                  Esta acao remove o usuario, a licenca e o acesso ao sistema. Nao pode ser desfeita.
+                </div>
+                <label className="flex items-start gap-2 rounded-sm border border-line bg-subtle p-3 text-sm text-txt-secondary">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    checked={deleteData}
+                    onChange={(e) => setDeleteData(e.target.checked)}
+                  />
+                  <span>
+                    <span className="font-medium text-txt-primary">Apagar tambem todos os dados relacionados</span>
+                    <span className="mt-1 block text-xs text-txt-muted">
+                      Remove empresas em que este usuario e o unico membro, incluindo documentos/XMLs, certificados, etiquetas, SPED e arquivos no storage. Empresas compartilhadas com outros usuarios nao sao apagadas.
+                    </span>
+                  </span>
+                </label>
               </div>
             )}
           </div>

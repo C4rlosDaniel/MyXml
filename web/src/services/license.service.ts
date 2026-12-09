@@ -99,30 +99,34 @@ export const licenseService = {
     return (data ?? []).map((row) => mapRow(row as Record<string, unknown>))
   },
 
-  /** Apaga o usuário do sistema. Exige a senha do administrador. */
+  /** Apaga o usuario do sistema. Exige a senha do administrador. */
   async deleteUser(
     licenseId: string,
     adminPassword: string,
     selfUserId?: string,
+    deleteData = false,
   ): Promise<void> {
     if (isMockMode) {
       const db = readDb()
       verificarAdminDemo(db, adminPassword)
       const license = db.licenses.find((item) => item.id === licenseId)
-      if (!license) throw new Error('Licença não encontrada.')
-      if (license.userId === selfUserId) throw new Error('Você não pode apagar o próprio usuário.')
+      if (!license) throw new Error('Licenca nao encontrada.')
+      if (license.userId === selfUserId) throw new Error('Voce nao pode apagar o proprio usuario.')
+      // modo demo: nao ha empresas/storage reais; remove apenas dados locais do usuario.
+      void deleteData
       db.users = db.users.filter((user) => user.id !== license.userId)
       db.licenses = db.licenses.filter((item) => item.id !== licenseId)
       if (db.sessionUserId === license.userId) db.sessionUserId = null
       writeDb(db)
       return
     }
-    if (!supabase) throw new Error('Não foi possível conectar. Tente novamente em instantes.')
+    if (!supabase) throw new Error('Nao foi possivel conectar. Tente novamente em instantes.')
     const { error } = await supabase.rpc('apagar_usuario_licenca', {
       p_license_id: licenseId,
       p_admin_password: adminPassword,
+      p_delete_data: deleteData,
     })
-    if (error) throw new Error(error.message || 'Não foi possível apagar o usuário.')
+    if (error) throw new Error(error.message || 'Nao foi possivel apagar o usuario.')
   },
 
   /** Devolve a senha do usuário. Exige a senha do administrador. */

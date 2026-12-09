@@ -48,6 +48,7 @@ class AdminConfirmIn(BaseModel):
     """Confirmação de senha exigida para apagar usuário / ver senha."""
 
     admin_password: str = Field(min_length=1, max_length=128)
+    delete_data: bool = False
 
 
 class PasswordOut(BaseModel):

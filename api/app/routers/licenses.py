@@ -185,9 +185,10 @@ async def apagar_usuario(
     payload: AdminConfirmIn,
     admin: dict = Depends(admin_required),
 ) -> dict:
-    """Apaga o usuário do Auth e sua licença, exigindo a senha do admin."""
+    """Apaga o usuario do Auth e sua licenca, exigindo a senha do admin.
+    Se delete_data=true, remove tambem empresas sem outros membros e seus arquivos."""
     if settings.mock_mode:
-        raise HTTPException(status_code=501, detail="Configure o Supabase para apagar usuários.")
+        raise HTTPException(status_code=501, detail="Configure o Supabase para apagar usuarios.")
     admin_password.verify(admin, payload.admin_password)
 
     client = get_supabase_admin()
@@ -195,19 +196,55 @@ async def apagar_usuario(
         client.from_("licenses").select("user_id").eq("id", license_id).maybe_single().execute()
     )
     if not row:
-        raise HTTPException(status_code=404, detail="Licença não encontrada.")
+        raise HTTPException(status_code=404, detail="Licenca nao encontrada.")
 
     user_id = str(row["user_id"])
     if user_id == str(admin["id"]):
-        raise HTTPException(status_code=400, detail="Você não pode apagar o próprio usuário.")
+        raise HTTPException(status_code=400, detail="Voce nao pode apagar o proprio usuario.")
+
+    if payload.delete_data:
+        # Empresas onde este usuario e o unico membro.
+        memberships = (client.from_("company_members").select("company_id").eq("user_id", user_id).execute().data or [])
+        for m in memberships:
+            company_id = str(m.get("company_id") or "")
+            if not company_id:
+                continue
+            others = (client.from_("company_members").select("user_id").eq("company_id", company_id).neq("user_id", user_id).limit(1).execute().data or [])
+            if others:
+                continue
+            # Limpa arquivos do Storage (bucket documentos) desta empresa.
+            try:
+                prefix = f"{company_id}"
+                offset = 0
+                while True:
+                    objs = client.storage.from_(settings.storage_bucket).list(path=prefix, options={"limit": 100, "offset": offset})
+                    names = [o.get("name") for o in (objs or []) if o.get("name")]
+                    if not names:
+                        break
+                    paths = [f"{company_id}/{n}" for n in names]
+                    client.storage.from_(settings.storage_bucket).remove(paths)
+                    if len(names) < 100:
+                        break
+                    offset += 100
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("falha ao limpar storage da empresa %s: %s", company_id, exc)
+            try:
+                client.from_("companies").delete().eq("id", company_id).execute()
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("falha ao remover empresa %s do usuario %s: %s", company_id, user_id, exc)
+        # evita bloqueio de FK se o usuario atualizou system_settings
+        try:
+            client.from_("system_settings").update({"updated_by": None}).eq("updated_by", user_id).execute()
+        except Exception:
+            pass
 
     client.auth.admin.delete_user(user_id)
-    # O cascade do FK remove profiles/licenças. A limpeza abaixo é best-effort:
-    # se algo falhar aqui, o usuário JÁ foi removido e não devemos devolver erro
-    # (foi o que fazia o front reclamar enquanto o usuário já estava apagado).
+    # O cascade do FK remove profiles/licencas. A limpeza abaixo e best-effort:
+    # se algo falhar aqui, o usuario JA foi removido e nao devemos devolver erro.
     try:
         password_vault.delete(license_id)
         client.from_("licenses").delete().eq("id", license_id).execute()
     except Exception as exc:  # noqa: BLE001 - limpeza auxiliar
-        logger.warning("falha na limpeza após excluir o usuário %s: %s", user_id, exc)
-    return {"message": "Usuário removido do sistema."}
+        logger.warning("falha na limpeza apos excluir o usuario %s: %s", user_id, exc)
+    msg = "Usuario e dados relacionados removidos do sistema." if payload.delete_data else "Usuario removido do sistema."
+    return {"message": msg}
