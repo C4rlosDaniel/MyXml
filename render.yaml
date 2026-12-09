@@ -36,3 +36,14 @@ services:
         value: "true"
       - key: SPED_CAPTURE_ENABLED
         value: "false"
+      # Perfis/licença com vínculo de dispositivo (gestor/contador)
+      - key: LICENSE_CODE_PEPPER
+        sync: false
+      - key: DEVICE_COOKIE_SECURE
+        value: "true"
+      - key: WEBAUTHN_RP_ID
+        sync: false
+      - key: WEBAUTHN_RP_NAME
+        value: "MyXml"
+      - key: WEBAUTHN_ORIGIN
+        sync: false

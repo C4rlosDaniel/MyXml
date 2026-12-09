@@ -3,6 +3,7 @@ const routeLabels: Record<string, string> = {
   '/notas': 'Busca global',
   '/baixar': 'Baixar NFC-e',
   '/empresas': 'Empresas',
+  '/perfis': 'Perfis',
   '/historico': 'Histórico de Ações',
   '/nfe': 'NF-e',
   '/nfse': 'NFS-e',

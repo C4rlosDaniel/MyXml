@@ -15,8 +15,8 @@ export class ApiError extends Error {
 
 function friendlyMessage(status: number, detail?: string): string {
   if (status === 401) return 'Sua sessão expirou. Entre novamente para continuar.'
-  if (status === 403) return 'Você não tem permissão para realizar esta ação.'
-  if (status === 404) return 'Não encontramos o que você procura.'
+  if (status === 403) return detail ?? 'Você não tem permissão para realizar esta ação.'
+  if (status === 404) return detail ?? 'Não encontramos o que você procura.'
   if (status === 409) return detail ?? 'Já existe um registro com esses dados.'
   if (status >= 500) return 'O serviço está indisponível no momento. Tente novamente em instantes.'
   return detail ?? 'Não foi possível concluir a operação. Tente novamente.'
@@ -42,6 +42,7 @@ export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T
   try {
     response = await fetch(`${apiBaseUrl}${path}`, {
       ...init,
+      credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
         ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
@@ -63,6 +64,7 @@ export async function apiUpload<T>(path: string, formData: FormData): Promise<T>
     response = await fetch(`${apiBaseUrl}${path}`, {
       method: 'POST',
       body: formData,
+      credentials: 'include',
       headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
     })
   } catch {
@@ -77,6 +79,7 @@ export async function apiDownload(path: string, filename: string, init?: Request
   const accessToken = await token()
   const response = await fetch(`${apiBaseUrl}${path}`, {
     ...init,
+    credentials: 'include',
     headers: {
       ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
       ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),

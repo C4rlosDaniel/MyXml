@@ -19,6 +19,7 @@ configurar_ssl_sefaz()
 
 from app.routers import (
     auth,
+    device,
     documents,
     download,
     empresas,
@@ -29,6 +30,7 @@ from app.routers import (
     nfe,
     nfe_emitidas,
     nfse,
+    profiles,
     tags,
 )
 from app.routers import sync
@@ -82,7 +84,9 @@ async def log_requests(request: Request, call_next):
 
 app.include_router(health.router)
 app.include_router(auth.router)
+app.include_router(device.router)
 app.include_router(licenses.router)
+app.include_router(profiles.router)
 app.include_router(notes.router)
 app.include_router(download.router)
 app.include_router(empresas.router)

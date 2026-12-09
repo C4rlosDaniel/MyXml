@@ -12,9 +12,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Button, Card, Skeleton, StatusBadge, Table, type Column } from '@/design-system'
+import { useAuth } from '@/features/auth/AuthProvider'
 import { useCompany } from '@/features/empresas/CompanyProvider'
 import { useCountUp } from '@/hooks/useCountUp'
 import { formatCurrency, formatDate } from '@/lib/masks'
+import { canAccess } from '@/lib/permissions'
 import { cadastrosService } from '@/services/cadastros.service'
 import { nfeService } from '@/services/nfe.service'
 import { documentsService, type DocumentItem } from '@/services/documents.service'
@@ -113,7 +115,26 @@ function diasParaVencer(validade?: string | null): number | null {
 
 export function DashboardPage() {
   const navigate = useNavigate()
+  const { profile } = useAuth()
   const { selectedCompany, selectedCompanyId } = useCompany()
+  const allowedDocumentTypes = useMemo<DocumentType[]>(() => {
+    if (!profile || profile.role !== 'contador' || profile.permissions == null) {
+      return TIPOS.map((item) => item.key)
+    }
+    const permissions = profile.permissions
+    const types: DocumentType[] = []
+    if (permissions.documentos_nfce) types.push('nfce')
+    if (permissions.documentos_nfe) types.push('nfe_recebida', 'nfe_emitida')
+    if (permissions.documentos_nfse) types.push('nfse')
+    return types
+  }, [profile])
+  const canSeeDocuments =
+    allowedDocumentTypes.length > 0 ||
+    (profile?.role === 'contador' && Boolean(profile.permissions?.notas))
+  const canSeeCertificate = canAccess(profile, 'empresas')
+  const canSeeSync = canAccess(profile, 'configuracoes')
+  const canSeeGlobalSearch = canAccess(profile, 'notas')
+  const canCheckCertificate = canAccess(profile, 'baixar_nfe_recebida')
   const [docs, setDocs] = useState<DocumentItem[]>([])
   const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -156,6 +177,11 @@ export function DashboardPage() {
     setCertificateState('loading')
 
     async function carregarBuscaAutomatica() {
+      if (!canSeeSync) {
+        setAutoSync(false)
+        setAutoSyncState('loaded')
+        return
+      }
       try {
         const cfg = await syncService.config()
         if (!ativo) return
@@ -169,6 +195,11 @@ export function DashboardPage() {
     }
 
     async function carregarCertificado() {
+      if (!canSeeCertificate) {
+        setCertInfo(null)
+        setCertificateState('loaded')
+        return
+      }
       try {
         const status = await cadastrosService.getCertificateStatus(empresa!)
         if (!ativo) return
@@ -182,10 +213,26 @@ export function DashboardPage() {
     }
 
     async function carregarDocumentos() {
+      if (!canSeeDocuments) {
+        setDocs([])
+        setTotal(0)
+        setTotalState('loaded')
+        setValorState('loaded')
+        setLoading(false)
+        return
+      }
       let totalRecebido = false
       try {
         // A empresa selecionada é a única fonte de company_id; certificado não reatribui.
-        const first = await documentsService.list({ companyId: empresa!, page: 1, pageSize: 50, sort: 'issue_desc' })
+        // Para contador com permissões granulares, limita aos tipos autorizados.
+        const types = allowedDocumentTypes.length ? allowedDocumentTypes : undefined
+        const first = await documentsService.list({
+          companyId: empresa!,
+          types,
+          page: 1,
+          pageSize: 50,
+          sort: 'issue_desc',
+        })
         if (!ativo) return
         let itens = first.items
         const totalReal = Number(first.total) || 0
@@ -196,7 +243,13 @@ export function DashboardPage() {
         if (paginas > 1) {
           const restantes = await Promise.all(
             Array.from({ length: paginas - 1 }, (_, i) =>
-              documentsService.list({ companyId: empresa!, page: i + 2, pageSize: 50, sort: 'issue_desc' }),
+              documentsService.list({
+                companyId: empresa!,
+                types,
+                page: i + 2,
+                pageSize: 50,
+                sort: 'issue_desc',
+              }),
             ),
           )
           if (!ativo) return
@@ -218,20 +271,32 @@ export function DashboardPage() {
     }
 
     async function carregarSincronizacoes() {
+      const tipos = TIPOS.filter((t) => allowedDocumentTypes.includes(t.key))
+      if (tipos.length === 0) {
+        if (ativo) setSyncInfo({})
+        return
+      }
       const syncs = await Promise.all(
-        TIPOS.map((t) =>
+        tipos.map((t) =>
           documentsService.getSyncState(empresa!, t.key).catch(() => ({ lastFullSyncAt: null, status: null })),
         ),
       )
       if (!ativo) return
       const map: Partial<Record<DocumentType, SyncInfo>> = {}
-      TIPOS.forEach((t, i) => { map[t.key] = syncs[i] as SyncInfo })
+      tipos.forEach((t, i) => { map[t.key] = syncs[i] as SyncInfo })
       setSyncInfo(map)
     }
 
     void Promise.all([carregarBuscaAutomatica(), carregarCertificado(), carregarDocumentos(), carregarSincronizacoes()])
     return () => { ativo = false }
-  }, [selectedCompanyId, reloadVersion])
+  }, [
+    selectedCompanyId,
+    reloadVersion,
+    allowedDocumentTypes,
+    canSeeDocuments,
+    canSeeCertificate,
+    canSeeSync,
+  ])
 
   async function verificarCertificado() {
     if (!selectedCompanyId) return
@@ -389,7 +454,9 @@ export function DashboardPage() {
               <h2 className="text-sm font-semibold text-txt-primary">Ultimos documentos</h2>
               <p className="mt-0.5 text-xs text-txt-muted">Movimentacao real mais recente desta empresa</p>
             </div>
-            <Button variant="ghost" size="sm" onClick={() => navigate('/notas')}>Ver todos</Button>
+            {canSeeGlobalSearch && (
+              <Button variant="ghost" size="sm" onClick={() => navigate('/notas')}>Ver todos</Button>
+            )}
           </div>
           <Table
             columns={columns}
@@ -421,9 +488,11 @@ export function DashboardPage() {
           {certCheck?.mensagemSefaz && (
             <p className="mt-2 break-words text-[11px] text-txt-muted" title={certCheck.mensagemSefaz}>SEFAZ: {certCheck.mensagemSefaz.slice(0, 120)}</p>
           )}
-          <Button size="sm" variant="secondary" className="mt-4 w-full" onClick={verificarCertificado} loading={checkingCert}>
-            <ShieldCheck className="h-4 w-4" /> Verificar certificado para NF-e
-          </Button>
+          {canCheckCertificate && (
+            <Button size="sm" variant="secondary" className="mt-4 w-full" onClick={verificarCertificado} loading={checkingCert}>
+              <ShieldCheck className="h-4 w-4" /> Verificar certificado para NF-e
+            </Button>
+          )}
         </Card>
       </section>
 

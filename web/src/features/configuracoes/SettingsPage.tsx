@@ -1,6 +1,7 @@
 ﻿import { CheckCircle2, Save, Settings2, ShieldCheck, Upload } from 'lucide-react'
 import { useEffect, useState, type ChangeEvent } from 'react'
 import { Button, Card, Input, useToast } from '@/design-system'
+import { useAuth } from '@/features/auth/AuthProvider'
 import { useCompany } from '@/features/empresas/CompanyProvider'
 import { formatDate } from '@/lib/masks'
 import { cadastrosService } from '@/services/cadastros.service'
@@ -19,7 +20,12 @@ const AUTOMATION_ACCEPTED_KEY = 'myxml-automation-accepted'
 
 export function SettingsPage() {
   const { success, info, error: showError } = useToast()
+  const { profile } = useAuth()
   const { selectedCompany, selectedCompanyId } = useCompany()
+  const canManageCertificate =
+    profile?.role === 'admin' ||
+    profile?.role === 'gestor' ||
+    (profile?.role === 'contador' && profile.permissions == null)
   const [certFile, setCertFile] = useState<File | null>(null)
   const [certPassword, setCertPassword] = useState('')
   const [certStatus, setCertStatus] = useState<CertificateStatus | null>(null)
@@ -235,29 +241,35 @@ export function SettingsPage() {
             )}
           </div>
 
-          <div className="mt-4 space-y-3">
-            <div>
-              <label htmlFor="cert-file" className="mb-1.5 block text-xs font-medium text-txt-secondary">
-                Arquivo do certificado (.pfx / .p12)
-              </label>
-              <input
-                id="cert-file"
-                type="file"
-                accept=".pfx,.p12"
-                onChange={onCertFile}
-                className="field h-10 w-full px-3 py-2 text-xs text-txt-secondary focus:border-accent focus:ring-2 focus:ring-accent focus:outline-none"
+          {canManageCertificate ? (
+            <div className="mt-4 space-y-3">
+              <div>
+                <label htmlFor="cert-file" className="mb-1.5 block text-xs font-medium text-txt-secondary">
+                  Arquivo do certificado (.pfx / .p12)
+                </label>
+                <input
+                  id="cert-file"
+                  type="file"
+                  accept=".pfx,.p12"
+                  onChange={onCertFile}
+                  className="field h-10 w-full px-3 py-2 text-xs text-txt-secondary focus:border-accent focus:ring-2 focus:ring-accent focus:outline-none"
+                />
+              </div>
+              <Input
+                label="Senha do certificado"
+                type="password"
+                value={certPassword}
+                onChange={(event) => setCertPassword(event.target.value)}
               />
+              <Button size="sm" loading={uploading} loadingText="Enviando..." onClick={sendCertificate}>
+                <Upload className="h-4 w-4" /> Enviar certificado ao cofre
+              </Button>
             </div>
-            <Input
-              label="Senha do certificado"
-              type="password"
-              value={certPassword}
-              onChange={(event) => setCertPassword(event.target.value)}
-            />
-            <Button size="sm" loading={uploading} loadingText="Enviando..." onClick={sendCertificate}>
-              <Upload className="h-4 w-4" /> Enviar certificado ao cofre
-            </Button>
-          </div>
+          ) : (
+            <p className="mt-4 rounded-sm border border-line bg-subtle p-3 text-xs text-txt-muted">
+              O envio ou a troca de certificado é feita pelo administrador ou gestor.
+            </p>
+          )}
         </Card>
 
         <Card className="p-5">

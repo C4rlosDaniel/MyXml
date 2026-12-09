@@ -63,6 +63,15 @@
 - Front: 19 testes Vitest; `tsc --noEmit` e `vite build` verdes.
 - Deploy comprovado por commit no Render/Vercel e texto novo no bundle (não apenas `/health`).
 
+## Perfis GESTOR / licenças com máquina (0034)
+- Migration aditiva `0034_gestor_perfis_licencas_maquinas.sql` (pendente de deploy): papel `gestor`, `profiles.max_contadores/created_by/permissions/device_binding_required`, `profile_certificates`, `license_codes`, `user_machines`, `webauthn_credentials`, `webauthn_challenges` e `license_audit_events`.
+- Backend: `api/app/routers/{profiles,device}.py`; serviços `profile_service`, `license_code_service`, `device_service`, `webauthn_service`, `permissions`.
+- Front: `Cadastros > Perfis` (`ProfilesPage`), `DeviceBindingPage` e permissões granulares no menu/rotas.
+- Configurar em produção: `LICENSE_CODE_PEPPER` (segredo), `DEVICE_COOKIE_SECURE=true`, `WEBAUTHN_RP_ID=myxml.myfly.store`, `WEBAUTHN_ORIGIN=https://myxml.myfly.store`. Em dev local HTTP, `DEVICE_COOKIE_SECURE=false`.
+- O cookie de dispositivo é HttpOnly/Secure/SameSite=None. Para funcionar em produção sem bloqueio de cookie de terceiros, a API deve ser servida no mesmo site do front (ex.: `api.myxml.myfly.store` ou rewrite `/api` na Vercel); front e API em domínios distintos (Vercel + Render) podem ter o cookie bloqueado pelo navegador.
+- WebAuthn/Passkey é a prova principal: se o usuário apagar cookies, a passkey reemite o vínculo sem novo código. Se apagar cookies e passkey, será necessário novo código de licença.
+- Perfis antigos (ADM/CONTADOR) permanecem com `device_binding_required=false` e `permissions=null` (acesso legado), evitando lockout.
+
 ## Pendências seguras
 - Não enviar Ciência da Operação: depende de `MANIFESTACAO_ENABLED`, consentimento formal e homologação.
 - Rotacionar segredos/tokens expostos fora do cofre; remover `token acess.txt` local. O service role key do Supabase foi exibido acidentalmente em log de diagnóstico — rotacionar.

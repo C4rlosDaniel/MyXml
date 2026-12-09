@@ -10,6 +10,7 @@ import {
   useToast,
   type Column,
 } from '@/design-system'
+import { useAuth } from '@/features/auth/AuthProvider'
 import { useDownloadGuard } from '@/features/download/DownloadGuard'
 import { useCompany } from '@/features/empresas/CompanyProvider'
 import { formatCurrency, maskCnpj } from '@/lib/masks'
@@ -33,7 +34,9 @@ export function NfeEmitidasPage() {
   const navigate = useNavigate()
   const { success, error: showError, info } = useToast()
   const { companies, selectedCompanyId, selectCompany } = useCompany()
+  const { profile } = useAuth()
   const { beginDownload, endDownload } = useDownloadGuard()
+  const canManageTags = profile?.role === 'admin' || profile?.role === 'gestor'
   const [companyId, setCompanyId] = useState(selectedCompanyId ?? '')
   const [chavesTexto, setChavesTexto] = useState('')
   const [habilitado, setHabilitado] = useState(false)
@@ -624,28 +627,34 @@ export function NfeEmitidasPage() {
         open={tagsOpen}
         onOpenChange={setTagsOpen}
         title="Etiquetas"
-        description="Crie etiquetas para organizar as notas por empresa. Ex.: Bar, Mercado, Posto."
+        description={
+          canManageTags
+            ? 'Crie etiquetas para organizar as notas por empresa. Ex.: Bar, Mercado, Posto.'
+            : 'Selecione as etiquetas que deseja aplicar às notas desta empresa.'
+        }
         size="md"
         footer={<Button variant="secondary" onClick={() => setTagsOpen(false)}>Fechar</Button>}
       >
         <div className="space-y-4">
-          <div className="flex flex-wrap gap-2">
-            <input
-              aria-label="Nome da etiqueta"
-              className="field h-10 min-w-[180px] flex-1 px-3 text-sm"
-              placeholder="Nome da etiqueta"
-              value={newTagName}
-              onChange={(e) => setNewTagName(e.target.value)}
-            />
-            <input
-              aria-label="Cor da etiqueta"
-              type="color"
-              value={newTagColor}
-              onChange={(e) => setNewTagColor(e.target.value)}
-              className="h-10 w-12 rounded-sm border border-line bg-transparent p-1"
-            />
-            <Button onClick={() => void criarTag()} disabled={!companyId || !newTagName.trim()}>Criar</Button>
-          </div>
+          {canManageTags && (
+            <div className="flex flex-wrap gap-2">
+              <input
+                aria-label="Nome da etiqueta"
+                className="field h-10 min-w-[180px] flex-1 px-3 text-sm"
+                placeholder="Nome da etiqueta"
+                value={newTagName}
+                onChange={(e) => setNewTagName(e.target.value)}
+              />
+              <input
+                aria-label="Cor da etiqueta"
+                type="color"
+                value={newTagColor}
+                onChange={(e) => setNewTagColor(e.target.value)}
+                className="h-10 w-12 rounded-sm border border-line bg-transparent p-1"
+              />
+              <Button onClick={() => void criarTag()} disabled={!companyId || !newTagName.trim()}>Criar</Button>
+            </div>
+          )}
 
           <div className="space-y-2">
             {tags.length === 0 ? (
@@ -657,9 +666,11 @@ export function NfeEmitidasPage() {
                     <span className="h-3 w-3 rounded-full" style={{ backgroundColor: tag.color ?? 'var(--accent)' }} />
                     <span className="text-sm text-txt-primary">{tag.name}</span>
                   </div>
-                  <Button variant="ghost" size="sm" onClick={() => void excluirTag(tag.id)} aria-label={`Excluir etiqueta ${tag.name}`}>
-                    <Trash2 className="h-4 w-4" />
-                  </Button>
+                  {canManageTags && (
+                    <Button variant="ghost" size="sm" onClick={() => void excluirTag(tag.id)} aria-label={`Excluir etiqueta ${tag.name}`}>
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  )}
                 </div>
               ))
             )}

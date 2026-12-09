@@ -47,6 +47,17 @@ class Settings(BaseSettings):
     # Exportacao de documentos (relatorio). Limite conservador para Render free.
     export_max_rows: int = 1000
 
+    # Licenças com vínculo à máquina (perfis novos: gestor/contador).
+    license_code_pepper: str = ""
+    device_cookie_name: str = "myxml_device"
+    # Em produção o cookie só pode ser enviado por HTTPS. Em dev local use false.
+    device_cookie_secure: bool = True
+    device_cookie_max_age: int = 60 * 60 * 24 * 365
+    # WebAuthn/Passkey: rp_id é o domínio do FRONT (sem protocolo/porta).
+    webauthn_rp_id: str = "localhost"
+    webauthn_rp_name: str = "MyXml"
+    webauthn_origin: str = "http://localhost:5173"
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

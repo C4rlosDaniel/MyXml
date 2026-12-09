@@ -31,10 +31,10 @@ def _acesso_empresa(company_id: str, user: dict, client) -> None:
 
 
 def _exige_gestao(user: dict) -> None:
-    """Criar/editar/inativar/excluir: permitido para perfis com acesso ? empresa (admin/gestor/contador)."""
+    """Criar/editar/inativar/excluir etiquetas: restrito a ADM e GESTOR."""
     role = str(user.get("role") or "").strip().lower()
-    if role not in {"admin", "gestor", "contador"}:
-        raise HTTPException(status_code=403, detail="A??o n?o permitida para este perfil.")
+    if role not in {"admin", "gestor"}:
+        raise HTTPException(status_code=403, detail="Ação não permitida para este perfil.")
 
 
 def _normalizar_nome(nome: object) -> str:

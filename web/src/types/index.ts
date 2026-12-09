@@ -1,4 +1,4 @@
-export type UserRole = 'admin' | 'contador'
+export type UserRole = 'admin' | 'gestor' | 'contador'
 export type LicenseStatus = 'pendente' | 'ativo' | 'bloqueado' | 'expirado'
 
 export interface Profile {
@@ -7,6 +7,10 @@ export interface Profile {
   email: string
   role: UserRole
   createdAt: string
+  permissions?: Record<string, boolean> | null
+  createdBy?: string | null
+  maxContadores?: number | null
+  deviceBindingRequired?: boolean
 }
 
 export interface License {

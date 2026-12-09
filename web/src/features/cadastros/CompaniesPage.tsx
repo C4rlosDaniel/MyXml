@@ -1,6 +1,7 @@
 import { Building2, CheckCircle2, Loader2, Pencil, Trash2, Upload } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { Button, Card, Input, Modal, Table, useToast, type Column } from '@/design-system'
+import { useAuth } from '@/features/auth/AuthProvider'
 import { useCompany } from '@/features/empresas/CompanyProvider'
 import { formatDate, maskCnpj, onlyDigits } from '@/lib/masks'
 import { ApiError } from '@/services/api.client'
@@ -11,7 +12,14 @@ const emptyForm = { cnpj: '', razaoSocial: '', nomeExibicao: '', certValidade: '
 
 export function CompaniesPage() {
   const { success, error: showError, info } = useToast()
+  const { profile } = useAuth()
   const { refreshCompanies } = useCompany()
+  // ADM/GESTOR gerenciam; CONTADOR legado (sem permissões granulares) mantém o
+  // comportamento anterior; CONTADOR novo apenas consulta as empresas vinculadas.
+  const canManage =
+    profile?.role === 'admin' ||
+    profile?.role === 'gestor' ||
+    (profile?.role === 'contador' && profile.permissions == null)
   const [companies, setCompanies] = useState<CompanyRecord[]>([])
   const [loading, setLoading] = useState(true)
   const [modalOpen, setModalOpen] = useState(false)
@@ -206,16 +214,19 @@ export function CompaniesPage() {
     {
       key: 'actions',
       header: 'Ações',
-      render: (row) => (
-        <div className="flex gap-1">
-          <Button variant="ghost" size="icon" aria-label={`Editar ${row.nomeExibicao}`} onClick={() => openEdit(row)}>
-            <Pencil className="h-4 w-4" />
-          </Button>
-          <Button variant="ghost" size="icon" aria-label={`Excluir ${row.nomeExibicao}`} className="text-danger-fg" onClick={() => setDeleting(row)}>
-            <Trash2 className="h-4 w-4" />
-          </Button>
-        </div>
-      ),
+      render: (row) =>
+        canManage ? (
+          <div className="flex gap-1">
+            <Button variant="ghost" size="icon" aria-label={`Editar ${row.nomeExibicao}`} onClick={() => openEdit(row)}>
+              <Pencil className="h-4 w-4" />
+            </Button>
+            <Button variant="ghost" size="icon" aria-label={`Excluir ${row.nomeExibicao}`} className="text-danger-fg" onClick={() => setDeleting(row)}>
+              <Trash2 className="h-4 w-4" />
+            </Button>
+          </div>
+        ) : (
+          <span className="text-xs text-txt-muted">—</span>
+        ),
     },
   ]
 
@@ -233,7 +244,9 @@ export function CompaniesPage() {
             </p>
           </div>
         </div>
-        <Button onClick={openNew}><Upload className="h-4 w-4" /> Nova empresa com certificado</Button>
+        {canManage && (
+          <Button onClick={openNew}><Upload className="h-4 w-4" /> Nova empresa com certificado</Button>
+        )}
       </header>
 
       <Card className="p-4">

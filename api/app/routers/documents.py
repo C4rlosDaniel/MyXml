@@ -9,7 +9,7 @@ from typing import Any
 import io, zipfile
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.responses import JSONResponse, Response
 import tempfile
 from openpyxl.cell import WriteOnlyCell
 
@@ -1791,11 +1791,11 @@ def _resolver_colunas(tipo: str, payload: dict) -> list[dict[str, str]]:
     vistas: set[str] = set()
     for raw in cols_raw:
         if not isinstance(raw, str):
-            raise HTTPException(status_code=422, detail="Coluna inv?lida.")
+            raise HTTPException(status_code=422, detail="Coluna inválida.")
         key = raw.strip()
         key = EXPORT_UI_TO_KEY.get(key, key)
         if key not in por_key:
-            raise HTTPException(status_code=422, detail=f"Coluna n?o permitida para exporta??o: {raw}")
+            raise HTTPException(status_code=422, detail=f"Coluna não permitida para exportação: {raw}")
         if key in vistas:
             continue
         vistas.add(key)
@@ -2136,10 +2136,11 @@ def exportar_documentos(payload: dict, user: dict = Depends(get_current_user)):
     ctx = _export_base_context(client=client, company_id=company_id, user=user, payload=payload)
     tipo = ctx["tipo"]
     colunas = _resolver_colunas(tipo, payload)
+    limite = int(getattr(settings, "export_max_rows", 1000) or 1000)
 
     modo = str(payload.get("modo") or "manual").strip().lower()
     if modo not in {"manual", "todas"}:
-        raise HTTPException(status_code=422, detail="Modo de sele??o inv?lido.")
+        raise HTTPException(status_code=422, detail="Modo de seleção inválido.")
     ids_manual_list = _normalizar_ids_export(payload.get("ids"), nome="ids")
     ids_excluidos_list = _normalizar_ids_export(payload.get("ids_excluidos"), nome="ids_excluidos")
     ids_manual = {f"{tipo}:{v}" if ":" not in v else v for v in ids_manual_list}
@@ -2149,7 +2150,7 @@ def exportar_documentos(payload: dict, user: dict = Depends(get_current_user)):
         if not ids_manual:
             raise HTTPException(status_code=422, detail="Selecione ao menos uma nota para exportar.")
         if len(ids_manual) > limite:
-            raise HTTPException(status_code=422, detail=f"Esta exporta??o tem {len(ids_manual)} notas. O limite ? {limite}. Refine o per?odo ou os filtros.")
+            raise HTTPException(status_code=422, detail=f"Esta exportação tem {len(ids_manual)} notas. O limite é {limite}. Refine o período ou os filtros.")
         chaves = [v.split(":", 1)[1] if ":" in v else v for v in ids_manual]
         encontrados: set[str] = set()
         for i in range(0, len(chaves), 500):
@@ -2159,34 +2160,30 @@ def exportar_documentos(payload: dict, user: dict = Depends(get_current_user)):
                 encontrados.add(f"{r.get('document_type')}:{r.get('document_key')}")
         faltando = ids_manual - encontrados
         if faltando:
-            raise HTTPException(status_code=403, detail="Alguns documentos selecionados n?o pertencem a esta empresa.")
-
-    limite = int(getattr(settings, "export_max_rows", 1000) or 1000)
+            raise HTTPException(status_code=403, detail="Alguns documentos selecionados não pertencem a esta empresa.")
 
     if modo == "todas" and ctx["tag_match"] is None and not ctx["untagged"]:
         total_estimado = _contar_export(client, company_id, ctx)
         total_esperado = max(0, total_estimado - len(ids_excluidos))
         if total_esperado > limite:
-            raise HTTPException(status_code=422, detail=f"Esta exporta??o tem {total_esperado} notas. O limite ? {limite}. Refine o per?odo ou os filtros.")
+            raise HTTPException(status_code=422, detail=f"Esta exportação tem {total_esperado} notas. O limite é {limite}. Refine o período ou os filtros.")
 
     tmp, _total = _gerar_xlsx_export(client=client, company_id=company_id, ctx=ctx, colunas=colunas, modo=modo, ids_manual=ids_manual if modo == 'manual' else set(), ids_excluidos=ids_excluidos, limite=limite)
     filename = _nome_arquivo_export(tipo, payload)
-
-    def _iter():
+    try:
+        conteudo = tmp.read()
+    finally:
         try:
-            while True:
-                chunk = tmp.read(64 * 1024)
-                if not chunk:
-                    break
-                yield chunk
-        finally:
-            try:
-                tmp.close()
-            except Exception:
-                pass
+            tmp.close()
+        except Exception:
+            pass
 
     headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
-    return StreamingResponse(_iter(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers=headers)
+    return Response(
+        content=conteudo,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers=headers,
+    )
 
 
 

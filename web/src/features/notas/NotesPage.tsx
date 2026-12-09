@@ -2,6 +2,7 @@ import { Download, FileSearch, Search, Tag as TagIcon, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Button, Card, Modal, StatusBadge, Table, useToast, type Column } from '@/design-system'
+import { useAuth } from '@/features/auth/AuthProvider'
 import { useCompany } from '@/features/empresas/CompanyProvider'
 import { formatChaveNfe, formatCurrency, formatDate } from '@/lib/masks'
 import { documentsService, type DocumentItem } from '@/services/documents.service'
@@ -42,7 +43,9 @@ export function NotesPage() {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const { success, error: showError, info } = useToast()
+  const { profile } = useAuth()
   const { selectedCompany, selectedCompanyId } = useCompany()
+  const canManageTags = profile?.role === 'admin' || profile?.role === 'gestor'
 
   const [items, setItems] = useState<DocumentItem[]>([])
   const [total, setTotal] = useState(0)
@@ -379,18 +382,33 @@ export function NotesPage() {
         </div>
       </div>
 
-      <Modal open={tagManagerOpen} onOpenChange={setTagManagerOpen} title="Etiquetas" description="Crie etiquetas por empresa e use no histórico das notas." size="md" footer={<Button variant="secondary" onClick={() => setTagManagerOpen(false)}>Fechar</Button>}>
+      <Modal
+        open={tagManagerOpen}
+        onOpenChange={setTagManagerOpen}
+        title="Etiquetas"
+        description={
+          canManageTags
+            ? 'Crie etiquetas por empresa e use no histórico das notas.'
+            : 'Selecione as etiquetas que deseja aplicar às notas.'
+        }
+        size="md"
+        footer={<Button variant="secondary" onClick={() => setTagManagerOpen(false)}>Fechar</Button>}
+      >
         <div className="space-y-4">
-          <div className="flex flex-wrap gap-2">
-            <input aria-label="Nome da etiqueta" className="field h-10 min-w-[180px] flex-1 px-3 text-sm" placeholder="Nome da etiqueta (ex.: Bar)" value={newTagName} onChange={(e) => setNewTagName(e.target.value)} />
-            <input aria-label="Cor da etiqueta" type="color" value={newTagColor} onChange={(e) => setNewTagColor(e.target.value)} className="h-10 w-12 rounded-sm border border-line bg-transparent p-1" />
-            <Button onClick={() => void criarTag()} disabled={!selectedCompanyId || !newTagName.trim()}>Criar</Button>
-          </div>
+          {canManageTags && (
+            <div className="flex flex-wrap gap-2">
+              <input aria-label="Nome da etiqueta" className="field h-10 min-w-[180px] flex-1 px-3 text-sm" placeholder="Nome da etiqueta (ex.: Bar)" value={newTagName} onChange={(e) => setNewTagName(e.target.value)} />
+              <input aria-label="Cor da etiqueta" type="color" value={newTagColor} onChange={(e) => setNewTagColor(e.target.value)} className="h-10 w-12 rounded-sm border border-line bg-transparent p-1" />
+              <Button onClick={() => void criarTag()} disabled={!selectedCompanyId || !newTagName.trim()}>Criar</Button>
+            </div>
+          )}
           <div className="space-y-2">
             {tags.length === 0 ? <p className="text-sm text-txt-muted">Nenhuma etiqueta criada.</p> : tags.map((tag) => (
               <div key={tag.id} className="flex items-center justify-between gap-3 rounded-sm border border-line px-3 py-2">
                 <div className="flex items-center gap-2"><span className="h-3 w-3 rounded-full" style={{ backgroundColor: tag.color ?? 'var(--accent)' }} /><span className="text-sm text-txt-primary">{tag.name}</span></div>
-                <Button variant="ghost" size="sm" onClick={() => void excluirTag(tag.id)}>Excluir</Button>
+                {canManageTags && (
+                  <Button variant="ghost" size="sm" onClick={() => void excluirTag(tag.id)}>Excluir</Button>
+                )}
               </div>
             ))}
           </div>

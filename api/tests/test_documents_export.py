@@ -1,5 +1,7 @@
 ﻿from __future__ import annotations
 
+import io
+import zipfile
 from types import SimpleNamespace
 
 import pytest
@@ -103,10 +105,12 @@ def test_export_escape_formula_e_formato(monkeypatch):
         "escopo_colunas": "todas",
     }, user={})
     assert resp.status_code == 200
-    body = b"".join(resp.body_iterator)
-    # XLSX is a zip; just ensure it's non-empty and contains sheet name
+    body = resp.body if hasattr(resp, "body") else b"".join(resp.body_iterator)
+    # XLSX é um ZIP; valida a planilha de verdade.
     assert len(body) > 100
-    assert b"Documentos" in body
+    with zipfile.ZipFile(io.BytesIO(body)) as zf:
+        assert "xl/workbook.xml" in zf.namelist()
+        assert b"Documentos" in zf.read("xl/workbook.xml")
 
 
 def test_export_rejeita_coluna_invalida(monkeypatch):

@@ -20,12 +20,14 @@ import {
   ShieldCheck,
   Sun,
   UserCircle2,
+  Users,
   type LucideIcon,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { Logo } from '@/components/Logo'
 import { Button } from '@/design-system'
+import { canAccess } from '@/lib/permissions'
 import { cn } from '@/lib/utils'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { useDownloadGuard } from '@/features/download/DownloadGuard'
@@ -41,6 +43,8 @@ interface NavItem {
   children?: NavItem[]
   disabled?: boolean
   badge?: string
+  /** Módulo exigido para o CONTADOR com permissões granulares. */
+  permission?: string
 }
 
 interface NavGroup {
@@ -88,7 +92,13 @@ export function AppShell() {
 
   const navGroups = useMemo<NavGroup[]>(
     () => [
-      { label: 'Geral', items: [{ to: '/', label: 'Visão geral', icon: LayoutDashboard, end: true }] },
+      {
+        label: 'Geral',
+        items: [
+          { to: '/', label: 'Visão geral', icon: LayoutDashboard, end: true, permission: 'dashboard' },
+          { to: '/historico', label: 'Histórico de Ações', icon: History, permission: 'historico' },
+        ],
+      },
       {
         label: 'Fiscal',
         items: [
@@ -97,10 +107,10 @@ export function AppShell() {
             label: 'Consulta',
             icon: Search,
             children: [
-              { to: '/documentos/nfe', label: 'NF-e', icon: FileText },
-              { to: '/documentos/nfce', label: 'NFC-e', icon: FileText },
-              { to: '/documentos/nfse', label: 'NFS-e', icon: Receipt },
-              { to: '/notas', label: 'Busca global', icon: Search },
+              { to: '/documentos/nfe', label: 'NF-e', icon: FileText, permission: 'documentos_nfe' },
+              { to: '/documentos/nfce', label: 'NFC-e', icon: FileText, permission: 'documentos_nfce' },
+              { to: '/documentos/nfse', label: 'NFS-e', icon: Receipt, permission: 'documentos_nfse' },
+              { to: '/notas', label: 'Busca global', icon: Search, permission: 'notas' },
             ],
           },
           {
@@ -108,30 +118,55 @@ export function AppShell() {
             label: 'Baixar notas',
             icon: Download,
             children: [
-              { to: '/baixar', label: 'NFC-e', icon: Download, end: true },
-              { to: '/nfe', label: 'NF-e recebida', icon: FileText, end: true },
-              { to: '/nfe/emitidas', label: 'NF-e emitida', icon: FileText },
-              { to: '/nfse', label: 'NFS-e', icon: Receipt },
+              { to: '/baixar', label: 'NFC-e', icon: Download, end: true, permission: 'baixar_nfce' },
+              {
+                to: '/nfe',
+                label: 'NF-e recebida',
+                icon: FileText,
+                end: true,
+                permission: 'baixar_nfe_recebida',
+              },
+              {
+                to: '/nfe/emitidas',
+                label: 'NF-e emitida',
+                icon: FileText,
+                permission: 'baixar_nfe_emitida',
+              },
+              { to: '/nfse', label: 'NFS-e', icon: Receipt, permission: 'baixar_nfse' },
             ],
           },
-          { to: '/sped', label: 'SPED Fiscal', icon: FileSpreadsheet, disabled: true, badge: 'Em breve' },
-          { to: '/historico', label: 'Histórico de Ações', icon: History },
         ],
       },
       {
         label: 'Acerto de contas',
         items: [
-          { to: '/acerto-de-contas/fechamento-de-mes', label: 'Fechamento de mês', icon: FileText },
+          {
+            to: '/acerto-de-contas/fechamento-de-mes',
+            label: 'Fechamento de mês',
+            icon: FileText,
+            permission: 'fechamento',
+          },
+          { to: '/sped', label: 'SPED Fiscal', icon: FileSpreadsheet, permission: 'sped' },
         ],
       },
       {
         label: 'Cadastros',
-        items: [{ to: '/empresas', label: 'Empresas', icon: Building2 }],
+        items: [
+          { to: '/empresas', label: 'Empresas', icon: Building2, permission: 'empresas' },
+          ...(profile?.role === 'admin' || profile?.role === 'gestor'
+            ? [{ to: '/perfis', label: 'Perfis', icon: Users }]
+            : []),
+        ],
       },
       {
         label: 'Configurações',
         items: [
-          { to: '/configuracoes', label: 'Configurações', icon: Settings },
+          {
+            to: '/configuracoes',
+            label: 'Configurações',
+            icon: Settings,
+            permission: 'configuracoes',
+          },
           ...(profile?.role === 'admin'
             ? [{ to: '/admin/licencas', label: 'Licenças', icon: ShieldCheck }]
             : []),
@@ -141,8 +176,29 @@ export function AppShell() {
     [profile?.role],
   )
 
+  const visibleNavGroups = useMemo<NavGroup[]>(() => {
+    return navGroups
+      .map((group) => {
+        const items = group.items
+          .map((item) => {
+            const children = item.children?.filter(
+              (child) => !child.permission || canAccess(profile, child.permission),
+            )
+            if (item.children) {
+              if (!children || children.length === 0) return null
+              return { ...item, children }
+            }
+            if (item.permission && !canAccess(profile, item.permission)) return null
+            return item
+          })
+          .filter((item): item is NavItem => item !== null)
+        return { ...group, items }
+      })
+      .filter((group) => group.items.length > 0)
+  }, [navGroups, profile])
+
   const commands = useMemo<PaletteCommand[]>(() => {
-    const navCommands = navGroups.flatMap((group) =>
+    const navCommands = visibleNavGroups.flatMap((group) =>
       group.items.flatMap((item) => [
         {
           id: item.children ? `${item.to}-grupo` : item.to,
@@ -170,7 +226,7 @@ export function AppShell() {
         run: () => requestNavigation(() => navigate('/baixar')),
       },
     ]
-  }, [navGroups, navigate, requestNavigation])
+  }, [visibleNavGroups, navigate, requestNavigation])
 
   const handleSignOut = useCallback(() => {
     requestNavigation(async () => {
@@ -460,7 +516,11 @@ export function AppShell() {
                     <p className="truncate text-sm font-medium text-txt-primary">{profile?.fullName}</p>
                     <p className="truncate text-xs text-txt-muted">{profile?.email}</p>
                     <p className="mt-1 text-[11px] font-semibold uppercase tracking-wide text-primary-fg">
-                      {profile?.role === 'admin' ? 'Administrador' : 'Contador'}
+                      {profile?.role === 'admin'
+                        ? 'Administrador'
+                        : profile?.role === 'gestor'
+                          ? 'Gestor'
+                          : 'Contador'}
                     </p>
                   </div>
                   <DropdownMenu.Separator className="my-1 h-px bg-line" />
@@ -510,7 +570,7 @@ export function AppShell() {
 
       {/* Bottom bar mobile */}
       <nav aria-label="Navegação mobile" className="fixed inset-x-3 bottom-3 z-30 flex items-center justify-around rounded-md border border-line bg-surface px-2 py-2 shadow-md md:hidden">
-        {navGroups.flatMap((group) => group.items).slice(0, 4).map((item) => (
+        {visibleNavGroups.flatMap((group) => group.items).slice(0, 4).map((item) => (
           <NavLink
             key={item.to}
             to={item.to}

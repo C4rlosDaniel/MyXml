@@ -26,6 +26,24 @@ def _guard() -> None:
         raise HTTPException(status_code=501, detail="Configure o Supabase para usar este endpoint.")
 
 
+def _exige_gestao_certificados(user: dict) -> None:
+    """ADM/GESTOR gerenciam empresas e certificados.
+
+    CONTADOR legado (permissions=null) mantém o comportamento anterior. O
+    CONTADOR novo, com permissões granulares, só consulta as empresas que lhe
+    foram vinculadas; não cria empresa nem vincula/troca certificado.
+    """
+    role = str(user.get("role") or "").strip().lower()
+    if role in {"admin", "gestor"}:
+        return
+    if role == "contador" and user.get("permissions") is None:
+        return
+    raise HTTPException(
+        status_code=403,
+        detail="Ação restrita a administradores e gestores.",
+    )
+
+
 def _api_error_code(exc: APIError) -> str | None:
     code = getattr(exc, "code", None)
     if code:
@@ -57,6 +75,7 @@ def cadastrar_empresa(payload: dict, user: dict = Depends(get_current_user)) -> 
     o certificado criptografado no cofre/Storage — nunca no navegador.
     """
     _guard()
+    _exige_gestao_certificados(user)
     client = get_supabase_admin()
     cnpj = cnpj_service.normalizar(payload.get("cnpj"))
     razao = str(payload.get("razao_social", "")).strip()
@@ -93,7 +112,13 @@ def cadastrar_empresa(payload: dict, user: dict = Depends(get_current_user)) -> 
     client.from_("company_members").insert({
         "company_id": company["id"],
         "user_id": user["id"],
-        "role": "admin" if user.get("role") == "admin" else "contador",
+        "role": (
+            "admin"
+            if user.get("role") == "admin"
+            else "gestor"
+            if user.get("role") == "gestor"
+            else "contador"
+        ),
     }).execute()
     return company
 
@@ -161,6 +186,7 @@ async def enviar_certificado(
 ) -> dict:
     """Valida o .pfx no servidor e guarda pfx+senha criptografados no cofre."""
     _guard()
+    _exige_gestao_certificados(user)
     client = get_supabase_admin()
     _acesso_empresa(company_id, user, client)
     exists = maybe_data(
@@ -249,6 +275,7 @@ def atualizar_empresa(
     user: dict = Depends(get_current_user),
 ) -> dict:
     _guard()
+    _exige_gestao_certificados(user)
     client = get_supabase_admin()
     _acesso_empresa(company_id, user, client)
     allowed = {k: v for k, v in payload.items() if k in {"cnpj", "razao_social", "nome_exibicao", "cert_validade"}}
@@ -276,6 +303,7 @@ def atualizar_empresa(
 @router.delete("/{company_id}")
 def excluir_empresa(company_id: str, user: dict = Depends(get_current_user)) -> dict:
     _guard()
+    _exige_gestao_certificados(user)
     client = get_supabase_admin()
     _acesso_empresa(company_id, user, client)
     existe = maybe_data(

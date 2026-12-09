@@ -14,8 +14,9 @@ function translateAuthError(message: string): string {
   if (lower.includes('invalid login') || lower.includes('invalid credentials')) {
     return 'E-mail ou senha incorretos.'
   }
+  // Não revelar se o e-mail existe (enumeração de contas).
   if (lower.includes('email not confirmed')) {
-    return 'Confirme seu e-mail antes de entrar.'
+    return 'E-mail ou senha incorretos.'
   }
   if (lower.includes('too many requests')) {
     return 'Muitas tentativas. Aguarde um instante e tente novamente.'
@@ -23,13 +24,30 @@ function translateAuthError(message: string): string {
   return 'Não foi possível entrar. Tente novamente.'
 }
 
+function mapRole(role: unknown): Profile['role'] {
+  if (role === 'admin') return 'admin'
+  if (role === 'gestor') return 'gestor'
+  return 'contador'
+}
+
 function mapProfile(row: Record<string, unknown>): Profile {
+  const permissions =
+    row.permissions && typeof row.permissions === 'object'
+      ? (row.permissions as Record<string, boolean>)
+      : null
   return {
     id: String(row.id),
     fullName: String(row.full_name ?? row.email ?? 'Usuário'),
     email: String(row.email ?? ''),
-    role: row.role === 'admin' ? 'admin' : 'contador',
+    role: mapRole(row.role),
     createdAt: String(row.created_at ?? new Date().toISOString()),
+    permissions,
+    createdBy: row.created_by ? String(row.created_by) : null,
+    maxContadores:
+      row.max_contadores === null || row.max_contadores === undefined
+        ? null
+        : Number(row.max_contadores),
+    deviceBindingRequired: Boolean(row.device_binding_required),
   }
 }
 
@@ -54,7 +72,7 @@ export const authService = {
     // TODO: garantir que o trigger `handle_new_user` criou o profile (migration 0001)
     const { data: profileRow, error: profileError } = await supabase
       .from('profiles')
-      .select('id, full_name, role, created_at')
+      .select('*')
       .eq('id', userId)
       .maybeSingle()
 
@@ -62,13 +80,15 @@ export const authService = {
 
     if (profileRow) return mapProfile(profileRow)
 
-    // Fallback: perfil ainda não criado pelo trigger
+    // Fallback: perfil ainda não criado pelo trigger. Falha fechada, sem
+    // confiar em user_metadata (o próprio usuário pode alterá-lo).
     return {
       id: userId,
       fullName: String(data.user.user_metadata?.full_name ?? data.user.email ?? 'Usuário'),
       email: data.user.email ?? '',
-      role: data.user.user_metadata?.role === 'admin' ? 'admin' : 'contador',
+      role: 'contador',
       createdAt: data.user.created_at,
+      permissions: {},
     }
   },
 
@@ -96,7 +116,7 @@ export const authService = {
 
     const { data: row } = await supabase
       .from('profiles')
-      .select('id, full_name, role, created_at')
+      .select('*')
       .eq('id', data.user.id)
       .maybeSingle()
 
@@ -105,8 +125,9 @@ export const authService = {
       id: data.user.id,
       fullName: String(data.user.user_metadata?.full_name ?? data.user.email ?? 'Usuário'),
       email: data.user.email ?? '',
-      role: data.user.user_metadata?.role === 'admin' ? 'admin' : 'contador',
+      role: 'contador',
       createdAt: data.user.created_at,
+      permissions: {},
     }
   },
 }

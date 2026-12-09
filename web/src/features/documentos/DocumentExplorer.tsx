@@ -184,7 +184,8 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
 
   const { data: tags = [], isLoading: tagsLoading } = useTagsQuery(selectedCompanyId, '', '')
   const aplicarTags = useMutation({ mutationFn: (payload: ApplyTagsPayload) => tagsService.apply(payload) })
-  const canManage = true // admin, gestor e contador podem criar/gerenciar etiquetas
+  // Criação/gestão de etiquetas é restrita a ADM e GESTOR (backend também valida).
+  const canManage = profile?.role === 'admin' || profile?.role === 'gestor'
 
   const [q, setQ] = useState(sp.get('q') ?? '')
   const [qField, setQField] = useState<FieldKey>((sp.get('q_field') as FieldKey) || 'conteudo')
