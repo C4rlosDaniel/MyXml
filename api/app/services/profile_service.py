@@ -175,8 +175,10 @@ def _profile_out(client: Any, row: dict[str, Any]) -> dict[str, Any]:
         "permissions": row.get("permissions"),
         "device_binding_required": bool(row.get("device_binding_required")),
         "created_at": row.get("created_at"),
+        "license_id": str(lic["id"]) if lic.get("id") else None,
         "license_status": lic.get("status"),
         "valid_until": lic.get("valid_until"),
+        "max_certificados_empresas": lic.get("max_certificados_empresas"),
         "certificate_company_ids": (
             _certificate_company_ids(client, str(row["id"]))
             if row.get("role") == "contador"
@@ -409,12 +411,16 @@ def create_profile(
 
         days = int(payload.get("days") or 30)
         valid_until = None if days <= 0 else (datetime.now(timezone.utc) + timedelta(days=days)).isoformat()
-        client.from_("licenses").update({
+        lic_patch: dict[str, Any] = {
             "status": "ativo",
             "valid_until": valid_until,
             "activated_by": actor["id"],
             "updated_at": _now(),
-        }).eq("user_id", user_id).execute()
+        }
+        max_cert = payload.get("max_certificados_empresas")
+        if actor.get("role") == "admin" and max_cert is not None:
+            lic_patch["max_certificados_empresas"] = int(max_cert)
+        client.from_("licenses").update(lic_patch).eq("user_id", user_id).execute()
 
         lic = maybe_data(
             client.from_("licenses").select("id").eq("user_id", user_id).maybe_single().execute()
@@ -525,18 +531,29 @@ def update_profile(
         else:
             raise HTTPException(status_code=422, detail="Perfil inválido para vínculo de certificados.")
 
+    lic_changes: dict[str, Any] = {}
     if "status" in payload:
         status_value = str(payload.get("status") or "").strip().lower()
         if status_value not in {"ativo", "bloqueado", "expirado", "pendente"}:
-            raise HTTPException(status_code=422, detail="Situação de licença inválida.")
-        changes_lic: dict[str, Any] = {
-            "status": status_value,
-            "updated_at": _now(),
-        }
+            raise HTTPException(status_code=422, detail="Situa??o de licen?a inv?lida.")
+        lic_changes["status"] = status_value
         if status_value == "ativo" and actor.get("role") in {"admin", "gestor"}:
-            changes_lic["activated_by"] = actor["id"]
-        client.from_("licenses").update(changes_lic).eq("user_id", user_id).execute()
-
+            lic_changes["activated_by"] = actor["id"]
+    if "days" in payload and payload.get("days") is not None:
+        days = int(payload.get("days") or 0)
+        lic_changes["valid_until"] = None if days <= 0 else (datetime.now(timezone.utc) + timedelta(days=days)).isoformat()
+    if "valid_until" in payload:
+        lic_changes["valid_until"] = payload.get("valid_until")
+    if "max_certificados_empresas" in payload:
+        if actor.get("role") != "admin":
+            raise HTTPException(status_code=403, detail="Somente o administrador define o limite de certificados.")
+        value = payload.get("max_certificados_empresas")
+        lic_changes["max_certificados_empresas"] = None if value in (None, "") else int(value)
+    if lic_changes:
+        lic = maybe_data(client.from_("licenses").select("id").eq("user_id", user_id).maybe_single().execute())
+        if lic:
+            lic_changes["updated_at"] = _now()
+            client.from_("licenses").update(lic_changes).eq("id", lic["id"]).execute()
     return _profile_out(client, _target_or_404(client, user_id))
 
 

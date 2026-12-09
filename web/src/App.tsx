@@ -4,7 +4,6 @@ import { Navigate, Route, Routes } from 'react-router-dom'
 import { Logo } from '@/components/Logo'
 import { useToast } from '@/design-system'
 import { canAccess } from '@/lib/permissions'
-import { LicensesPage } from '@/features/admin/LicensesPage'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { DeviceBindingPage } from '@/features/auth/DeviceBindingPage'
 import { LicensePendingPage } from '@/features/auth/LicensePendingPage'
@@ -219,10 +218,6 @@ export default function App() {
                   <ProfilesPage />
                 </StaffGate>
               }
-            />
-            <Route
-              path="admin/licencas"
-              element={profile.role === 'admin' ? <LicensesPage /> : <Navigate to="/" replace />}
             />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>

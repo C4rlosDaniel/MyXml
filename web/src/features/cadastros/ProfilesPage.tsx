@@ -2,6 +2,8 @@ import {
   CheckCircle2,
   Copy,
   Edit3,
+  Eye,
+  EyeOff,
   KeyRound,
   Monitor,
   Plus,
@@ -25,6 +27,7 @@ import {
 import { useAuth } from '@/features/auth/AuthProvider'
 import { formatDate } from '@/lib/masks'
 import { ALL_PERMISSION_KEYS, PERMISSION_GROUPS } from '@/lib/permissions'
+import { licenseService } from '@/services/license.service'
 import {
   profilesService,
   type AvailableCertificate,
@@ -48,6 +51,7 @@ const emptyCreate = {
   role: 'contador' as 'gestor' | 'contador',
   days: 30,
   maxContadores: 5,
+  maxCertificados: '',
 }
 
 export function ProfilesPage() {
@@ -73,7 +77,13 @@ export function ProfilesPage() {
   const [codeModal, setCodeModal] = useState<{ code: string; name: string } | null>(null)
 
   const [editing, setEditing] = useState<ManagedProfile | null>(null)
-  const [editForm, setEditForm] = useState({ fullName: '', status: 'ativo' as LicenseStatus, maxContadores: 0 })
+  const [editForm, setEditForm] = useState({
+    fullName: '',
+    status: 'ativo' as LicenseStatus,
+    maxContadores: 0,
+    maxCertificados: '',
+    days: '30',
+  })
   const [editCerts, setEditCerts] = useState<string[]>([])
   const [editPerms, setEditPerms] = useState<string[]>([])
   const [savingEdit, setSavingEdit] = useState(false)
@@ -88,7 +98,17 @@ export function ProfilesPage() {
 
   const [deleteTarget, setDeleteTarget] = useState<ManagedProfile | null>(null)
   const [deleteBusy, setDeleteBusy] = useState(false)
+  const [deleteAdminPassword, setDeleteAdminPassword] = useState('')
+  const [deleteData, setDeleteData] = useState(false)
+  const [showDeleteAdminPassword, setShowDeleteAdminPassword] = useState(false)
   const [codeBusy, setCodeBusy] = useState<string | null>(null)
+
+  const [passwordTarget, setPasswordTarget] = useState<ManagedProfile | null>(null)
+  const [adminPassword, setAdminPassword] = useState('')
+  const [showAdminPassword, setShowAdminPassword] = useState(false)
+  const [revealedPassword, setRevealedPassword] = useState<string | null>(null)
+  const [showRevealed, setShowRevealed] = useState(false)
+  const [passwordBusy, setPasswordBusy] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -142,12 +162,14 @@ export function ProfilesPage() {
       fullName: row.fullName,
       status: (row.licenseStatus as LicenseStatus) ?? 'ativo',
       maxContadores: row.maxContadores ?? 0,
+      maxCertificados: row.maxCertificadosEmpresas == null ? '' : String(row.maxCertificadosEmpresas),
+      days: '',
     })
     setEditCerts(row.certificateCompanyIds)
     setEditPerms(
       row.permissions === null
         ? [...ALL_PERMISSION_KEYS]
-        : ALL_PERMISSION_KEYS.filter((key) => row.permissions?.[key]),
+        : ALL_PERMISSION_KEYS.filter((key) => Boolean(row.permissions?.[key])),
     )
     if (row.role === 'contador' || row.role === 'gestor') void loadCertificates()
   }
@@ -181,6 +203,7 @@ export function ProfilesPage() {
         role: createForm.role,
         days: createForm.days,
         max_contadores: createForm.role === 'gestor' ? createForm.maxContadores : null,
+        max_certificados_empresas: createForm.maxCertificados.trim() === '' ? null : Math.max(0, Number(createForm.maxCertificados)),
         certificate_company_ids: createCerts,
         permissions: createForm.role === 'contador' ? permissionsObject(createPerms) : null,
       })
@@ -202,6 +225,10 @@ export function ProfilesPage() {
       await profilesService.update(editing.id, {
         full_name: editForm.fullName.trim(),
         status: editForm.status,
+        ...(editForm.days !== '' ? { days: Number(editForm.days) } : {}),
+        ...(actorRole === 'admin'
+          ? { max_certificados_empresas: editForm.maxCertificados.trim() === '' ? null : Math.max(0, Number(editForm.maxCertificados)) }
+          : {}),
         ...(editing.role === 'gestor' ? { max_contadores: editForm.maxContadores } : {}),
         ...(editing.role === 'contador'
           ? {
@@ -216,7 +243,7 @@ export function ProfilesPage() {
       setEditing(null)
       await load()
     } catch (err) {
-      showError('Não foi possível salvar', err instanceof Error ? err.message : undefined)
+      showError('N?o foi poss?vel salvar', err instanceof Error ? err.message : undefined)
     } finally {
       setSavingEdit(false)
     }
@@ -293,18 +320,85 @@ export function ProfilesPage() {
     }
   }
 
+  const closeDelete = () => {
+    setDeleteTarget(null)
+    setDeleteAdminPassword('')
+    setDeleteData(false)
+    setShowDeleteAdminPassword(false)
+  }
+
   const submitDelete = async () => {
     if (!deleteTarget) return
+    if (actorRole === 'admin') {
+      if (!deleteAdminPassword) {
+        showError('Informe a senha do administrador.')
+        return
+      }
+      if (!deleteTarget.licenseId) {
+        showError('Licen?a do perfil n?o encontrada.')
+        return
+      }
+      setDeleteBusy(true)
+      try {
+        await licenseService.deleteUser(deleteTarget.licenseId, deleteAdminPassword, profile?.id, deleteData)
+        success('Perfil removido.', deleteData ? 'Usu?rio e dados relacionados removidos.' : 'Usu?rio removido do sistema.')
+        closeDelete()
+        await load()
+      } catch (err) {
+        showError('N?o foi poss?vel remover', err instanceof Error ? err.message : undefined)
+      } finally {
+        setDeleteBusy(false)
+      }
+      return
+    }
     setDeleteBusy(true)
     try {
       await profilesService.remove(deleteTarget.id)
       success('Perfil removido.')
-      setDeleteTarget(null)
+      closeDelete()
       await load()
     } catch (err) {
-      showError('Não foi possível remover', err instanceof Error ? err.message : undefined)
+      showError('N?o foi poss?vel remover', err instanceof Error ? err.message : undefined)
     } finally {
       setDeleteBusy(false)
+    }
+  }
+
+  const openPassword = (row: ManagedProfile) => {
+    setPasswordTarget(row)
+    setAdminPassword('')
+    setShowAdminPassword(false)
+    setRevealedPassword(null)
+    setShowRevealed(false)
+  }
+
+  const closePassword = () => {
+    setPasswordTarget(null)
+    setAdminPassword('')
+    setShowAdminPassword(false)
+    setRevealedPassword(null)
+    setShowRevealed(false)
+  }
+
+  const submitPasswordView = async () => {
+    if (!passwordTarget) return
+    if (!adminPassword) {
+      showError('Informe a senha do administrador.')
+      return
+    }
+    if (!passwordTarget.licenseId) {
+      showError('Licen?a do perfil n?o encontrada.')
+      return
+    }
+    setPasswordBusy(true)
+    try {
+      const senha = await licenseService.getUserPassword(passwordTarget.licenseId, adminPassword, profile?.id)
+      setRevealedPassword(senha)
+      setShowRevealed(true)
+    } catch (err) {
+      showError('N?o foi poss?vel consultar a senha', err instanceof Error ? err.message : undefined)
+    } finally {
+      setPasswordBusy(false)
     }
   }
 
@@ -330,15 +424,26 @@ export function ProfilesPage() {
       },
       {
         key: 'status',
-        header: 'Situação',
+        header: 'Situa??o',
         render: (row) => <StatusBadge status={(row.licenseStatus as LicenseStatus) ?? 'pendente'} />,
+      },
+      {
+        key: 'validade',
+        header: 'Validade',
+        render: (row) =>
+          row.validUntil ? formatDate(row.validUntil) : <span className="text-txt-muted">Indefinida</span>,
+      },
+      {
+        key: 'certLimit',
+        header: 'Limite cert.',
+        render: (row) => <span className="tabular text-sm">{row.maxCertificadosEmpresas ?? '?'}</span>,
       },
       {
         key: 'certs',
         header: 'Certificados',
         render: (row) =>
-          row.role !== 'contador' ? (
-            <span className="text-txt-muted">—</span>
+          row.role === 'admin' ? (
+            <span className="text-txt-muted">?</span>
           ) : row.certificateCompanyIds.length ? (
             <span className="text-sm">{row.certificateCompanyIds.length} vinculado(s)</span>
           ) : (
@@ -347,7 +452,7 @@ export function ProfilesPage() {
       },
       {
         key: 'permissions',
-        header: 'Permissões',
+        header: 'Permiss?es',
         render: (row) =>
           row.role !== 'contador' ? (
             <span className="text-txt-muted">Acesso completo</span>
@@ -362,7 +467,7 @@ export function ProfilesPage() {
       },
       {
         key: 'machines',
-        header: 'Máquinas',
+        header: 'M?quinas',
         render: (row) => (
           <span className="text-sm">
             {row.machines.filter((machine) => machine.status === 'active').length}
@@ -371,11 +476,11 @@ export function ProfilesPage() {
       },
       {
         key: 'actions',
-        header: 'Ações',
+        header: 'A??es',
         render: (row) => {
-          if (row.role === 'admin') return <span className="text-xs text-txt-muted">—</span>
+          if (row.role === 'admin') return <span className="text-txt-muted">?</span>
           return (
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap gap-2">
               <Button size="sm" variant="secondary" onClick={() => openEdit(row)}>
                 <Edit3 className="h-3.5 w-3.5" /> Editar
               </Button>
@@ -397,6 +502,11 @@ export function ProfilesPage() {
               <Button size="sm" variant="secondary" onClick={() => setResetTarget(row)}>
                 <KeyRound className="h-3.5 w-3.5" /> Senha
               </Button>
+              {actorRole === 'admin' && (
+                <Button size="sm" variant="secondary" onClick={() => openPassword(row)}>
+                  <Eye className="h-3.5 w-3.5" /> Ver senha
+                </Button>
+              )}
               <Button
                 size="sm"
                 variant="secondary"
@@ -404,10 +514,10 @@ export function ProfilesPage() {
                 loadingText="Gerando..."
                 onClick={() => void generateCode(row)}
               >
-                <RefreshCw className="h-3.5 w-3.5" /> Novo código
+                <RefreshCw className="h-3.5 w-3.5" /> Novo c?digo
               </Button>
               <Button size="sm" variant="secondary" onClick={() => void openMachines(row)}>
-                <Monitor className="h-3.5 w-3.5" /> Máquinas
+                <Monitor className="h-3.5 w-3.5" /> M?quinas
               </Button>
               <Button size="sm" variant="danger" onClick={() => setDeleteTarget(row)}>
                 <Trash2 className="h-3.5 w-3.5" /> Excluir
@@ -620,6 +730,23 @@ export function ProfilesPage() {
               ))}
             </select>
           </div>
+          {actorRole === 'admin' && (
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-txt-secondary" htmlFor="max-certs-create">
+                Limite de empresas com certificado
+              </label>
+              <input
+                id="max-certs-create"
+                type="number"
+                min="0"
+                max="999"
+                className="field h-10 w-full px-3 text-sm"
+                placeholder="Sem limite"
+                value={createForm.maxCertificados}
+                onChange={(event) => setCreateForm({ ...createForm, maxCertificados: event.target.value })}
+              />
+            </div>
+          )}
           {createForm.role === 'gestor' && actorRole === 'admin' && (
             <Input
               label="Limite de Contadores"
@@ -689,7 +816,7 @@ export function ProfilesPage() {
             />
             <div>
               <label className="mb-1.5 block text-xs font-medium text-txt-secondary" htmlFor="edit-status">
-                Situação da licença
+                Situa??o da licen?a
               </label>
               <select
                 id="edit-status"
@@ -705,6 +832,41 @@ export function ProfilesPage() {
                 <option value="expirado">Expirado</option>
               </select>
             </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-txt-secondary" htmlFor="edit-prazo">
+                Prazo (a partir de agora)
+              </label>
+              <select
+                id="edit-prazo"
+                className="field h-10 w-full px-3 text-sm"
+                value={editForm.days}
+                onChange={(event) => setEditForm({ ...editForm, days: event.target.value })}
+              >
+                <option value="">N?o alterar</option>
+                {DURATIONS.map((option) => (
+                  <option key={option.value} value={String(option.value)}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {actorRole === 'admin' && (
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-txt-secondary" htmlFor="max-certs-edit">
+                  Limite de empresas com certificado
+                </label>
+                <input
+                  id="max-certs-edit"
+                  type="number"
+                  min="0"
+                  max="999"
+                  className="field h-10 w-full px-3 text-sm"
+                  placeholder="Sem limite"
+                  value={editForm.maxCertificados}
+                  onChange={(event) => setEditForm({ ...editForm, maxCertificados: event.target.value })}
+                />
+              </div>
+            )}
             {editing.role === 'gestor' && profile?.role === 'admin' && (
               <Input
                 label="Limite de Contadores"
@@ -847,16 +1009,16 @@ export function ProfilesPage() {
         />
       </Modal>
 
-      {/* Excluir */}
+            {/* Excluir */}
       <Modal
         open={deleteTarget !== null}
-        onOpenChange={(open) => !open && setDeleteTarget(null)}
+        onOpenChange={(open) => !open && closeDelete()}
         title="Excluir perfil"
-        description={`Excluir ${deleteTarget?.fullName ?? 'o perfil'}? Esta ação não pode ser desfeita.`}
+        description={`Excluir ${deleteTarget?.fullName ?? 'o perfil'}? Esta a??o n?o pode ser desfeita.`}
         size="sm"
         footer={
           <>
-            <Button variant="secondary" onClick={() => setDeleteTarget(null)}>
+            <Button variant="secondary" onClick={closeDelete}>
               Cancelar
             </Button>
             <Button variant="danger" loading={deleteBusy} loadingText="Excluindo..." onClick={submitDelete}>
@@ -865,10 +1027,103 @@ export function ProfilesPage() {
           </>
         }
       >
-        <p className="text-sm text-txt-secondary">
-          A licença, os vínculos de certificados, os códigos e as máquinas deste perfil serão
-          removidos.
-        </p>
+        <div className="space-y-4">
+          <div className="rounded-sm border border-danger-border bg-danger-soft p-3 text-sm text-danger-fg">
+            O acesso, a licen?a e os v?nculos deste usu?rio ser?o removidos.
+          </div>
+          {actorRole === 'admin' && (
+            <>
+              <Input
+                label="Senha do administrador"
+                type={showDeleteAdminPassword ? 'text' : 'password'}
+                value={deleteAdminPassword}
+                onChange={(event) => setDeleteAdminPassword(event.target.value)}
+              />
+              <button
+                type="button"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-primary-fg hover:underline"
+                onClick={() => setShowDeleteAdminPassword((current) => !current)}
+              >
+                {showDeleteAdminPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                {showDeleteAdminPassword ? 'Ocultar senha do administrador' : 'Mostrar senha do administrador'}
+              </button>
+              <label className="flex items-start gap-2 rounded-sm border border-line bg-subtle p-3 text-sm text-txt-secondary">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={deleteData}
+                  onChange={(e) => setDeleteData(e.target.checked)}
+                />
+                <span>
+                  <span className="font-medium text-txt-primary">Apagar tamb?m todos os dados relacionados</span>
+                  <span className="mt-1 block text-xs text-txt-muted">
+                    Remove empresas em que este usu?rio ? o ?nico membro, incluindo documentos/XMLs, certificados, etiquetas, SPED e arquivos no storage. Empresas compartilhadas com outros usu?rios n?o s?o apagadas.
+                  </span>
+                </span>
+              </label>
+            </>
+          )}
+        </div>
+      </Modal>
+
+{/* Ver senha (admin) */}
+      <Modal
+        open={passwordTarget !== null}
+        onOpenChange={(open) => !open && closePassword()}
+        title="Visualizar senha do usu?rio"
+        description={`Confirme sua senha de administrador para ver a senha de ${passwordTarget?.fullName ?? 'o usu?rio'}.`}
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={closePassword}>
+              {revealedPassword !== null ? 'Fechar' : 'Cancelar'}
+            </Button>
+            {revealedPassword === null && (
+              <Button loading={passwordBusy} loadingText="Confirmando..." onClick={submitPasswordView}>
+                Mostrar senha
+              </Button>
+            )}
+          </>
+        }
+      >
+        {revealedPassword === null ? (
+          <div className="space-y-4">
+            <Input
+              label="Senha do administrador"
+              type={showAdminPassword ? 'text' : 'password'}
+              value={adminPassword}
+              onChange={(event) => setAdminPassword(event.target.value)}
+            />
+            <button
+              type="button"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-primary-fg hover:underline"
+              onClick={() => setShowAdminPassword((current) => !current)}
+            >
+              {showAdminPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              {showAdminPassword ? 'Ocultar senha do administrador' : 'Mostrar senha do administrador'}
+            </button>
+          </div>
+        ) : (
+          <div className="rounded-sm border border-line bg-subtle p-4">
+            <p className="text-xs font-medium text-txt-secondary">Senha de {passwordTarget?.fullName}</p>
+            <div className="mt-2 flex items-center gap-2">
+              <code className="min-w-0 flex-1 truncate rounded-sm border border-line bg-surface px-3 py-2 text-sm text-txt-primary">
+                {showRevealed ? revealedPassword : '??????????'}
+              </code>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={showRevealed ? 'Ocultar senha' : 'Mostrar senha'}
+                onClick={() => setShowRevealed((current) => !current)}
+              >
+                {showRevealed ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </Button>
+            </div>
+            <p className="mt-3 text-[11px] text-txt-muted">
+              A senha fica registrada de forma criptografada no servidor e s? ? exibida a administradores.
+            </p>
+          </div>
+        )}
       </Modal>
     </div>
   )

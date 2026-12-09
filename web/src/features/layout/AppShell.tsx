@@ -17,7 +17,6 @@ import {
   Receipt,
   Search,
   Settings,
-  ShieldCheck,
   Sun,
   UserCircle2,
   Users,
@@ -167,9 +166,6 @@ export function AppShell() {
             icon: Settings,
             permission: 'configuracoes',
           },
-          ...(profile?.role === 'admin'
-            ? [{ to: '/admin/licencas', label: 'Licenças', icon: ShieldCheck }]
-            : []),
         ],
       },
     ],

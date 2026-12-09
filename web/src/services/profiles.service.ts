@@ -22,8 +22,10 @@ export interface ManagedProfile {
   permissions: Record<string, boolean> | null
   deviceBindingRequired: boolean
   createdAt: string | null
+  licenseId: string | null
   licenseStatus: string | null
   validUntil: string | null
+  maxCertificadosEmpresas: number | null
   certificateCompanyIds: string[]
   machines: ProfileMachine[]
 }
@@ -50,6 +52,7 @@ export interface CreateProfilePayload {
   role: 'gestor' | 'contador'
   days: number
   max_contadores?: number | null
+  max_certificados_empresas?: number | null
   certificate_company_ids?: string[]
   permissions?: Record<string, boolean> | null
 }
@@ -71,8 +74,13 @@ function mapProfile(row: Record<string, unknown>): ManagedProfile {
         : null,
     deviceBindingRequired: Boolean(row.device_binding_required),
     createdAt: row.created_at ? String(row.created_at) : null,
+    licenseId: row.license_id ? String(row.license_id) : null,
     licenseStatus: row.license_status ? String(row.license_status) : null,
     validUntil: row.valid_until ? String(row.valid_until) : null,
+    maxCertificadosEmpresas:
+      row.max_certificados_empresas === null || row.max_certificados_empresas === undefined
+        ? null
+        : Number(row.max_certificados_empresas),
     certificateCompanyIds: Array.isArray(row.certificate_company_ids)
       ? (row.certificate_company_ids as unknown[]).map(String)
       : [],
@@ -132,6 +140,9 @@ export const profilesService = {
       full_name?: string
       status?: string
       max_contadores?: number | null
+      max_certificados_empresas?: number | null
+      valid_until?: string | null
+      days?: number
       certificate_company_ids?: string[]
       permissions?: Record<string, boolean> | null
     },

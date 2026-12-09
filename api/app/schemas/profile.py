@@ -13,6 +13,7 @@ class ProfileCreateIn(BaseModel):
     role: Literal["gestor", "contador"]
     days: int = Field(default=30, ge=0, le=3650)
     max_contadores: int | None = Field(default=None, ge=0, le=999)
+    max_certificados_empresas: int | None = Field(default=None, ge=0, le=999)
     certificate_company_ids: list[str] = Field(default_factory=list)
     permissions: dict[str, bool] | None = None
 
@@ -29,6 +30,9 @@ class ProfileUpdateIn(BaseModel):
     full_name: str | None = Field(default=None, min_length=2, max_length=120)
     status: Literal["pendente", "ativo", "bloqueado", "expirado"] | None = None
     max_contadores: int | None = Field(default=None, ge=0, le=999)
+    max_certificados_empresas: int | None = Field(default=None, ge=0, le=999)
+    valid_until: datetime | None = None
+    days: int | None = Field(default=None, ge=0, le=3650)
     certificate_company_ids: list[str] | None = None
     permissions: dict[str, bool] | None = None
 
@@ -64,8 +68,10 @@ class ProfileOut(BaseModel):
     permissions: dict[str, bool] | None = None
     device_binding_required: bool = False
     created_at: datetime | None = None
+    license_id: str | None = None
     license_status: str | None = None
     valid_until: datetime | None = None
+    max_certificados_empresas: int | None = None
     certificate_company_ids: list[str] = Field(default_factory=list)
     machines: list[MachineOut] = Field(default_factory=list)
 

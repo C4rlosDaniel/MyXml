@@ -110,11 +110,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const status = await deviceService.bindWithCode(code)
       setDevice(status)
       setDeviceError(null)
-      // Depois do código, oferece a passkey antes de liberar o app. Assim o
-      // usuário pode apagar cookies depois sem precisar de um novo código.
-      if (status.webauthn_available && !status.has_passkey) {
-        setPendingPasskeySetup(true)
-      }
+      // Por ora: ao validar o código, o dispositivo fica autenticado e o
+      // código é inutilizado. Sem etapa de reconhecimento/passkey.
+      setPendingPasskeySetup(false)
     },
     [],
   )
