@@ -214,8 +214,6 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   const [throttle, setThrottle] = useState<NfeThrottleState | null>(null)
   const selecao = useSelecaoDocumentos()
   const [exportingReport, setExportingReport] = useState<null | 'selecionadas' | 'todas'>(null)
-  // Compatibilidade: sele??o por linha para Etiquetas (comportamento anterior).
-  const [selected, setSelected] = useState<Record<string, boolean>>({})
   const [detailItem, setDetailItem] = useState<DocumentItem | null>(null)
   const [danfeViewer, setDanfeViewer] = useState<{ documentType: DanfeTipo; documentKey: string } | null>(null)
 
@@ -335,14 +333,8 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
 
   useEffect(() => {
     selecao.limpar()
-    setSelected({})
     setTagOverlay({})
   }, [selectedCompanyId, types.join(','), filtersKey, activeAba, q, qField, dateField, issueFrom, issueTo, sort])
-
-  // Etiquetas (comportamento anterior): sele??o por p?gina n?o persiste ao trocar de p?gina.
-  useEffect(() => {
-    setSelected({})
-  }, [page])
 
   useEffect(() => {
     if (!selectedCompanyId) return
@@ -484,13 +476,13 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   const someSelected = selectionCount > 0 && !allSelected
 
   useEffect(() => {
-    const docsParaTags = items.filter((i) => selected[keyOf(i)])
-    if (!selectedCompanyId || docsParaTags.length === 0) {
+    if (!selectedCompanyId || selectedItems.length === 0) {
       setSelectionTagCounts(null)
       return
     }
+    // Contagem de tags usa apenas notas selecionadas na p?gina carregada.
     let alive = true
-    tagsService.selectionState(selectedCompanyId, docsParaTags.map(refOf))
+    tagsService.selectionState(selectedCompanyId, selectedItems.map(refOf))
       .then((res) => {
         if (!alive) return
         setSelectionTagCounts(Object.fromEntries(res.tags.map((t) => [t.tagId, t.count])))
@@ -498,7 +490,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
       .catch(() => { if (alive) setSelectionTagCounts(null) })
     return () => { alive = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedCompanyId, selectionVersion, Object.keys(selected).filter((k) => selected[k]).sort().join('|')])
+  }, [selectedCompanyId, selectionVersion, selectionKey])
 
   async function copy(text: string, label: string) {
     try {
@@ -959,24 +951,12 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
             type="checkbox"
             checked={allSelected}
             ref={(el) => { if (el) el.indeterminate = someSelected }}
-            onChange={() => {
-              const nextAll = !(total > 0 && selecao.selectedCount(total) >= total)
-              selecao.toggleAll(total)
-              // Mant?m sele??o de etiquetas (legado) apenas no escopo da p?gina atual.
-              setSelected(() => {
-                const next: Record<string, boolean> = {}
-                for (const it of items) next[keyOf(it)] = nextAll
-                return next
-              })
-            }}
+            onChange={() => selecao.toggleAll(total)}
           />
         ),
         render: (r) => (
           <input aria-label={`Selecionar ${r.numero || r.chave}`} type="checkbox" checked={selecao.isSelected(keyOf(r))}
-            onChange={(e) => {
-              selecao.toggleOne(keyOf(r), e.target.checked)
-              setSelected((s) => ({ ...s, [keyOf(r)]: e.target.checked }))
-            }} />
+            onChange={(e) => selecao.toggleOne(keyOf(r), e.target.checked)} />
         ),
       },
       {
@@ -1382,21 +1362,21 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
               onOpenChange={setTagMenuOpen}
               tags={tags}
               loading={tagsLoading}
-              docs={items.filter((i) => selected[keyOf(i)])}
-              selectionCount={items.filter((i) => selected[keyOf(i)]).length}
+              docs={selectedItems}
+              selectionCount={pageSelectionCount}
               tagCounts={selectionTagCounts ?? undefined}
               canManage={canManage}
               applying={aplicarTags.isPending}
               error={aplicarTags.isError ? (aplicarTags.error as Error).message : null}
               job={job}
               onApply={(changes) => aplicarChanges(changes, {
-                refs: items.filter((i) => selected[keyOf(i)]).map(refOf),
-                total: items.filter((i) => selected[keyOf(i)]).length,
+                refs: selectedItems.map(refOf),
+                total: pageSelectionCount,
                 title: 'Etiquetas atualizadas',
               })}
               onManage={() => setTagManagerOpen(true)}
               onCreate={abrirNovaEtiqueta}
-              onClearSelection={() => setSelected({})}
+              onClearSelection={() => selecao.limpar()}
             />
           </div>
 
