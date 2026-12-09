@@ -47,7 +47,7 @@ export function FechamentoMesPage() {
   const { selectedCompanyId } = useCompany()
   const now = new Date()
   const [ano, setAno] = useState(now.getFullYear())
-  const [mes, setMes] = useState(now.getMonth() + 1)
+  const [mes, setMes] = useState<number | null>(null)
   const [empresas, setEmpresas] = useState<FechamentoEmpresa[]>([])
   const [loadingEmpresas, setLoadingEmpresas] = useState(true)
   const [buscaEmpresa, setBuscaEmpresa] = useState('')
@@ -108,6 +108,7 @@ export function FechamentoMesPage() {
 
   const foraRetencao = useMemo(() => {
     // regra: 100 dias. Calcula localmente apenas para UX; backend é a fonte final.
+    if (!mes) return false
     const fimMes = new Date(ano, mes, 1) // 1º dia do mês seguinte local
     const corte = new Date()
     corte.setDate(corte.getDate() - 100)
@@ -122,7 +123,8 @@ export function FechamentoMesPage() {
     return m > now.getMonth() + 1
   }
 
-  const podeBaixar = empresasSelecionadas.length > 0 && tiposPayload.length > 0 && !baixando
+  const periodoSelecionado = mes !== null
+  const podeBaixar = periodoSelecionado && empresasSelecionadas.length > 0 && tiposPayload.length > 0 && !baixando
 
   function toggleEmpresa(id: string, apta: boolean) {
     if (!apta) return
@@ -155,7 +157,7 @@ export function FechamentoMesPage() {
 
   async function handleBaixar() {
     setErro(null)
-    if (!podeBaixar) return
+    if (!podeBaixar || !mes) return
     if (!confirmando) {
       setBaixando(true)
       try {
@@ -225,7 +227,12 @@ export function FechamentoMesPage() {
             <ChevronLeft className="h-4 w-4" />
           </button>
           <div className="min-w-[96px] text-center text-2xl font-semibold tracking-tight text-txt-primary">{ano}</div>
-          <button type="button" className="rounded-sm border border-line bg-surface p-2 text-txt-secondary hover:bg-hover disabled:opacity-40" onClick={() => setAno((a) => a + 1)} disabled={ano >= now.getFullYear()} aria-label="Próximo ano">
+          <button type="button" className="rounded-sm border border-line bg-surface p-2 text-txt-secondary hover:bg-hover disabled:opacity-40" onClick={() => setAno((a) => {
+            const na = a + 1
+            if (na === now.getFullYear() && mes && mes > now.getMonth() + 1) setMes(null)
+            if (na > now.getFullYear()) setMes(null)
+            return na
+          })} disabled={ano >= now.getFullYear()} aria-label="Próximo ano">
             <ChevronRight className="h-4 w-4" />
           </button>
         </div>
@@ -254,7 +261,13 @@ export function FechamentoMesPage() {
         </div>
       </Card>
 
-      <Card className="mb-4 p-5">
+      {!periodoSelecionado && (
+        <div className="mb-4 rounded-md border border-line bg-bg-subtle px-4 py-3 text-sm text-txt-secondary">
+          Selecione o <span className="font-medium text-txt-primary">ano</span> e o <span className="font-medium text-txt-primary">mês</span> para continuar.
+        </div>
+      )}
+
+      <Card className={`mb-4 p-5 ${!periodoSelecionado ? 'opacity-60 pointer-events-none' : ''}`}>
         <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <h2 className="text-base font-semibold text-txt-primary">Selecione a empresa</h2>
           <div className="w-full sm:w-72">
@@ -314,7 +327,7 @@ export function FechamentoMesPage() {
         </div>
       </Card>
 
-      <Card className="mb-4 p-5">
+      <Card className={`mb-4 p-5 ${!periodoSelecionado ? 'opacity-60 pointer-events-none' : ''}`}>
         <h2 className="mb-4 text-base font-semibold text-txt-primary">Escolha quais documentos fiscais</h2>
         <div className="grid gap-4 md:grid-cols-3">
           {GRUPOS.map((grupo) => {
@@ -352,7 +365,7 @@ export function FechamentoMesPage() {
         </div>
       </Card>
 
-      <Card className="p-5">
+      <Card className={`p-5 ${!periodoSelecionado ? 'opacity-60 pointer-events-none' : ''}`}>
         <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
           <div className="flex-1">
             <h2 className="text-base font-semibold text-txt-primary">Fazer o download</h2>

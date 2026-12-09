@@ -199,7 +199,7 @@ export function SettingsPage() {
           <Settings2 className="h-4 w-4" />
         </span>
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-txt-primary">Configuracoes</h1>
+          <h1 className="text-2xl font-semibold tracking-tight text-txt-primary">Configurações</h1>
           <p className="mt-1 text-sm text-txt-secondary">Certificado e preferencias da sua conta.</p>
         </div>
       </header>
@@ -263,7 +263,7 @@ export function SettingsPage() {
         <Card className="p-5">
           <h2 className="text-sm font-semibold text-txt-primary">Busca automatica</h2>
           <p className="mt-1 text-xs text-txt-secondary">
-            Ative para buscar documentos automaticamente de 12 em 12 horas. Escolha quais certificados do seu perfil terao a busca automatica geral. Os certificados sao os cadastrados em Cadastros &gt; Empresas. A busca automatica fica vinculada ao seu perfil, independente da empresa que voce esta visualizando.
+            Ative para buscar documentos automaticamente de 12 em 12 horas. Escolha quais certificados do seu perfil terão a busca automática. Os certificados são os cadastrados em Cadastros &gt; Empresas. A busca automática fica vinculada ao seu perfil, independentemente da empresa que você está visualizando.
           </p>
           <div className="mt-4 space-y-3">
             <label className="flex items-center justify-between gap-3 text-sm">

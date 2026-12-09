@@ -114,16 +114,14 @@ export function AppShell() {
               { to: '/nfse', label: 'NFS-e', icon: Receipt },
             ],
           },
-          {
-            to: '/acerto-de-contas/fechamento-de-mes',
-            label: 'Acerto de contas',
-            icon: FileText,
-            children: [
-              { to: '/acerto-de-contas/fechamento-de-mes', label: 'Fechamento de mês', icon: FileText, end: true },
-            ],
-          },
           { to: '/sped', label: 'SPED Fiscal', icon: FileSpreadsheet, disabled: true, badge: 'Em breve' },
           { to: '/historico', label: 'Histórico de Ações', icon: History },
+        ],
+      },
+      {
+        label: 'Acerto de contas',
+        items: [
+          { to: '/acerto-de-contas/fechamento-de-mes', label: 'Fechamento de mês', icon: FileText },
         ],
       },
       {
