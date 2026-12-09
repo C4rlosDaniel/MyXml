@@ -298,7 +298,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
       .catch((e: unknown) => {
         if (!alive) return
         setFacets(null)
-        setFacetsError(e instanceof Error ? e.message : 'Não foi possível carregar as opções.')
+      setFacetsError(e instanceof Error ? e.message : 'Não foi possível carregar as opções.')
       })
       .finally(() => { if (alive) setFacetsLoading(false) })
     return () => { alive = false }
@@ -585,10 +585,10 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
     setExportingReport(escopoColunas)
     try {
       await documentsService.exportReport(payload)
-      toast.success('Relat?rio gerado', `${selectionCount} nota(s) exportada(s).`)
+      toast.success('Relatório gerado', `${selectionCount} nota(s) exportada(s).`)
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : 'N?o foi poss?vel gerar o relat?rio.'
-      toast.error('Falha ao gerar relat?rio', `${msg} A primeira gera??o pode demorar (servidor iniciando).`)
+      const msg = e instanceof Error ? e.message : 'Não foi possível gerar o relatório.'
+      toast.error('Falha ao gerar relatório', msg)
     } finally {
       setExportingReport(null)
     }
@@ -665,7 +665,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
       setTagOverlay(anterior)
       toast.toast({
         kind: 'error',
-        title: 'Não foi possível alterar as etiquetas',
+      title: 'Não foi possível alterar as etiquetas',
         description: e instanceof Error ? e.message : 'Tente novamente.',
         actions: [{ label: 'Tentar novamente', onClick: () => void aplicarChanges(changes, options) }],
       })
@@ -1388,8 +1388,8 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
 
             <DropdownMenu.Root>
               <DropdownMenu.Trigger asChild>
-                <Button variant="secondary" disabled={!!exportingReport} aria-label="Relat?rios">
-                  {exportingReport ? 'Gerando relat?rio...' : 'Relat?rios'} <ChevronDown className="ml-1 h-4 w-4" />
+                <Button variant="secondary" disabled={!!exportingReport} aria-label="Relatórios">
+                  {exportingReport ? 'Gerando relatório...' : 'Relatórios'} <ChevronDown className="ml-1 h-4 w-4" />
                 </Button>
               </DropdownMenu.Trigger>
               <DropdownMenu.Portal>
@@ -1402,9 +1402,6 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
                     className="cursor-pointer rounded-sm px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-hover">
                     Exportar todas as colunas
                   </DropdownMenu.Item>
-                  <div className="px-2 pt-2 text-[11px] text-[var(--ink-muted)]">
-                    A primeira gera??o pode demorar (servidor iniciando).
-                  </div>
                 </DropdownMenu.Content>
               </DropdownMenu.Portal>
             </DropdownMenu.Root>

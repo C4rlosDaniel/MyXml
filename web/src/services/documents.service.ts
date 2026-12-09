@@ -271,12 +271,12 @@ export const documentsService = {
         body: JSON.stringify(payload),
       })
     } catch {
-      throw new Error('N?o foi poss?vel conectar ao servidor. Verifique sua conex?o e tente novamente.')
+      throw new Error('Não foi possível conectar ao servidor. Verifique sua conexão e tente novamente.')
     }
     if (!resp.ok) {
       const body = await resp.json().catch(() => null)
       const detail = body && (body.detail || body.message)
-      throw new Error(typeof detail === 'string' && detail ? detail : 'N?o foi poss?vel gerar o relat?rio. Tente novamente.')
+      throw new Error(typeof detail === 'string' && detail ? detail : 'Não foi possível gerar o relatório. Tente novamente.')
     }
     const blob = await resp.blob()
     const cd = resp.headers.get('Content-Disposition') ?? ''
