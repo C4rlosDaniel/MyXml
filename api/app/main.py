@@ -32,6 +32,8 @@ from app.routers import (
     tags,
 )
 from app.routers import sync
+from app.routers import fechamento
+from app.routers import retention
 from app.sped import router as sped_router
 
 logging.basicConfig(
@@ -91,6 +93,8 @@ app.include_router(tags.router)
 app.include_router(jobs.router)
 app.include_router(sync.router)
 app.include_router(documents.router)
+app.include_router(fechamento.router)
+app.include_router(retention.router)
 app.include_router(sped_router.router)
 
 

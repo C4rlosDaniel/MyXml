@@ -1,0 +1,68 @@
+﻿export interface FechamentoEmpresa {
+  id: string
+  cnpj: string
+  razao_social: string
+  nome_exibicao: string
+  busca_automatica_ativa: boolean
+  ultima_sincronizacao: string | null
+}
+
+export interface FechamentoTipo {
+  tipo: 'nfe' | 'nfse' | 'nfce'
+  categoria: 'recebidas' | 'emitidas' | 'transportadas'
+}
+
+export interface FechamentoGrupoResumo {
+  tipo: string
+  tipo_label: string
+  categoria: string
+  categoria_label: string
+  total: number
+  com_arquivos: number
+  somente_metadados: number
+}
+
+export interface FechamentoEmpresaResumo {
+  company_id: string
+  empresa: string
+  cnpj: string
+  grupos: FechamentoGrupoResumo[]
+  total: number
+  com_arquivos: number
+  somente_metadados: number
+}
+
+export interface FechamentoResumo {
+  ano: number
+  mes: number
+  fora_retencao: boolean
+  incluir_pdf: boolean
+  empresas: FechamentoEmpresaResumo[]
+  total: number
+  total_com_arquivos: number
+  total_somente_metadados: number
+  aviso_retencao: string | null
+}
+
+import { apiDownload, apiRequest } from './api.client'
+
+export const fechamentoService = {
+  async listarEmpresas(): Promise<FechamentoEmpresa[]> {
+    const res = await apiRequest<{ items: FechamentoEmpresa[] }>('/fechamento/empresas')
+    return res.items ?? []
+  },
+
+  async resumo(payload: { ano: number; mes: number; empresas: string[]; tipos: FechamentoTipo[]; incluir_pdf: boolean }): Promise<FechamentoResumo> {
+    return apiRequest<FechamentoResumo>('/fechamento/resumo', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+  },
+
+  async download(payload: { ano: number; mes: number; empresas: string[]; tipos: FechamentoTipo[]; incluir_pdf: boolean }, filename: string): Promise<void> {
+    await apiDownload('/fechamento/download', filename, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+  },
+}

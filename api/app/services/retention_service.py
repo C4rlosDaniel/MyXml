@@ -1,0 +1,132 @@
+from __future__ import annotations
+
+import logging
+import os
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from app.config import settings
+from app.services.supabase_client import get_supabase_admin
+
+log = logging.getLogger("myxml.retention")
+
+# Retenção de ARQUIVOS (XML). Metadados permanecem no banco.
+RETENCAO_ARQUIVOS_DIAS = int(os.getenv("RETENCAO_ARQUIVOS_DIAS", os.getenv("FECHAMENTO_RETENCAO_DIAS", "100")))
+LOTE = int(os.getenv("RETENCAO_LOTE", "200"))
+
+# (tabela, coluna_data)
+FONTES: list[tuple[str, str]] = [
+    ("notes", "emitida_em"),
+    ("nfe_notes", "created_at"),
+    ("nfe_emitidas_notes", "created_at"),
+    ("nfse_notes", "created_at"),
+]
+
+
+def _corte() -> datetime:
+    return datetime.now(timezone.utc) - timedelta(days=RETENCAO_ARQUIVOS_DIAS)
+
+
+def _remover_storage(client, bucket: str, path: str, *, apply: bool) -> bool:
+    if not apply:
+        return True
+    try:
+        client.storage.from_(bucket).remove([path])
+        return True
+    except Exception:
+        log.exception("retencao: falha ao remover storage path=%s", path)
+        return False
+
+
+def _limpar_linha(client, tabela: str, row: dict[str, Any], *, bucket: str, apply: bool) -> dict[str, Any]:
+    path = str(row.get("storage_path") or "").strip()
+    if not path:
+        return {"id": row.get("id"), "path": None, "status": "skip"}
+    ok = _remover_storage(client, bucket, path, apply=apply)
+    if not ok:
+        return {"id": row.get("id"), "path": path, "status": "erro_storage"}
+    if apply:
+        client.from_(tabela).update({"storage_path": None}).eq("id", row.get("id")).execute()
+    return {"id": row.get("id"), "path": path, "status": "removido" if apply else "candidato"}
+
+
+def executar_limpeza(*, apply: bool = False, limite: int | None = None) -> dict[str, Any]:
+    """Remove XMLs antigos do Storage e limpa storage_path (metadados preservados).
+
+    - apply=False (default): dry-run, não apaga nada.
+    - apply=True: apaga XML do Storage e seta storage_path=NULL.
+    Nunca apaga linhas/metadados das tabelas.
+    """
+    client = get_supabase_admin()
+    bucket = settings.storage_bucket
+    corte = _corte()
+    resumo: dict[str, Any] = {
+        "apply": apply,
+        "retencao_dias": RETENCAO_ARQUIVOS_DIAS,
+        "corte_utc": corte.isoformat(),
+        "bucket": bucket,
+        "tabelas": {},
+        "total_candidatos": 0,
+        "total_removidos": 0,
+        "total_erros": 0,
+    }
+
+    restante = limite
+    for tabela, coluna_data in FONTES:
+        candidatos = 0
+        removidos = 0
+        erros = 0
+        amostras: list[dict[str, Any]] = []
+        offset = 0
+        while True:
+            tam = LOTE
+            if restante is not None:
+                if restante <= 0:
+                    break
+                tam = min(tam, restante)
+            q = (
+                client.from_(tabela)
+                .select(f"id,{coluna_data},storage_path")
+                .lt(coluna_data, corte.isoformat())
+                .order(coluna_data, desc=False)
+                .range(offset, offset + tam - 1)
+            )
+            q = q.not_.is_("storage_path", "null")
+            rows = q.execute().data or []
+            if not rows:
+                break
+            for row in rows:
+                r = _limpar_linha(client, tabela, row, bucket=bucket, apply=apply)
+                if r["status"] in {"removido", "candidato"}:
+                    candidatos += 1
+                    if r["status"] == "removido":
+                        removidos += 1
+                elif r["status"] == "erro_storage":
+                    erros += 1
+                if len(amostras) < 10:
+                    amostras.append(r)
+            if restante is not None:
+                restante -= len(rows)
+            if len(rows) < tam:
+                break
+            offset += len(rows)
+
+        resumo["tabelas"][tabela] = {
+            "candidatos": candidatos,
+            "removidos": removidos,
+            "erros": erros,
+            "amostras": amostras,
+        }
+        resumo["total_candidatos"] += candidatos
+        resumo["total_removidos"] += removidos
+        resumo["total_erros"] += erros
+
+    log.info(
+        "retencao_xml apply=%s candidatos=%s removidos=%s erros=%s corte=%s",
+        apply,
+        resumo["total_candidatos"],
+        resumo["total_removidos"],
+        resumo["total_erros"],
+        resumo["corte_utc"],
+    )
+    return resumo
