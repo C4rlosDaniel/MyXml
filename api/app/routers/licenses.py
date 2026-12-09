@@ -185,10 +185,10 @@ async def apagar_usuario(
     payload: AdminConfirmIn,
     admin: dict = Depends(admin_required),
 ) -> dict:
-    """Apaga o usu?rio do Auth e sua licen?a, exigindo a senha do admin.
-    Se delete_data=true, remove tamb?m empresas sem outros membros e seus arquivos."""
+    """Apaga o usuário do Auth e sua licença, exigindo a senha do admin.
+    Se delete_data=true, remove também empresas sem outros membros e seus arquivos."""
     if settings.mock_mode:
-        raise HTTPException(status_code=501, detail="Configure o Supabase para apagar usu?rios.")
+        raise HTTPException(status_code=501, detail="Configure o Supabase para apagar usuários.")
     admin_password.verify(admin, payload.admin_password)
 
     client = get_supabase_admin()
@@ -196,14 +196,14 @@ async def apagar_usuario(
         client.from_("licenses").select("user_id").eq("id", license_id).maybe_single().execute()
     )
     if not row:
-        raise HTTPException(status_code=404, detail="Licen?a n?o encontrada.")
+        raise HTTPException(status_code=404, detail="Licença não encontrada.")
 
     user_id = str(row["user_id"])
     if user_id == str(admin["id"]):
-        raise HTTPException(status_code=400, detail="Voc? n?o pode apagar o pr?prio usu?rio.")
+        raise HTTPException(status_code=400, detail="Você não pode apagar o próprio usuário.")
 
     if payload.delete_data:
-        # Empresas onde este usu?rio ? o ?nico membro.
+        # Empresas onde este usuário é o único membro.
         memberships = (client.from_("company_members").select("company_id").eq("user_id", user_id).execute().data or [])
         for m in memberships:
             company_id = str(m.get("company_id") or "")
@@ -232,19 +232,19 @@ async def apagar_usuario(
                 client.from_("companies").delete().eq("id", company_id).execute()
             except Exception as exc:  # noqa: BLE001
                 logger.warning("falha ao remover empresa %s do usuario %s: %s", company_id, user_id, exc)
-        # evita bloqueio de FK se o usu?rio atualizou system_settings
+        # evita bloqueio de FK se o usuário atualizou system_settings
         try:
             client.from_("system_settings").update({"updated_by": None}).eq("updated_by", user_id).execute()
         except Exception:
             pass
 
     client.auth.admin.delete_user(user_id)
-    # O cascade do FK remove profiles/licen?as. A limpeza abaixo ? best-effort:
-    # se algo falhar aqui, o usu?rio J? foi removido e n?o devemos devolver erro.
+    # O cascade do FK remove profiles/licenças. A limpeza abaixo é best-effort:
+    # se algo falhar aqui, o usuário JÁ foi removido e não devemos devolver erro.
     try:
         password_vault.delete(license_id)
         client.from_("licenses").delete().eq("id", license_id).execute()
     except Exception as exc:  # noqa: BLE001 - limpeza auxiliar
-        logger.warning("falha na limpeza ap?s excluir o usu?rio %s: %s", user_id, exc)
-    msg = "Usu?rio e dados relacionados removidos do sistema." if payload.delete_data else "Usu?rio removido do sistema."
+        logger.warning("falha na limpeza após excluir o usuário %s: %s", user_id, exc)
+    msg = "Usuário e dados relacionados removidos do sistema." if payload.delete_data else "Usuário removido do sistema."
     return {"message": msg}

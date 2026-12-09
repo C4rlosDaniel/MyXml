@@ -360,7 +360,7 @@ export function DashboardPage() {
         <StatCard
           label="Certificado A1"
           value={certInfo?.cadastrado ? (certVencido ? 'Vencido' : 'Ativo') : 'Não cadastrado'}
-          hint={dias !== null ? `Vence em ${dias} dia(s)` : certInfo?.cadastrado ? 'Validade n?o informada' : 'Cadastre em Cadastros'}
+          hint={dias !== null ? `Vence em ${dias} dia(s)` : certInfo?.cadastrado ? 'Validade não informada' : 'Cadastre em Cadastros'}
           icon={ShieldCheck}
           tone={!certInfo?.cadastrado || certVencido ? 'warning' : certProximo ? 'warning' : 'success'}
           state={certificateState}
@@ -376,7 +376,7 @@ export function DashboardPage() {
             <p className="mt-1 text-xs">
               {certVencido
                 ? 'O certificado esta vencido. Atualize o certificado em Cadastros > Empresas para continuar consultando.'
-                : 'O certificado vence em breve. Atualize o certificado em Cadastros > Empresas para n?o perder as consultas.'}
+                : 'O certificado vence em breve. Atualize o certificado em Cadastros > Empresas para não perder as consultas.'}
             </p>
           </div>
         </div>
