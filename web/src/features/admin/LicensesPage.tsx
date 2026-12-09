@@ -503,7 +503,7 @@ export function LicensesPage() {
                         {sensitive === 'delete' && (
               <div className="space-y-3">
                 <div className="rounded-sm border border-danger-border bg-danger-soft p-3 text-sm text-danger-fg">
-                  Esta acao remove o usuario, a licenca e o acesso ao sistema. Nao pode ser desfeita.
+                  Esta a??o remove o usu?rio, a licen?a e o acesso ao sistema. N?o pode ser desfeita.
                 </div>
                 <label className="flex items-start gap-2 rounded-sm border border-line bg-subtle p-3 text-sm text-txt-secondary">
                   <input
@@ -513,9 +513,9 @@ export function LicensesPage() {
                     onChange={(e) => setDeleteData(e.target.checked)}
                   />
                   <span>
-                    <span className="font-medium text-txt-primary">Apagar tambem todos os dados relacionados</span>
+                    <span className="font-medium text-txt-primary">Apagar tamb?m todos os dados relacionados</span>
                     <span className="mt-1 block text-xs text-txt-muted">
-                      Remove empresas em que este usuario e o unico membro, incluindo documentos/XMLs, certificados, etiquetas, SPED e arquivos no storage. Empresas compartilhadas com outros usuarios nao sao apagadas.
+                      Remove empresas em que este usu?rio ? o ?nico membro, incluindo documentos/XMLs, certificados, etiquetas, SPED e arquivos no storage. Empresas compartilhadas com outros usu?rios n?o s?o apagadas.
                     </span>
                   </span>
                 </label>

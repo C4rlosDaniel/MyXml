@@ -1,6 +1,6 @@
 ﻿-- 0033_delete_user_with_data.sql
--- Adiciona opcao de apagar tambem os dados (empresas sem outros membros + arquivos).
--- Mantem assinatura antiga por compatibilidade (default false).
+-- Adiciona op??o de apagar tamb?m os dados (empresas sem outros membros + arquivos).
+-- Mant?m assinatura antiga por compatibilidade (default false).
 
 create or replace function public.apagar_usuario_licenca(
   p_license_id uuid,
@@ -21,7 +21,7 @@ declare
   v_deleted_objects int := 0;
 begin
   if coalesce(public.current_role(), '') <> 'admin' then
-    raise exception 'Voce nao tem permissao para apagar usuarios.' using errcode = '42501';
+    raise exception 'Voc? n?o tem permiss?o para apagar usu?rios.' using errcode = '42501';
   end if;
 
   if p_admin_password is null or length(p_admin_password) = 0 then
@@ -35,15 +35,15 @@ begin
 
   select user_id into v_user_id from public.licenses where id = p_license_id;
   if v_user_id is null then
-    raise exception 'Licenca nao encontrada.' using errcode = 'P0002';
+    raise exception 'Licen?a n?o encontrada.' using errcode = 'P0002';
   end if;
 
   if v_user_id = v_admin_id then
-    raise exception 'Voce nao pode apagar o proprio usuario.' using errcode = '22023';
+    raise exception 'Voc? n?o pode apagar o pr?prio usu?rio.' using errcode = '22023';
   end if;
 
   if coalesce(p_delete_data, false) then
-    -- Empresas onde este usuario e membro e NAO ha outro membro.
+    -- Empresas onde este usu?rio ? membro e N?O h? outro membro.
     for v_company_id in
       select cm.company_id
       from public.company_members cm
@@ -55,7 +55,7 @@ begin
         )
     loop
       -- Remove arquivos do Storage (bucket documentos) desta empresa.
-      -- Caminhos sao prefixados por company_id.
+      -- Caminhos s?o prefixados por company_id.
       delete from storage.objects
        where bucket_id = 'documentos'
          and (name = v_company_id::text or name like v_company_id::text || '/%');
@@ -69,17 +69,17 @@ begin
     end loop;
   end if;
 
-  -- Evita bloqueio de FK caso este usuario tenha atualizado system_settings.
+  -- Evita bloqueio de FK caso este usu?rio tenha atualizado system_settings.
   update public.system_settings set updated_by = null where updated_by = v_user_id;
 
-  -- Cascade remove profiles, licencas, license_passwords e vinculos restantes.
+  -- Cascade remove profiles, licen?as, license_passwords e v?nculos restantes.
   delete from auth.users where id = v_user_id;
 
   return jsonb_build_object(
     'message', case
       when coalesce(p_delete_data, false)
-        then 'Usuario e dados relacionados removidos do sistema.'
-      else 'Usuario removido do sistema.'
+        then 'Usu?rio e dados relacionados removidos do sistema.'
+      else 'Usu?rio removido do sistema.'
     end,
     'deleted_companies', v_deleted_companies
   );

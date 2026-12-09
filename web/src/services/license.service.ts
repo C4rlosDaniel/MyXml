@@ -99,7 +99,7 @@ export const licenseService = {
     return (data ?? []).map((row) => mapRow(row as Record<string, unknown>))
   },
 
-  /** Apaga o usuario do sistema. Exige a senha do administrador. */
+  /** Apaga o usu?rio do sistema. Exige a senha do administrador. */
   async deleteUser(
     licenseId: string,
     adminPassword: string,
@@ -110,9 +110,9 @@ export const licenseService = {
       const db = readDb()
       verificarAdminDemo(db, adminPassword)
       const license = db.licenses.find((item) => item.id === licenseId)
-      if (!license) throw new Error('Licenca nao encontrada.')
-      if (license.userId === selfUserId) throw new Error('Voce nao pode apagar o proprio usuario.')
-      // modo demo: nao ha empresas/storage reais; remove apenas dados locais do usuario.
+      if (!license) throw new Error('Licen?a n?o encontrada.')
+      if (license.userId === selfUserId) throw new Error('Voc? n?o pode apagar o pr?prio usu?rio.')
+      // modo demo: n?o h? empresas/storage reais; remove apenas dados locais do usu?rio.
       void deleteData
       db.users = db.users.filter((user) => user.id !== license.userId)
       db.licenses = db.licenses.filter((item) => item.id !== licenseId)
@@ -126,7 +126,7 @@ export const licenseService = {
       p_admin_password: adminPassword,
       p_delete_data: deleteData,
     })
-    if (error) throw new Error(error.message || 'Nao foi possivel apagar o usuario.')
+    if (error) throw new Error(error.message || 'N?o foi poss?vel apagar o usu?rio.')
   },
 
   /** Devolve a senha do usuário. Exige a senha do administrador. */

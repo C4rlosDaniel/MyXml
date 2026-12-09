@@ -97,7 +97,7 @@ export function SettingsPage() {
       success('BUSCA AUTOMATICA ATIVADA', '')
     } catch (err) {
       showError(
-        'Nao foi possivel salvar',
+        'N?o foi poss?vel salvar',
         err instanceof Error ? err.message : undefined,
       )
     } finally {
@@ -137,13 +137,13 @@ export function SettingsPage() {
       }
       success(
         'Busca automatica desativada',
-        'Desativada somente para os certificados selecionados. Voce pode reativar a qualquer momento em Configuracoes.',
+        'Desativada somente para os certificados selecionados. Voc? pode reativar a qualquer momento em Configura??es.',
       )
       setShowDisableCard(false)
       setAutoSyncEnabled(false)
     } catch (err) {
       showError(
-        'Nao foi possivel salvar',
+        'N?o foi poss?vel salvar',
         err instanceof Error ? err.message : undefined,
       )
     } finally {
@@ -169,7 +169,7 @@ export function SettingsPage() {
       return
     }
     if (!isApiConfigured) {
-      info('O envio de certificados estara disponivel em instantes.')
+      info('O envio de certificados estar? dispon?vel em instantes.')
       return
     }
 
@@ -184,7 +184,7 @@ export function SettingsPage() {
       syncService.listCertificates().then(setSettingsCertificados).catch(() => {})
     } catch (err) {
       showError(
-        'Nao foi possivel enviar o certificado',
+        'N?o foi poss?vel enviar o certificado',
         err instanceof Error ? err.message : undefined,
       )
     } finally {
