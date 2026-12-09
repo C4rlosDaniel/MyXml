@@ -39,6 +39,8 @@ interface NavItem {
   icon: LucideIcon
   end?: boolean
   children?: NavItem[]
+  disabled?: boolean
+  badge?: string
 }
 
 interface NavGroup {
@@ -112,7 +114,15 @@ export function AppShell() {
               { to: '/nfse', label: 'NFS-e', icon: Receipt },
             ],
           },
-          { to: '/sped', label: 'SPED Fiscal', icon: FileSpreadsheet },
+          {
+            to: '/acerto-de-contas/fechamento-de-mes',
+            label: 'Acerto de contas',
+            icon: FileText,
+            children: [
+              { to: '/acerto-de-contas/fechamento-de-mes', label: 'Fechamento de mês', icon: FileText, end: true },
+            ],
+          },
+          { to: '/sped', label: 'SPED Fiscal', icon: FileSpreadsheet, disabled: true, badge: 'Em breve' },
           { to: '/historico', label: 'Histórico de Ações', icon: History },
         ],
       },
@@ -270,6 +280,25 @@ export function AppShell() {
                   )}
                 </div>
               ) : (
+                item.disabled ? (
+                  <span
+                    key={item.to}
+                    title={compact ? `${item.label} — ${item.badge ?? 'Em breve'}` : (item.badge ?? 'Em breve')}
+                    className={cn(
+                      'flex items-center gap-3 rounded-sm py-2 text-sm font-medium text-txt-muted opacity-60 cursor-not-allowed',
+                      compact ? 'justify-center px-2' : 'px-3',
+                      'border-l-2 border-transparent',
+                    )}
+                  >
+                    <item.icon className="h-[18px] w-[18px] shrink-0" />
+                    {!compact && (
+                      <>
+                        <span className="truncate">{item.label}</span>
+                        {item.badge && <span className="ml-auto rounded-full bg-bg-muted px-2 py-0.5 text-[10px] font-semibold text-txt-muted">{item.badge}</span>}
+                      </>
+                    )}
+                  </span>
+                ) : (
                 <NavLink
                   key={item.to}
                   to={item.to}
@@ -295,6 +324,7 @@ export function AppShell() {
                   <item.icon className="h-[18px] w-[18px] shrink-0" />
                   {!compact && <span className="truncate">{item.label}</span>}
                 </NavLink>
+                )
               ),
             )}
           </div>

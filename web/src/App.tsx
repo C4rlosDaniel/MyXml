@@ -24,6 +24,7 @@ import { SettingsPage } from '@/features/configuracoes/SettingsPage'
 import { NfeDocumentsPage } from '@/features/documentos/NfeDocumentsPage'
 import { NfceDocumentsPage } from '@/features/documentos/NfceDocumentsPage'
 import { NfseDocumentsPage } from '@/features/documentos/NfseDocumentsPage'
+import { FechamentoMesPage } from '@/features/acerto-de-contas/FechamentoMesPage'
 
 function Splash() {
   return (
@@ -69,6 +70,7 @@ export default function App() {
             <Route path="documentos/nfse" element={<NfseDocumentsPage />} />
             <Route path="nfe/emitidas" element={<NfeEmitidasPage />} />
             <Route path="nfse" element={<NfsePage />} />
+            <Route path="acerto-de-contas/fechamento-de-mes" element={<FechamentoMesPage />} />
             <Route path="sped" element={<SpedPage />} />
             <Route path="configuracoes" element={<SettingsPage />} />
             <Route
