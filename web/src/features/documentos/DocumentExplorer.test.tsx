@@ -68,8 +68,7 @@ vi.mock('@/services/documents.service', () => ({
     listQuery: listQueryMock,
     getSyncState: vi.fn().mockResolvedValue({ lastFullSyncAt: null, status: null }),
     downloadZip: vi.fn().mockResolvedValue(undefined),
-    exportXlsx: vi.fn().mockResolvedValue(undefined),
-    facets: facetsMock,
+      facets: facetsMock,
   },
 }))
 
@@ -351,12 +350,20 @@ describe('DocumentExplorer — pacote (a)', () => {
     expect((await screen.findAllByText('1000 / 1')).length).toBeGreaterThan(0)
   })
 
-  it('não oferece "selecionar todas" e mantém checkbox por linha', async () => {
+  it('oferece selecionar todas do periodo e atualiza contador', async () => {
     renderExplorer()
     await screen.findAllByText('1000 / 1')
-    expect(screen.queryByRole('checkbox', { name: 'Selecionar todas' })).not.toBeInTheDocument()
-    expect(screen.queryByText(/Selecionar todas as/i)).not.toBeInTheDocument()
-    expect(screen.getAllByRole('checkbox', { name: /^Selecionar / }).length).toBeGreaterThan(0)
+    const master = screen.getByRole('checkbox', { name: 'Selecionar todas' }) as HTMLInputElement
+    expect(master).toBeInTheDocument()
+    await userEvent.click(master)
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Selecionar todas' })).toBeChecked())
+    const txt = screen.getByText(/Selecionadas:/).textContent || ''
+    const m = txt.match(/Selecionadas:\s*(\d+)\s*\/\s*(\d+)/)
+    expect(m?.[1]).toBe(m?.[2])
+    expect(Number(m?.[2])).toBeGreaterThan(0)
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Selecionar todas' }))
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Selecionar todas' })).not.toBeChecked())
+    expect(screen.getByText(/Selecionadas:/).textContent).toMatch(/Selecionadas:\s*0\s*\/\s*\d+/)
   })
 })
 

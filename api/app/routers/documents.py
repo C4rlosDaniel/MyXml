@@ -5,12 +5,13 @@ from __future__ import annotations
 import re
 
 from datetime import datetime, timezone
-from openpyxl import Workbook
 from typing import Any
 import io, zipfile
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+import tempfile
+from openpyxl.cell import WriteOnlyCell
 
 from app.config import settings
 from app.security import get_current_user
@@ -1616,73 +1617,580 @@ def _buscar_storage_path(client, company_id: str, document_type: str, document_k
     return (row or {}).get('storage_path')
 
 
-def _rows_for_export(client, company_id: str, itens: list[dict[str, str]]) -> list[dict]:
-    rows = []
-    for item in itens:
-        tipo = item["document_type"]
-        chave = item["document_key"]
-        if tipo == 'nfe_emitida':
-            row = maybe_data(client.from_('nfe_emitidas_notes').select('chave,numero,serie,emitida_em,valor,situacao,emitente_cnpj,destinatario_cnpj').eq('company_id', company_id).eq('chave', chave).maybe_single().execute()) or {}
-            label='NF-e emitida'
-        elif tipo == 'nfe_recebida':
-            row = maybe_data(client.from_('nfe_notes').select('chave,numero,serie,emitida_em,valor,situacao,emitente_cnpj,destinatario_cnpj').eq('company_id', company_id).eq('chave', chave).maybe_single().execute()) or {}
-            label='NF-e recebida'
-        elif tipo == 'nfce':
-            row = maybe_data(client.from_('notes').select('chave,numero,serie,emitida_em,valor,situacao,client_name').eq('company_id', company_id).eq('chave', chave).maybe_single().execute()) or {}
-            label='NFC-e'
-        elif tipo == 'nfse':
-            row = maybe_data(client.from_('nfse_notes').select('chave,nsu,numero,serie,emitida_em,valor,situacao,prestador_cnpj,tomador_cnpj').eq('company_id', company_id).eq('chave', chave).maybe_single().execute())
-            if not row and chave.isdigit():
-                row = maybe_data(client.from_('nfse_notes').select('chave,nsu,numero,serie,emitida_em,valor,situacao,prestador_cnpj,tomador_cnpj').eq('company_id', company_id).eq('nsu', int(chave)).maybe_single().execute())
-            row = row or {}
-            label='NFS-e'
+
+# ----------------------------- Exporta??o (relat?rio) -----------------------------
+
+EXPORT_COLUNAS: dict[str, list[dict[str, str]]] = {
+    "nfce": [
+        {"key": "tipo", "label": "Tipo"},
+        {"key": "emissao", "label": "Emiss?o"},
+        {"key": "numero", "label": "N?mero"},
+        {"key": "serie", "label": "S?rie"},
+        {"key": "valor", "label": "Valor"},
+        {"key": "chave", "label": "Chave de acesso"},
+        {"key": "situacao", "label": "Situa??o"},
+        {"key": "emitente_cnpj", "label": "CNPJ/CPF emitente"},
+        {"key": "emitente_nome", "label": "Nome emitente"},
+        {"key": "destinatario_cnpj", "label": "CNPJ/CPF destinat?rio"},
+        {"key": "destinatario_nome", "label": "Nome destinat?rio"},
+        {"key": "nome_partes", "label": "Nome do emitente/destinat?rio"},
+        {"key": "origem", "label": "Origem"},
+        {"key": "etiquetas", "label": "Etiquetas"},
+    ],
+    "nfe_recebida": [
+        {"key": "tipo", "label": "Tipo"},
+        {"key": "emissao", "label": "Emiss?o"},
+        {"key": "numero", "label": "N?mero"},
+        {"key": "serie", "label": "S?rie"},
+        {"key": "valor", "label": "Valor"},
+        {"key": "chave", "label": "Chave de acesso"},
+        {"key": "situacao", "label": "Situa??o"},
+        {"key": "emitente_cnpj", "label": "CNPJ/CPF emitente"},
+        {"key": "emitente_nome", "label": "Nome emitente"},
+        {"key": "destinatario_cnpj", "label": "CNPJ/CPF destinat?rio"},
+        {"key": "destinatario_nome", "label": "Nome destinat?rio"},
+        {"key": "origem", "label": "Origem"},
+        {"key": "cfops", "label": "CFOPs"},
+        {"key": "finalidade", "label": "Finalidade"},
+        {"key": "eventos", "label": "Eventos"},
+        {"key": "nivel", "label": "N?vel"},
+        {"key": "etiquetas", "label": "Etiquetas"},
+    ],
+    "nfe_emitida": [
+        {"key": "tipo", "label": "Tipo"},
+        {"key": "emissao", "label": "Emiss?o"},
+        {"key": "numero", "label": "N?mero"},
+        {"key": "serie", "label": "S?rie"},
+        {"key": "valor", "label": "Valor"},
+        {"key": "chave", "label": "Chave de acesso"},
+        {"key": "situacao", "label": "Situa??o"},
+        {"key": "emitente_cnpj", "label": "CNPJ/CPF emitente"},
+        {"key": "emitente_nome", "label": "Nome emitente"},
+        {"key": "destinatario_cnpj", "label": "CNPJ/CPF destinat?rio"},
+        {"key": "destinatario_nome", "label": "Nome destinat?rio"},
+        {"key": "origem", "label": "Origem"},
+        {"key": "cfops", "label": "CFOPs"},
+        {"key": "finalidade", "label": "Finalidade"},
+        {"key": "eventos", "label": "Eventos"},
+        {"key": "nivel", "label": "N?vel"},
+        {"key": "etiquetas", "label": "Etiquetas"},
+    ],
+    "nfse": [
+        {"key": "tipo", "label": "Tipo"},
+        {"key": "emissao", "label": "Emiss?o"},
+        {"key": "numero", "label": "N?mero"},
+        {"key": "serie", "label": "S?rie"},
+        {"key": "valor", "label": "Valor"},
+        {"key": "chave", "label": "Chave/ID"},
+        {"key": "situacao", "label": "Situa??o"},
+        {"key": "emitente_cnpj", "label": "CNPJ prestador"},
+        {"key": "emitente_nome", "label": "Nome prestador"},
+        {"key": "destinatario_cnpj", "label": "CNPJ/CPF tomador"},
+        {"key": "destinatario_nome", "label": "Nome tomador"},
+        {"key": "origem", "label": "Origem"},
+        {"key": "etiquetas", "label": "Etiquetas"},
+    ],
+}
+EXPORT_COLUNAS_POR_TIPO = {k: [c["key"] for c in v] for k, v in EXPORT_COLUNAS.items()}
+EXPORT_LABEL_POR_TIPO = {k: {c["key"]: c["label"] for c in v} for k, v in EXPORT_COLUNAS.items()}
+EXPORT_UI_TO_KEY = {
+    "emissao": "emissao",
+    "numero": "numero",
+    "valor": "valor",
+    "chave": "chave",
+    "situacao": "situacao",
+    "etiquetas": "etiquetas",
+    "emitente": "emitente_cnpj",
+    "destinatario": "destinatario_cnpj",
+    "nome": "nome_partes",
+    "tipo": "tipo",
+    "chaveCompacta": "chave",
+}
+FORMULA_PREFIX = ("=", "+", "-", "@")
+
+
+def _escape_excel(valor):
+    if isinstance(valor, str):
+        s = valor.strip()
+        if s.startswith(FORMULA_PREFIX):
+            return "'" + valor
+    return valor
+
+
+def _fmt_data_export(valor) -> str:
+    dt = _norm_dt(valor)
+    if not dt:
+        return ""
+    try:
+        return datetime.fromisoformat(dt.replace("Z", "+00:00")).strftime("%d/%m/%Y")
+    except Exception:
+        return str(dt)[:10]
+
+
+def _fmt_cnpj_export(valor: object) -> str:
+    from app.services.cnpj import mascarar
+    return mascarar(valor) if str(valor or "").strip() else ""
+
+
+def _export_valor(item: dict, key: str) -> object:
+    tipo = str(item.get("document_type") or "")
+    if key == "tipo":
+        return _index_tipo_label(tipo)
+    if key == "emissao":
+        return _fmt_data_export(item.get("emitida_em"))
+    if key == "numero":
+        num = _norm_text(item.get("numero"))
+        serie = _norm_text(item.get("serie"))
+        return f"{num} / {serie}" if serie else num
+    if key == "serie":
+        return _norm_text(item.get("serie"))
+    if key == "valor":
+        try:
+            return round(float(item.get("valor") or 0), 2)
+        except Exception:
+            return 0.0
+    if key == "chave":
+        return _norm_text(item.get("document_key"))
+    if key == "situacao":
+        return _norm_text(item.get("situacao"))
+    if key == "emitente_cnpj":
+        return _fmt_cnpj_export(item.get("emitente_cnpj"))
+    if key == "emitente_nome":
+        return _norm_text(item.get("emitente_nome"))
+    if key == "destinatario_cnpj":
+        return _fmt_cnpj_export(item.get("destinatario_cnpj"))
+    if key == "destinatario_nome":
+        return _norm_text(item.get("destinatario_nome"))
+    if key == "origem":
+        return _norm_text(item.get("origem"))
+    if key == "cfops":
+        return ", ".join([str(v) for v in (item.get("cfops") or []) if str(v).strip()])
+    if key == "eventos":
+        return ", ".join([str(v) for v in (item.get("eventos_tipos") or []) if str(v).strip()])
+    if key == "finalidade":
+        return _norm_text(item.get("finalidade"))
+    if key == "nivel":
+        return _norm_text(item.get("documento_nivel"))
+    if key == "etiquetas":
+        return ", ".join([str(t.get("name") or "") for t in (item.get("tags") or []) if str(t.get("name") or "").strip()])
+    if key == "nome_partes":
+        return _norm_text(item.get("emitente_nome")) or _norm_text(item.get("destinatario_nome"))
+    return ""
+
+
+def _resolver_colunas(tipo: str, payload: dict) -> list[dict[str, str]]:
+    catalogo = EXPORT_COLUNAS.get(tipo) or []
+    por_key = {c["key"]: c for c in catalogo}
+    escopo = str(payload.get("escopo_colunas") or ("todas" if not payload.get("colunas") else "selecionadas")).strip().lower()
+    if escopo == "todas":
+        return list(catalogo)
+    cols_raw = payload.get("colunas") or []
+    if not isinstance(cols_raw, list) or not cols_raw:
+        raise HTTPException(status_code=422, detail="Selecione ao menos uma coluna para exportar.")
+    resolvidas: list[dict[str, str]] = []
+    vistas: set[str] = set()
+    for raw in cols_raw:
+        if not isinstance(raw, str):
+            raise HTTPException(status_code=422, detail="Coluna inv?lida.")
+        key = raw.strip()
+        key = EXPORT_UI_TO_KEY.get(key, key)
+        if key not in por_key:
+            raise HTTPException(status_code=422, detail=f"Coluna n?o permitida para exporta??o: {raw}")
+        if key in vistas:
+            continue
+        vistas.add(key)
+        resolvidas.append(por_key[key])
+    if not resolvidas:
+        raise HTTPException(status_code=422, detail="Selecione ao menos uma coluna para exportar.")
+    return resolvidas
+
+
+def _normalizar_ids_export(valor: object, *, nome: str) -> list[str]:
+    if valor is None:
+        return []
+    if not isinstance(valor, list):
+        raise HTTPException(status_code=422, detail=f"Campo {nome} inv?lido.")
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in valor:
+        if not isinstance(item, str):
+            raise HTTPException(status_code=422, detail=f"Campo {nome} inv?lido.")
+        v = item.strip()
+        if not v or v in seen:
+            continue
+        seen.add(v)
+        out.append(v)
+    return out
+
+
+def _export_base_context(*, client, company_id: str, user: dict, payload: dict) -> dict:
+    tipo = _normalizar_tipo(payload.get("tipo") or (payload.get("types") or [None])[0] or payload.get("document_type"))
+    tipos = [tipo]
+    tag_mode = _normalizar_tag_mode(payload.get("tag_mode") or "any")
+    ids_filtro = _normalizar_lista_tag_ids(payload.get("tag_ids") or payload.get("tag") or [])
+    issue_from = payload.get("issue_from") if isinstance(payload.get("issue_from"), str) else None
+    issue_to = payload.get("issue_to") if isinstance(payload.get("issue_to"), str) else None
+    dt_from = _parse_date(issue_from, fim=False)
+    dt_to = _parse_date(issue_to, fim=True)
+    status_lista = _normalizar_status_lista(_lista_param(payload.get("status")), tipos)
+    status_norm = status_lista[0] if len(status_lista) == 1 else None
+    q_norm = str(payload.get("q") or "").strip()
+    q_field_norm = str(payload.get("q_field") or "conteudo").strip().lower() or "conteudo"
+    date_field_norm = str(payload.get("date_field") or "emitida_em").strip().lower()
+    if date_field_norm not in {"emitida_em", "created_at", "autorizada_em", "competencia"}:
+        date_field_norm = "emitida_em"
+    aba = payload.get("aba") if isinstance(payload.get("aba"), str) else None
+    aba_norm: str | None = None
+    if aba and aba.strip():
+        aba_raw = aba.strip().lower()
+        aba_norm = {"recebidas": "recebida", "emitidas": "emitida", "transportes": "transporte", "citadas": "citada"}.get(aba_raw, aba_raw)
+
+    filtros = dict(
+        tipos=tipos,
+        dt_from=dt_from,
+        dt_to=dt_to,
+        status_norm=status_norm,
+        q_norm=q_norm,
+        date_field_norm=date_field_norm,
+        serie=payload.get("serie") if isinstance(payload.get("serie"), str) else None,
+        origem=payload.get("origem") if isinstance(payload.get("origem"), str) else None,
+        valor_min=payload.get("valor_min") if isinstance(payload.get("valor_min"), (int, float)) and not isinstance(payload.get("valor_min"), bool) else None,
+        valor_max=payload.get("valor_max") if isinstance(payload.get("valor_max"), (int, float)) and not isinstance(payload.get("valor_max"), bool) else None,
+        q_field=q_field_norm,
+        aba=aba_norm,
+        status_list=status_lista,
+        numero=payload.get("numero") if isinstance(payload.get("numero"), str) else None,
+        chave=payload.get("chave") if isinstance(payload.get("chave"), str) else None,
+        cfop=[str(v).strip() for v in _lista_param(payload.get("cfop")) if str(v).strip()],
+        finalidade=payload.get("finalidade") if isinstance(payload.get("finalidade"), str) else None,
+        eventos=[str(v).strip() for v in _lista_param(payload.get("evento")) if str(v).strip()],
+        nivel=payload.get("nivel") if isinstance(payload.get("nivel"), str) else None,
+        tipo_operacao=payload.get("tipo_operacao") if isinstance(payload.get("tipo_operacao"), str) else None,
+        natureza=payload.get("natureza") if isinstance(payload.get("natureza"), str) else None,
+        modalidade_frete=payload.get("modalidade_frete") if isinstance(payload.get("modalidade_frete"), str) else None,
+        transportador=payload.get("transportador") if isinstance(payload.get("transportador"), str) else None,
+        citada_como=[str(v).strip() for v in _lista_param(payload.get("citada_como")) if str(v).strip()],
+        municipio=payload.get("municipio") if isinstance(payload.get("municipio"), str) else None,
+        codigo_servico=[str(v).strip() for v in _lista_param(payload.get("codigo_servico")) if str(v).strip()],
+        iss_retido=payload.get("iss_retido") if isinstance(payload.get("iss_retido"), bool) else None,
+        aliquota_min=payload.get("aliquota_min") if isinstance(payload.get("aliquota_min"), (int, float)) and not isinstance(payload.get("aliquota_min"), bool) else None,
+        aliquota_max=payload.get("aliquota_max") if isinstance(payload.get("aliquota_max"), (int, float)) and not isinstance(payload.get("aliquota_max"), bool) else None,
+        consumidor_documento=payload.get("consumidor_documento") if isinstance(payload.get("consumidor_documento"), str) else None,
+        forma_pagamento=payload.get("forma_pagamento") if isinstance(payload.get("forma_pagamento"), str) else None,
+        emitente=payload.get("emitente") if isinstance(payload.get("emitente"), str) else None,
+        destinatario=payload.get("destinatario") if isinstance(payload.get("destinatario"), str) else None,
+        prestador=payload.get("prestador") if isinstance(payload.get("prestador"), str) else None,
+        tomador=payload.get("tomador") if isinstance(payload.get("tomador"), str) else None,
+        intermediario=payload.get("intermediario") if isinstance(payload.get("intermediario"), str) else None,
+        manifestacao=payload.get("manifestacao") if isinstance(payload.get("manifestacao"), str) else None,
+    )
+
+    tem_filtros = tem_colunas_filtros(client)
+    precisa_filtros = any([
+        filtros["cfop"], filtros["finalidade"], filtros["eventos"], filtros["nivel"], filtros["tipo_operacao"], filtros["natureza"],
+        filtros["modalidade_frete"], filtros["transportador"], filtros["citada_como"], filtros["municipio"], filtros["codigo_servico"],
+        filtros["iss_retido"] is not None, filtros["aliquota_min"] is not None, filtros["aliquota_max"] is not None,
+        filtros["consumidor_documento"], filtros["forma_pagamento"], filtros["emitente"], filtros["destinatario"], filtros["prestador"],
+        filtros["tomador"], filtros["intermediario"], filtros["manifestacao"], date_field_norm in {"autorizada_em", "competencia"},
+    ])
+    if precisa_filtros and not tem_filtros:
+        raise HTTPException(status_code=409, detail="Filtros avan?ados indispon?veis at? aplicar a migration 0031.")
+
+    tag_match: dict[tuple[str, str], set[str]] | None = None
+    if ids_filtro:
+        tag_rows = (
+            client.from_("document_tags")
+            .select("document_type, document_key, tag_id")
+            .eq("company_id", company_id)
+            .in_("tag_id", ids_filtro)
+            .execute()
+            .data or []
+        )
+        tag_match = {}
+        for row in tag_rows:
+            key = (str(row.get("document_type")), str(row.get("document_key")))
+            tag_match.setdefault(key, set()).add(str(row.get("tag_id")))
+        if tag_mode == "all":
+            wanted = set(ids_filtro)
+            tag_match = {k: v for k, v in tag_match.items() if wanted.issubset(v)}
+
+    chaves_etiquetadas = _chaves_etiquetadas(client, company_id) if bool(payload.get("untagged")) else set()
+    return {
+        "tipo": tipo,
+        "tipos": tipos,
+        "filtros": filtros,
+        "date_field_norm": date_field_norm,
+        "sort": str(payload.get("sort") or "issue_desc"),
+        "tag_match": tag_match,
+        "untagged": bool(payload.get("untagged")),
+        "chaves_etiquetadas": chaves_etiquetadas,
+        "aba_norm": aba_norm,
+    }
+
+
+def _contar_export(client, company_id: str, ctx: dict) -> int:
+    # contagem exata pela mesma query (sem pagina??o de dados)
+    qy = client.from_("document_index").select("id", count="exact").eq("company_id", company_id)
+    qy = _apply_index_filters(qy, **ctx["filtros"])
+    resp = qy.limit(1).execute()
+    return int(resp.count or 0)
+
+
+def _iter_export_rows(client, company_id: str, ctx: dict):
+    base_select = "id,company_id,document_type,source_id,document_key,numero,serie,emitida_em,imported_at,valor,situacao,emitente_cnpj,emitente_nome,destinatario_cnpj,destinatario_nome,storage_path,xml_disponivel,documento_nivel,origem,cfops,eventos_tipos,finalidade"
+    qy = client.from_("document_index").select(base_select).eq("company_id", company_id)
+    qy = _apply_index_filters(qy, **ctx["filtros"])
+    col = "created_at" if ctx["date_field_norm"] == "created_at" else "emitida_em"
+    if ctx["date_field_norm"] in {"autorizada_em", "competencia"}:
+        col = ctx["date_field_norm"]
+    sort_norm = str(ctx.get("sort") or "issue_desc").strip().lower()
+    if sort_norm in ("valor", "valor_desc", "valor_descending", "valor_total"):
+        col, desc = "valor", True
+    elif sort_norm in ("valor_asc", "valorascending", "valor_total_asc"):
+        col, desc = "valor", False
+    else:
+        desc = sort_norm != "issue_asc"
+    qy = qy.order(col, desc=desc).order("id", desc=desc)
+
+    off = 0
+    chunk = 500
+    tag_match = ctx["tag_match"]
+    untagged = ctx["untagged"]
+    chaves_etiquetadas = ctx["chaves_etiquetadas"]
+    # Para filtro de tags/untagged (conjunto pequeno hoje) mantemos a mesma estrat?gia conservadora.
+    if tag_match is not None or untagged:
+        while off < 50000:
+            resp = qy.range(off, off + chunk - 1).execute()
+            part = resp.data or []
+            for r in part:
+                key = (str(r.get("document_type")), str(r.get("document_key")))
+                if tag_match is not None and key not in tag_match:
+                    continue
+                if untagged and key in chaves_etiquetadas:
+                    continue
+                yield _map_index_row(r)
+            if len(part) < chunk:
+                break
+            off += chunk
+        return
+
+    # Sem filtro por tag: pagina??o direta por range (sem carregar tudo)
+    # Para saber quando parar, usamos count j? calculado externamente; aqui apenas iteramos at? acabar.
+    while True:
+        resp = qy.range(off, off + chunk - 1).execute()
+        part = resp.data or []
+        if not part:
+            break
+        for r in part:
+            yield _map_index_row(r)
+        if len(part) < chunk:
+            break
+        off += chunk
+
+
+def _carregar_tags_para_export(client, company_id: str, rows: list[dict]) -> dict[tuple[str, str], list[dict]]:
+    if not rows:
+        return {}
+    tipos = sorted({str(r.get("document_type") or "") for r in rows if r.get("document_type")})
+    chaves = sorted({str(r.get("chave") or "") for r in rows if r.get("chave")})
+    q = client.from_("document_tags").select("document_type, document_key, tag_id, tags(id,name,color)").eq("company_id", company_id)
+    if tipos:
+        q = q.in_("document_type", tipos)
+    # limita por chaves do lote (pequeno: <=500)
+    if chaves:
+        q = q.in_("document_key", chaves)
+    tag_rows = q.execute().data or []
+    tag_map: dict[tuple[str, str], list[dict]] = {}
+    for row in tag_rows:
+        key = (str(row.get("document_type")), str(row.get("document_key")))
+        tag_obj = row.get("tags") or {}
+        tag_map.setdefault(key, []).append({"id": str(tag_obj.get("id") or row.get("tag_id")), "name": str(tag_obj.get("name") or ""), "color": tag_obj.get("color")})
+    return tag_map
+
+
+def _nome_arquivo_export(tipo: str, payload: dict) -> str:
+    issue_from = str(payload.get("issue_from") or "").strip()[:10]
+    issue_to = str(payload.get("issue_to") or "").strip()[:10]
+    if issue_from and issue_to:
+        periodo = f"{issue_from}_a_{issue_to}"
+    elif issue_from:
+        periodo = f"a_partir_de_{issue_from}"
+    elif issue_to:
+        periodo = f"ate_{issue_to}"
+    else:
+        periodo = "periodo"
+    data = datetime.now().strftime("%Y%m%d")
+    safe_tipo = re.sub(r"[^a-z0-9_-]+", "-", tipo.lower())
+    return f"relatorio_{safe_tipo}_{periodo}_{data}.xlsx"
+
+
+def _iter_export_rows_manual(client, company_id: str, tipo: str, ids_manual: set[str]):
+    """Busca apenas IDs selecionados (j? validados) por lotes. Sem SEFAZ/sync."""
+    chaves = [v.split(":", 1)[1] if ":" in v else v for v in ids_manual]
+    base_select = "id,company_id,document_type,source_id,document_key,numero,serie,emitida_em,imported_at,valor,situacao,emitente_cnpj,emitente_nome,destinatario_cnpj,destinatario_nome,storage_path,xml_disponivel,documento_nivel,origem,cfops,eventos_tipos,finalidade"
+    for i in range(0, len(chaves), 500):
+        part = chaves[i:i+500]
+        resp = (
+            client.from_("document_index")
+            .select(base_select)
+            .eq("company_id", company_id)
+            .eq("document_type", tipo)
+            .in_("document_key", part)
+            .execute()
+        )
+        for r in (resp.data or []):
+            yield _map_index_row(r)
+
+
+def _gerar_xlsx_export(*, client, company_id: str, ctx: dict, colunas: list[dict[str, str]], modo: str, ids_manual: set[str], ids_excluidos: set[str], limite: int) -> tuple[tempfile.SpooledTemporaryFile, int]:
+    # write-only para reduzir mem?ria; grava em arquivo tempor?rio (spool) para streaming. Sem disco permanente.
+    from openpyxl import Workbook as WorkbookWriteOnly
+    wb = WorkbookWriteOnly(write_only=True)
+    ws = wb.create_sheet("Documentos")
+    headers = [c["label"] for c in colunas]
+    ws.append(headers)
+
+    total = 0
+    total_valor = 0.0
+    lote: list[dict] = []
+
+    def flush_lote():
+        nonlocal total, total_valor
+        if not lote:
+            return
+        tag_map = _carregar_tags_para_export(client, company_id, lote)
+        for item in lote:
+            key = (str(item.get("document_type")), str(item.get("chave")))
+            ref = f"{key[0]}:{key[1]}"
+            if ids_excluidos and ref in ids_excluidos:
+                continue
+            item["tags"] = tag_map.get(key, [])
+            row = []
+            for c in colunas:
+                v = _export_valor(item, c["key"])
+                if c["key"] == "valor":
+                    try:
+                        num = float(v or 0)
+                    except Exception:
+                        num = 0.0
+                    total_valor += num
+                    cell = WriteOnlyCell(ws, value=num)
+                    cell.number_format = u'R$ #,##0.00'
+                    row.append(cell)
+                else:
+                    row.append(_escape_excel(v))
+            ws.append(row)
+            total += 1
+            if total > limite:
+                raise HTTPException(status_code=422, detail=f"Esta exporta??o tem mais de {limite} notas. O limite ? {limite}. Refine o per?odo ou os filtros.")
+        lote.clear()
+
+    source_iter = (
+        _iter_export_rows_manual(client, company_id, str(ctx.get("tipo") or ""), ids_manual)
+        if modo == "manual"
+        else _iter_export_rows(client, company_id, ctx)
+    )
+
+    for item in source_iter:
+        ref = f"{item.get('document_type')}:{item.get('chave')}"
+        if modo == "manual":
+            if ref not in ids_manual:
+                continue
         else:
-            row, label = {}, tipo
-        rows.append({
-            'Tipo': label,
-            'Chave/ID': row.get('chave') or row.get('nsu') or chave,
-            'Numero': row.get('numero') or '',
-            'Serie': row.get('serie') or '',
-            'Emissao': row.get('emitida_em') or '',
-            'Valor': float(row.get('valor') or 0),
-            'Situacao': row.get('situacao') or '',
-            'Emitente CNPJ': row.get('emitente_cnpj') or row.get('prestador_cnpj') or '',
-            'Destinatario CNPJ/Nome': row.get('destinatario_cnpj') or row.get('tomador_cnpj') or row.get('client_name') or '',
-        })
-    return rows
+            if ref in ids_excluidos:
+                continue
+        lote.append(item)
+        if len(lote) >= 500:
+            flush_lote()
+
+    flush_lote()
+    if total == 0:
+        raise HTTPException(status_code=422, detail="Nenhum documento encontrado para exportar com os filtros/sele??o informados.")
+
+    valor_idx = next((i for i, c in enumerate(colunas) if c["key"] == "valor"), None)
+    if valor_idx is not None:
+        ws.append([])
+        total_row = ["" for _ in colunas]
+        total_row[0] = "TOTAL"
+        total_row[valor_idx] = round(total_valor, 2)
+        ws.append(total_row)
+
+    tmp = tempfile.SpooledTemporaryFile(max_size=5 * 1024 * 1024)
+    wb.save(tmp)
+    tmp.seek(0)
+    return tmp, total
 
 
-@router.post("/export/xlsx")
-def exportar_xlsx(payload: dict, user: dict = Depends(get_current_user)) -> Response:
+@router.post("/export")
+def exportar_documentos(payload: dict, user: dict = Depends(get_current_user)):
+    """Exporta relat?rio (XLSX) por filtros/sele??o. Sem gravar arquivo no banco/Storage."""
+    if not settings.document_index_enabled:
+        raise HTTPException(status_code=404, detail="Consulta por ?ndice desabilitada.")
     _guard()
     client = get_supabase_admin()
     company_id = str(payload.get("company_id", "")).strip()
     if not company_id:
-        raise HTTPException(status_code=422, detail="Empresa nǜo informada.")
+        raise HTTPException(status_code=422, detail="Empresa n?o informada.")
     _acesso_empresa(company_id, user, client)
-    itens = _normalizar_items(payload)
-    if len(itens) > 500:
-        raise HTTPException(status_code=422, detail="Selecione no mǭximo 500 documentos por exporta��ǜo.")
 
-    rows = _rows_for_export(client, company_id, itens)
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "Documentos"
-    headers = ['Tipo','Chave/ID','Numero','Serie','Emissao','Valor','Situacao','Emitente CNPJ','Destinatario CNPJ/Nome']
-    ws.append(headers)
-    for r in rows:
-        ws.append([r.get(h, '') for h in headers])
-    # total
-    ws.append([])
-    ws.append(['', '', '', '', 'TOTAL', sum(float(r.get('Valor') or 0) for r in rows), '', '', ''])
-    buf = io.BytesIO()
-    wb.save(buf)
-    buf.seek(0)
-    return Response(
-        content=buf.getvalue(),
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": 'attachment; filename="documentos.xlsx"'},
-    )
+    ctx = _export_base_context(client=client, company_id=company_id, user=user, payload=payload)
+    tipo = ctx["tipo"]
+    colunas = _resolver_colunas(tipo, payload)
+
+    modo = str(payload.get("modo") or "manual").strip().lower()
+    if modo not in {"manual", "todas"}:
+        raise HTTPException(status_code=422, detail="Modo de sele??o inv?lido.")
+    ids_manual_list = _normalizar_ids_export(payload.get("ids"), nome="ids")
+    ids_excluidos_list = _normalizar_ids_export(payload.get("ids_excluidos"), nome="ids_excluidos")
+    ids_manual = {f"{tipo}:{v}" if ":" not in v else v for v in ids_manual_list}
+    ids_excluidos = {f"{tipo}:{v}" if ":" not in v else v for v in ids_excluidos_list}
+
+    if modo == "manual":
+        if not ids_manual:
+            raise HTTPException(status_code=422, detail="Selecione ao menos uma nota para exportar.")
+        if len(ids_manual) > limite:
+            raise HTTPException(status_code=422, detail=f"Esta exporta??o tem {len(ids_manual)} notas. O limite ? {limite}. Refine o per?odo ou os filtros.")
+        chaves = [v.split(":", 1)[1] if ":" in v else v for v in ids_manual]
+        encontrados: set[str] = set()
+        for i in range(0, len(chaves), 500):
+            part = chaves[i:i+500]
+            resp = client.from_("document_index").select("document_type,document_key").eq("company_id", company_id).eq("document_type", tipo).in_("document_key", part).execute()
+            for r in (resp.data or []):
+                encontrados.add(f"{r.get('document_type')}:{r.get('document_key')}")
+        faltando = ids_manual - encontrados
+        if faltando:
+            raise HTTPException(status_code=403, detail="Alguns documentos selecionados n?o pertencem a esta empresa.")
+
+    limite = int(getattr(settings, "export_max_rows", 1000) or 1000)
+
+    if modo == "todas" and ctx["tag_match"] is None and not ctx["untagged"]:
+        total_estimado = _contar_export(client, company_id, ctx)
+        total_esperado = max(0, total_estimado - len(ids_excluidos))
+        if total_esperado > limite:
+            raise HTTPException(status_code=422, detail=f"Esta exporta??o tem {total_esperado} notas. O limite ? {limite}. Refine o per?odo ou os filtros.")
+
+    tmp, _total = _gerar_xlsx_export(client=client, company_id=company_id, ctx=ctx, colunas=colunas, modo=modo, ids_manual=ids_manual if modo == 'manual' else set(), ids_excluidos=ids_excluidos, limite=limite)
+    filename = _nome_arquivo_export(tipo, payload)
+
+    def _iter():
+        try:
+            while True:
+                chunk = tmp.read(64 * 1024)
+                if not chunk:
+                    break
+                yield chunk
+        finally:
+            try:
+                tmp.close()
+            except Exception:
+                pass
+
+    headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
+    return StreamingResponse(_iter(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers=headers)
+
+
+
+
 
 
 @router.post("/xml/zip")

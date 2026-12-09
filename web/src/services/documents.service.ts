@@ -254,7 +254,7 @@ export const documentsService = {
     return apiRequest<FacetsResponse>(`/documents/facets?${params.toString()}`)
   },
 
-  async exportXlsx(companyId: string, items: { document_type: DocumentType; document_key: string }[]): Promise<void> {
+  async exportReport(payload: Record<string, unknown>): Promise<void> {
     const { apiBaseUrl, isMockMode } = await import('./config')
     const { supabase } = await import('./supabase')
     const headers: Record<string, string> = { 'Content-Type': 'application/json' }
@@ -263,17 +263,33 @@ export const documentsService = {
       const token = data.session?.access_token
       if (token) headers.Authorization = `Bearer ${token}`
     }
-    const resp = await fetch(`${apiBaseUrl}/documents/export/xlsx`, {
-      method: 'POST', headers, body: JSON.stringify({ company_id: companyId, items }),
-    })
+    let resp: Response
+    try {
+      resp = await fetch(`${apiBaseUrl}/documents/export`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+      })
+    } catch {
+      throw new Error('N?o foi poss?vel conectar ao servidor. Verifique sua conex?o e tente novamente.')
+    }
     if (!resp.ok) {
       const body = await resp.json().catch(() => null)
-      throw new Error((body && (body.detail || body.message)) || 'Não foi possível gerar o Excel.')
+      const detail = body && (body.detail || body.message)
+      throw new Error(typeof detail === 'string' && detail ? detail : 'N?o foi poss?vel gerar o relat?rio. Tente novamente.')
     }
     const blob = await resp.blob()
+    const cd = resp.headers.get('Content-Disposition') ?? ''
+    const m = cd.match(/filename\*?=(?:UTF-8''|")?([^";]+)/i)
+    let filename = `relatorio_${String(payload.tipo ?? 'documentos')}_${new Date().toISOString().slice(0, 10)}.xlsx`
+    if (m) {
+      try { filename = decodeURIComponent(m[1].replace(/"/g, '')) } catch { filename = m[1] }
+    }
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
-    a.href = url; a.download = 'documentos.xlsx'; a.click()
+    a.href = url
+    a.download = filename
+    a.click()
     URL.revokeObjectURL(url)
   },
 
