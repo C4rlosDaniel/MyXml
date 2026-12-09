@@ -469,6 +469,9 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   const selectedItems = items.filter((i) => selecao.isSelected(keyOf(i)))
   const pageSelectionCount = selectedItems.length
   const selectionCount = selecao.selectedCount(total)
+  // Etiquetas: mant?m comportamento anterior (sele??o manual por p?gina), sem aplicar em "todas do per?odo".
+  const tagSelectedItems = selecao.state.modo === 'manual' ? selectedItems : []
+  const tagSelectionCount = tagSelectedItems.length
   const selectionKey = `${selecao.state.modo}:${selectionCount}:${pageSelectionCount}:${total}`
   const canExportReport = selectionCount > 0
   const hasServerTotal = valorTotal != null && source === 'document_index'
@@ -476,14 +479,13 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   const someSelected = selectionCount > 0 && !allSelected
 
   useEffect(() => {
-    if (!selectedCompanyId || selectedItems.length === 0) {
+    const docsParaTags = selecao.state.modo === 'manual' ? selectedItems : []
+    if (!selectedCompanyId || docsParaTags.length === 0) {
       setSelectionTagCounts(null)
       return
     }
-    // Em modo "todas" pode haver muitos selecionados fora da p?gina; contagem de tags usa apenas itens carregados.
-
     let alive = true
-    tagsService.selectionState(selectedCompanyId, selectedItems.map(refOf))
+    tagsService.selectionState(selectedCompanyId, docsParaTags.map(refOf))
       .then((res) => {
         if (!alive) return
         setSelectionTagCounts(Object.fromEntries(res.tags.map((t) => [t.tagId, t.count])))
@@ -1363,16 +1365,16 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
               onOpenChange={setTagMenuOpen}
               tags={tags}
               loading={tagsLoading}
-              docs={selectedItems}
-              selectionCount={pageSelectionCount}
+              docs={tagSelectedItems}
+              selectionCount={tagSelectionCount}
               tagCounts={selectionTagCounts ?? undefined}
               canManage={canManage}
               applying={aplicarTags.isPending}
               error={aplicarTags.isError ? (aplicarTags.error as Error).message : null}
               job={job}
               onApply={(changes) => aplicarChanges(changes, {
-                refs: selectedItems.map(refOf),
-                total: pageSelectionCount,
+                refs: tagSelectedItems.map(refOf),
+                total: tagSelectionCount,
                 title: 'Etiquetas atualizadas',
               })}
               onManage={() => setTagManagerOpen(true)}
