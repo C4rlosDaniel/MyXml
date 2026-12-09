@@ -132,11 +132,19 @@ def test_download_mes_misto_gera_xml_e_relatorio(monkeypatch):
         z = zipfile.ZipFile(io.BytesIO(resp.content))
         names = z.namelist()
         assert any(name.endswith("/xml/CHAVE1.xml") for name in names)
-        assert any(name.endswith("/_relatorio_fechamento.csv") for name in names)
-        csv_text = z.read([n for n in names if n.endswith("_relatorio_fechamento.csv")][0]).decode("utf-8-sig")
-        assert "CHAVE1" in csv_text
-        assert "CHAVE2" in csv_text
-        assert "Somente metadados" in csv_text or "Resumo" in csv_text
+        assert any(name.endswith("/_relatorio_fechamento.xlsx") for name in names)
+        from openpyxl import load_workbook
+        wb = load_workbook(io.BytesIO(z.read([n for n in names if n.endswith('_relatorio_fechamento.xlsx')][0])))
+        ws = wb.active
+        headers = [c.value for c in next(ws.iter_rows(min_row=1, max_row=1))]
+        assert "Chave de acesso" in headers
+        assert "Arquivo" in headers
+        assert "PDF" in headers
+        vals = []
+        for row in ws.iter_rows(min_row=2):
+            vals.extend([c.value for c in row])
+        assert "CHAVE1" in str(vals)
+        assert "CHAVE2" in str(vals)
     finally:
         app.dependency_overrides.clear()
 
@@ -160,7 +168,7 @@ def test_download_fora_retencao_so_relatorio(monkeypatch):
         names = z.namelist()
         assert not any("/xml/" in n for n in names)
         assert not any("/pdf/" in n for n in names)
-        assert any(n.endswith("_relatorio_fechamento.csv") for n in names)
+        assert any(n.endswith("_relatorio_fechamento.xlsx") for n in names)
     finally:
         app.dependency_overrides.clear()
 

@@ -209,24 +209,36 @@ def test_iter_documentos_filtra_mes_empresa_e_categoria(monkeypatch):
     assert [r["id"] for r in got] == ["1"]
 
 
-def test_csv_cell_escapa_formula():
-    assert svc.csv_cell("=1+1") == "'=1+1"
-    assert svc.csv_cell("+cmd") == "'+cmd"
-    assert svc.csv_cell("-2") == "'-2"
-    assert svc.csv_cell("@sum") == "'@sum"
-    assert svc.csv_cell("normal") == "normal"
+def test_excel_escape_formula():
+    assert svc._safe_excel("=1+1") == "'=1+1"
+    assert svc._safe_excel("+cmd") == "'+cmd"
+    assert svc._safe_excel("-2") == "'-2"
+    assert svc._safe_excel("@sum") == "'@sum"
+    assert svc._safe_excel("normal") == "normal"
 
 
-def test_csv_bytes_utf8_bom_e_delimitador():
-    b = svc.csv_bytes([{
-        "empresa": "E", "cnpj": "1", "tipo": "NFe", "categoria": "Recebidas", "chave": "=ABC",
-        "numero": "1", "emissao": "2026-03-01", "valor": 10, "emitente_destinatario": "X",
-        "situacao": "autorizada", "arquivo": "XML disponível", "pdf": "Não solicitado",
-    }])
-    assert b.startswith(b"\xef\xbb\xbf")
-    text = b.decode("utf-8-sig")
-    assert "empresa;cnpj;tipo;categoria" in text.splitlines()[0]
-    assert "'=ABC" in text
+def test_montar_relatorio_xlsx_gera_abas_e_colunas_por_tipo():
+    grupos = [
+        {"tipo": "nfe", "categoria": "emitidas", "empresa": "Empresa 1", "cnpj_empresa": "11111111000111", "arquivo": "XML disponível", "pdf": "Não solicitado",
+         "row": {"document_key": "CHAVE1", "numero": "1", "serie": "1", "emitente_nome": "Empresa 1", "emitente_cnpj": "11111111000111", "destinatario_nome": "Cliente", "destinatario_cnpj": "22222222000122", "emitida_em": "2026-03-10T12:00:00-03:00", "valor": 10, "situacao": "autorizada", "origem": "nfe", "cfops": ["5102"], "finalidade": "1", "documento_nivel": "completo"}},
+        {"tipo": "nfce", "categoria": "emitidas", "empresa": "Empresa 1", "cnpj_empresa": "11111111000111", "arquivo": "XML disponível", "pdf": "Não solicitado",
+         "row": {"document_key": "CHAVE2", "numero": "2", "serie": "1", "emitente_nome": "Empresa 1", "emitente_cnpj": "11111111000111", "destinatario_nome": "", "destinatario_cnpj": "", "emitida_em": "2026-03-10T12:00:00-03:00", "valor": 20, "situacao": "autorizada", "origem": "sefaz"}},
+    ]
+    b = svc.montar_relatorio_xlsx(grupos)
+    import io
+    from openpyxl import load_workbook
+    wb = load_workbook(io.BytesIO(b))
+    assert "NFe" in wb.sheetnames
+    assert "NFCe" in wb.sheetnames
+    ws_nfe = wb["NFe"]
+    headers = [c.value for c in next(ws_nfe.iter_rows(min_row=1, max_row=1))]
+    assert "Chave de acesso" in headers
+    assert "CFOP" in headers  # específico NF-e
+    assert "Arquivo" in headers
+    ws_nfce = wb["NFCe"]
+    headers_nfce = [c.value for c in next(ws_nfce.iter_rows(min_row=1, max_row=1))]
+    assert "CFOP" not in headers_nfce  # NFC-e não tem CFOP no relatório
+
 
 
 def test_montar_nome_zip_sanitiza():

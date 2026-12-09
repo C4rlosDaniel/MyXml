@@ -1,19 +1,21 @@
 ﻿from __future__ import annotations
 
-import csv
 import io
 import os
 import re
 import unicodedata
-import zipfile
 from datetime import datetime, timedelta
 from typing import Iterator
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
 
 from app.config import settings
 from app.services import danfe_service
+from app.services.access import allowed_company_ids
 from app.services.document_index_schema import tem_colunas_papeis
 
 TZ = ZoneInfo("America/Sao_Paulo")
@@ -32,6 +34,57 @@ TIPOS_CATEGORIAS: dict[str, set[str]] = {
 TIPO_LABEL = {"nfe": "NFe", "nfse": "NFSe", "nfce": "NFCe"}
 CAT_LABEL = {"recebidas": "Recebidas", "emitidas": "Emitidas", "transportadas": "Transportadas"}
 
+# Colunas por tipo (variam conforme a escolha do usuário; alinhadas ao padrão do modelo/sistema)
+COLUNAS_POR_TIPO: dict[str, list[tuple[str, str]]] = {
+    "nfe": [
+        ("tipo", "Tipo"),
+        ("chave", "Chave de acesso"),
+        ("numero", "Número"),
+        ("serie", "Série"),
+        ("emitente_nome", "Nome/Razão Social Emitente"),
+        ("emitente_cnpj", "CNPJ Emitente"),
+        ("destinatario_nome", "Nome/Razão Social Destinatário"),
+        ("destinatario_cnpj", "CNPJ Destinatário"),
+        ("emissao", "Emissão"),
+        ("valor", "Valor"),
+        ("situacao", "Status"),
+        ("origem", "Origem"),
+        ("cfops", "CFOP"),
+        ("finalidade", "Finalidade"),
+        ("documento_nivel", "Nível"),
+    ],
+    "nfce": [
+        ("tipo", "Tipo"),
+        ("chave", "Chave de acesso"),
+        ("numero", "Número"),
+        ("serie", "Série"),
+        ("emitente_nome", "Nome/Razão Social Emitente"),
+        ("emitente_cnpj", "CNPJ Emitente"),
+        ("destinatario_nome", "Nome/Razão Social Destinatário"),
+        ("destinatario_cnpj", "CNPJ/CPF Destinatário"),
+        ("emissao", "Emissão"),
+        ("valor", "Valor"),
+        ("situacao", "Status"),
+        ("origem", "Origem"),
+    ],
+    "nfse": [
+        ("tipo", "Tipo"),
+        ("chave", "Chave/ID"),
+        ("numero", "Número"),
+        ("emitente_nome", "Nome Prestador"),
+        ("emitente_cnpj", "CNPJ Prestador"),
+        ("destinatario_nome", "Nome Tomador"),
+        ("destinatario_cnpj", "CNPJ/CPF Tomador"),
+        ("emissao", "Emissão"),
+        ("valor", "Valor"),
+        ("situacao", "Status"),
+        ("origem", "Origem"),
+    ],
+}
+
+COLUNAS_COMUNS_INICIO = [("empresa", "Empresa"), ("cnpj_empresa", "CNPJ Empresa"), ("categoria", "Categoria")]
+COLUNAS_COMUNS_FIM = [("arquivo", "Arquivo"), ("pdf", "PDF")]
+
 
 def guard_mock() -> None:
     if settings.mock_mode:
@@ -49,11 +102,13 @@ def safe_name(valor: object, fallback: str = "item") -> str:
     return (txt or fallback)[:120]
 
 
-def csv_cell(valor: object) -> str:
-    texto = "" if valor is None else str(valor)
-    if texto.startswith(("=", "+", "-", "@", "\t", "\r")):
-        return "'" + texto
-    return texto
+def _safe_excel(valor: object) -> object:
+    if isinstance(valor, str):
+        s = valor.strip()
+        if s.startswith(("=", "+", "-", "@", "\t", "\r")):
+            return "'" + s
+        return s
+    return valor
 
 
 def periodo_mes(ano: int, mes: int) -> tuple[datetime, datetime, datetime, bool]:
@@ -110,9 +165,6 @@ def validar_payload(payload: dict) -> dict:
 
 
 def empresa_apta(client, company_id: str, user_id: str) -> tuple[bool, str | None]:
-    # Critério: certificado A1 vinculado à empresa + >=1 agendamento de Busca automática ATIVO
-    # (enabled=true) do próprio usuário para a empresa.
-    # NÃO usa pause_reason, estado do agendamento além de enabled, última sync, throttle/cStat 656.
     cert = (
         client.from_("company_certificates").select("company_id").eq("company_id", company_id).limit(1).execute().data or []
     )
@@ -185,7 +237,6 @@ def _categoria_bate(tipo: str, categoria: str, row: dict, company_cnpj: str) -> 
         return False
 
     if tipo == "nfse":
-        # NFS-e: classifica por CNPJ prestador/tomador. Sem CNPJ da empresa não classifica com segurança.
         if not cnpj:
             return False
         if categoria == "emitidas":
@@ -195,7 +246,6 @@ def _categoria_bate(tipo: str, categoria: str, row: dict, company_cnpj: str) -> 
         return False
 
     if tipo == "nfce":
-        # Opções NFC-e expostas (não omitir). Classificação por CNPJ quando houver; sem emitente conhecido assume emitida.
         if categoria == "emitidas":
             return (not emit) or (not cnpj) or (emit == cnpj)
         if categoria == "recebidas":
@@ -210,12 +260,11 @@ def _base_select(client=None) -> str:
     cols = [
         "id", "company_id", "document_type", "document_key", "numero", "serie", "emitida_em",
         "valor", "situacao", "emitente_cnpj", "emitente_nome", "destinatario_cnpj", "destinatario_nome",
-        "storage_path", "xml_disponivel", "documento_nivel", "origem",
+        "storage_path", "xml_disponivel", "documento_nivel", "origem", "cfops", "finalidade",
     ]
     try:
         has_aba = tem_colunas_papeis(client) if client is not None else False
     except TypeError:
-        # assinatura sem client
         has_aba = tem_colunas_papeis()
     if has_aba:
         cols.append("aba")
@@ -322,16 +371,120 @@ def gerar_pdf_bytes(xml_bytes: bytes, document_type: str) -> bytes:
     return danfe_service.gerar_pdf(xml_bytes, modelo)
 
 
-def csv_bytes(rows: list[dict[str, object]]) -> bytes:
-    out = io.StringIO()
-    writer = csv.DictWriter(out, fieldnames=[
-        "empresa", "cnpj", "tipo", "categoria", "chave", "numero", "emissao", "valor",
-        "emitente_destinatario", "situacao", "arquivo", "pdf",
-    ], delimiter=";", lineterminator="\r\n")
-    writer.writeheader()
-    for row in rows:
-        writer.writerow({k: csv_cell(v) for k, v in row.items()})
-    return ("\ufeff" + out.getvalue()).encode("utf-8")
+def _fmt_data(valor: object) -> str:
+    if not valor:
+        return ""
+    s = str(valor)
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        return dt.astimezone(TZ).strftime("%d/%m/%Y %H:%M")
+    except Exception:
+        return s
+
+
+def _valor_row(row: dict, key: str, *, tipo: str, categoria: str, empresa: str, cnpj_empresa: str, arquivo: str, pdf: str) -> object:
+    if key == "empresa":
+        return empresa
+    if key == "cnpj_empresa":
+        return cnpj_empresa
+    if key == "categoria":
+        return CAT_LABEL.get(categoria, categoria)
+    if key == "tipo":
+        return TIPO_LABEL.get(tipo, tipo)
+    if key == "chave":
+        return str(row.get("document_key") or "")
+    if key == "emissao":
+        return _fmt_data(row.get("emitida_em"))
+    if key == "valor":
+        v = row.get("valor")
+        try:
+            return float(v) if v is not None and v != "" else ""
+        except Exception:
+            return str(v or "")
+    if key == "cfops":
+        cfops = row.get("cfops")
+        if isinstance(cfops, list):
+            return ", ".join(str(c) for c in cfops if c)
+        return str(cfops or "")
+    if key == "arquivo":
+        return arquivo
+    if key == "pdf":
+        return pdf
+    return row.get(key) or ""
+
+
+def montar_relatorio_xlsx(grupos: list[dict]) -> bytes:
+    """Monta XLSX com colunas por tipo selecionado (NF-e/NFC-e/NFS-e) + formatação laranja/branca."""
+    wb = Workbook()
+    wb.remove(wb.active)
+
+    header_fill = PatternFill("solid", fgColor="F26522")  # laranja do sistema
+    header_font = Font(color="FFFFFF", bold=True)
+    header_align = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    body_align = Alignment(vertical="top", wrap_text=False)
+    thin = Side(style="thin", color="D9D9D9")
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    alt_fill = PatternFill("solid", fgColor="FFF7F2")
+
+    por_tipo: dict[str, list[dict]] = {}
+    for item in grupos:
+        por_tipo.setdefault(item["tipo"], []).append(item)
+
+    for tipo in ["nfe", "nfce", "nfse"]:
+        itens = por_tipo.get(tipo) or []
+        if not itens:
+            continue
+        ws = wb.create_sheet(title=TIPO_LABEL.get(tipo, tipo)[:31])
+        colunas = COLUNAS_COMUNS_INICIO + COLUNAS_POR_TIPO.get(tipo, COLUNAS_POR_TIPO["nfe"]) + COLUNAS_COMUNS_FIM
+        headers = [label for _, label in colunas]
+        ws.append(headers)
+        for col_idx, _h in enumerate(headers, start=1):
+            cell = ws.cell(row=1, column=col_idx)
+            cell.fill = header_fill
+            cell.font = header_font
+            cell.alignment = header_align
+            cell.border = border
+
+        row_num = 2
+        for item in itens:
+            row = item["row"]
+            vals = []
+            for key, _label in colunas:
+                vals.append(_safe_excel(_valor_row(
+                    row, key,
+                    tipo=tipo,
+                    categoria=item["categoria"],
+                    empresa=item["empresa"],
+                    cnpj_empresa=item["cnpj_empresa"],
+                    arquivo=item["arquivo"],
+                    pdf=item["pdf"],
+                )))
+            ws.append(vals)
+            for col_idx, val in enumerate(vals, start=1):
+                cell = ws.cell(row=row_num, column=col_idx)
+                cell.border = border
+                cell.alignment = body_align
+                if row_num % 2 == 0:
+                    cell.fill = alt_fill
+                if colunas[col_idx - 1][0] == "valor" and isinstance(val, (int, float)):
+                    cell.number_format = "#,##0.00"
+            row_num += 1
+
+        for col_idx, (key, label) in enumerate(colunas, start=1):
+            width = min(max(len(label) + 2, 12), 42)
+            if key in {"chave", "emitente_nome", "destinatario_nome", "empresa"}:
+                width = min(max(width, 28), 48)
+            ws.column_dimensions[get_column_letter(col_idx)].width = width
+        ws.freeze_panes = "A2"
+        ws.auto_filter.ref = f"A1:{get_column_letter(len(colunas))}{max(row_num - 1, 1)}"
+
+    if not wb.sheetnames:
+        ws = wb.create_sheet("Relatório")
+        ws.append(["Sem documentos no período selecionado."])
+
+    bio = io.BytesIO()
+    wb.save(bio)
+    return bio.getvalue()
 
 
 def montar_nome_zip(ano: int, mes: int, empresas: list[dict]) -> str:

@@ -160,36 +160,21 @@ def download(payload: dict, user: dict = Depends(get_current_user)):
                                 else:
                                     pdf_status = "Indisponível (sem XML)"
 
-                            emitente_dest = str(row.get("emitente_nome") or row.get("destinatario_nome") or row.get("emitente_cnpj") or row.get("destinatario_cnpj") or "")
                             relatorio.append({
+                                "tipo": tipo,
+                                "categoria": categoria,
                                 "empresa": str(empresa.get("nome_exibicao") or empresa.get("razao_social") or ""),
-                                "cnpj": cnpj,
-                                "tipo": svc.TIPO_LABEL[tipo],
-                                "categoria": svc.CAT_LABEL[categoria],
-                                "chave": str(row.get("document_key") or ""),
-                                "numero": str(row.get("numero") or ""),
-                                "emissao": str(row.get("emitida_em") or ""),
-                                "valor": row.get("valor") or 0,
-                                "emitente_destinatario": emitente_dest,
-                                "situacao": str(row.get("situacao") or ""),
+                                "cnpj_empresa": cnpj,
                                 "arquivo": arquivo_status,
                                 "pdf": pdf_status,
+                                "row": row,
                             })
                             del xml_bytes
 
-                totais: dict[tuple, int] = {}
-                for r in relatorio:
-                    k = (r["empresa"], r["tipo"], r["categoria"], r["arquivo"])
-                    totais[k] = totais.get(k, 0) + 1
-                for (empresa_nome, tipo, categoria, arquivo_status), qtd in sorted(totais.items(), key=lambda x: (str(x[0][0]), str(x[0][1]), str(x[0][2]), str(x[0][3]))):
-                    relatorio.append({
-                        "empresa": empresa_nome, "cnpj": "", "tipo": tipo, "categoria": categoria,
-                        "chave": "__TOTAL__", "numero": "", "emissao": "", "valor": "",
-                        "emitente_destinatario": f"TOTAL {categoria}", "situacao": "",
-                        "arquivo": arquivo_status, "pdf": f"Qtd: {qtd}",
-                    })
-
-                zf.writestr(f"{dados['ano']:04d}-{dados['mes']:02d}/_relatorio_fechamento.csv", svc.csv_bytes(relatorio))
+                zf.writestr(
+                    f"{dados['ano']:04d}-{dados['mes']:02d}/_relatorio_fechamento.xlsx",
+                    svc.montar_relatorio_xlsx(relatorio),
+                )
 
             spool.seek(0)
             while True:
