@@ -145,87 +145,58 @@ def _lock_remaining(row: dict[str, Any]) -> int:
     return max(restante, 0)
 
 
-def bind_code(
-    client: Any,
-    *,
-    user_id: str,
-    user_role: str,
-    code: str,
-    user_agent: str | None,
-    ip: str | None = None,
-) -> dict[str, Any]:
-    """Valida o código e vincula a máquina. Devolve machine + token do cookie."""
+def _validate_available_code(
+    client, *, user_id, user_role, code, ip, user_agent):
     row = _latest_available(client, user_id)
     if not row:
         _audit(client, "code_failed", user_id=user_id, ip=ip, user_agent=user_agent,
                detail={"motivo": "sem_codigo_disponivel"})
         raise HTTPException(status_code=400, detail=_GENERIC_ERROR)
-
     if _lock_remaining(row):
-        raise HTTPException(
-            status_code=429,
-            detail="Muitas tentativas. Aguarde alguns minutos e tente novamente.",
-        )
-
+        raise HTTPException(status_code=429, detail="Muitas tentativas. Aguarde alguns minutos e tente novamente.")
     if str(row.get("role_scope")) != str(user_role):
         _registrar_falha(client, row, user_id, ip, user_agent, "escopo_incompativel")
         raise HTTPException(status_code=400, detail=_GENERIC_ERROR)
-
     if not hmac.compare_digest(str(row.get("code_hash") or ""), _hash(code)):
         _registrar_falha(client, row, user_id, ip, user_agent, "codigo_invalido")
         raise HTTPException(status_code=400, detail=_GENERIC_ERROR)
+    return row
 
-    token = device_service.new_token()
-    machine = device_service.create_machine(
-        client, user_id, token, user_agent, kind="cookie"
-    )
-
-    # Atualização condicional: garante uso único mesmo com duas requisições
-    # simultâneas usando o mesmo código.
+def _consume_code(client, row, *, machine_id=None):
     used = client.from_("license_codes").update({
         "status": "usado",
         "used_at": datetime.now(timezone.utc).isoformat(),
-        "machine_id": machine["id"],
+        "machine_id": machine_id,
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }).eq("id", row["id"]).eq("status", "disponivel").execute()
     if not used.data:
+        raise HTTPException(status_code=400, detail=_GENERIC_ERROR)
+
+def redeem_code(client, *, user_id, user_role, code, ip=None, user_agent=None):
+    """Valida o codigo de uso unico e ativa a licenca (sem vinculo de maquina)."""
+    row = _validate_available_code(client, user_id=user_id, user_role=user_role, code=code, ip=ip, user_agent=user_agent)
+    _consume_code(client, row)
+    client.from_("licenses").update({"status": "ativo", "updated_at": datetime.now(timezone.utc).isoformat()}).eq("user_id", user_id).execute()
+    _audit(client, "code_used", user_id=user_id, actor_id=user_id, code_id=row["id"], ip=ip, user_agent=user_agent, detail={"modo": "redeem"})
+    return {"ok": True}
+
+def bind_code(client, *, user_id, user_role, code, user_agent, ip=None):
+    """Valida o codigo e vincula a maquina. Devolve machine + token do cookie."""
+    row = _validate_available_code(client, user_id=user_id, user_role=user_role, code=code, ip=ip, user_agent=user_agent)
+    token = device_service.new_token()
+    machine = device_service.create_machine(client, user_id, token, user_agent, kind="cookie")
+    try:
+        _consume_code(client, row, machine_id=machine["id"])
+    except HTTPException:
         try:
             device_service.revoke_machine(client, machine["id"], user_id)
         except Exception:
             pass
-        _audit(
-            client,
-            "code_failed",
-            user_id=user_id,
-            actor_id=user_id,
-            code_id=row["id"],
-            ip=ip,
-            user_agent=user_agent,
-            detail={"motivo": "codigo_ja_utilizado"},
-        )
-        raise HTTPException(status_code=400, detail=_GENERIC_ERROR)
-
-    _audit(
-        client,
-        "code_used",
-        user_id=user_id,
-        actor_id=user_id,
-        code_id=row["id"],
-        machine_id=machine["id"],
-        ip=ip,
-        user_agent=user_agent,
-    )
-    _audit(
-        client,
-        "machine_bound",
-        user_id=user_id,
-        actor_id=user_id,
-        code_id=row["id"],
-        machine_id=machine["id"],
-        ip=ip,
-        user_agent=user_agent,
-        detail={"kind": "cookie"},
-    )
+        _audit(client, "code_failed", user_id=user_id, actor_id=user_id, code_id=row["id"], ip=ip, user_agent=user_agent, detail={"motivo": "codigo_ja_utilizado"})
+        raise
+    client.from_("licenses").update({"status": "ativo", "updated_at": datetime.now(timezone.utc).isoformat()}).eq("user_id", user_id).execute()
+    _audit(client, "code_used", user_id=user_id, actor_id=user_id, code_id=row["id"], machine_id=machine["id"], ip=ip, user_agent=user_agent)
+    _audit(client, "machine_bound", user_id=user_id, actor_id=user_id, code_id=row["id"], machine_id=machine["id"], ip=ip, user_agent=user_agent, detail={"kind": "cookie"})
     return {"machine": machine, "token": token}
 
 

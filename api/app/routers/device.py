@@ -45,17 +45,20 @@ def status_dispositivo(
 ) -> dict:
     _guard()
     client = get_supabase_admin()
+    # Vínculo de máquina desativado por ora.
+    device_binding_enabled = False
     required = (
-        str(user.get("role")) in {"gestor", "contador"}
+        device_binding_enabled
+        and str(user.get("role")) in {"gestor", "contador"}
         and bool(user.get("device_binding_required"))
     )
-    machine = _current_machine(client, user, request)
-    has_passkey = webauthn_service.has_credentials(client, str(user["id"]))
+    machine = _current_machine(client, user, request) if required else None
+    has_passkey = webauthn_service.has_credentials(client, str(user["id"])) if required else False
     return {
         "required": required,
         "bound": bool(machine) if required else True,
         "has_passkey": has_passkey,
-        "webauthn_available": webauthn_service.available(),
+        "webauthn_available": webauthn_service.available() if required else False,
         "machine": machine,
     }
 
@@ -69,6 +72,25 @@ def vincular_com_codigo(
 ) -> dict:
     _guard()
     client = get_supabase_admin()
+    # Modo sem vinculo de maquina/cookie: valida o codigo e ativa a licenca.
+    device_binding_enabled = False
+    if not device_binding_enabled or not bool(user.get("device_binding_required")):
+        license_code_service.redeem_code(
+            client,
+            user_id=str(user["id"]),
+            user_role=str(user.get("role") or ""),
+            code=payload.code,
+            ip=request.client.host if request.client else None,
+            user_agent=request.headers.get("user-agent"),
+        )
+        return {
+            "required": False,
+            "bound": True,
+            "has_passkey": False,
+            "webauthn_available": False,
+            "machine": None,
+        }
+
     result = license_code_service.bind_code(
         client,
         user_id=str(user["id"]),

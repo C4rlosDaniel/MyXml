@@ -413,7 +413,8 @@ def create_profile(
         days = int(payload.get("days") or 30)
         valid_until = None if days <= 0 else (datetime.now(timezone.utc) + timedelta(days=days)).isoformat()
         lic_patch: dict[str, Any] = {
-            "status": "ativo",
+            # Perfil nasce pendente: acesso só após validar o código de licença.
+            "status": "pendente",
             "valid_until": valid_until,
             "activated_by": actor["id"],
             "updated_at": _now(),
