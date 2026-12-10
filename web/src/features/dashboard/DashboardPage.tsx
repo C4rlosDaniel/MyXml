@@ -189,9 +189,13 @@ export function DashboardPage() {
         return
       }
       try {
-        const cfg = await syncService.config()
+        const [cfg, authorized] = await Promise.all([
+          syncService.config().catch(() => ({ autoSyncEnabled: false })),
+          syncService.listAuthorizedCertificates().catch(() => []),
+        ])
         if (!ativo) return
-        setAutoSync(Boolean(cfg?.autoSyncEnabled))
+        const hasAuthorizedForCompany = (authorized || []).some((c: any) => String(c.companyId || c.company_id || '') === String(empresa))
+        setAutoSync(Boolean((cfg as any)?.autoSyncEnabled) && hasAuthorizedForCompany)
         setAutoSyncState('loaded')
       } catch {
         if (!ativo) return
