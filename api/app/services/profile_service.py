@@ -406,7 +406,8 @@ def create_profile(
             "created_by": actor["id"],
             "max_contadores": max_contadores,
             "permissions": permissions,
-            "device_binding_required": True,
+            # V?nculo de m?quina desativado por ora: acesso segue por login+licen?a.
+            "device_binding_required": False,
         }).eq("id", user_id).execute()
 
         days = int(payload.get("days") or 30)

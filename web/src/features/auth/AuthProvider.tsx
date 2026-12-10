@@ -46,25 +46,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [pendingPasskeySetup, setPendingPasskeySetup] = useState(false)
 
   const loadDevice = useCallback(async (current: Profile | null) => {
-    if (!current || isMockMode) {
+    // V?nculo de m?quina/cookie desativado por ora: acesso por login + licen?a.
+    if (!current) {
       setDevice(null)
       setDeviceError(null)
       return
     }
-    setDeviceLoading(true)
+    setDevice({
+      required: false,
+      bound: true,
+      has_passkey: false,
+      webauthn_available: false,
+      machine: null,
+    })
     setDeviceError(null)
-    try {
-      setDevice(await deviceService.status())
-    } catch (err) {
-      setDevice(null)
-      setDeviceError(
-        err instanceof Error
-          ? err.message
-          : 'Não foi possível verificar este dispositivo.',
-      )
-    } finally {
-      setDeviceLoading(false)
-    }
+    setDeviceLoading(false)
   }, [])
 
   const loadSession = useCallback(async () => {

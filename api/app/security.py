@@ -141,9 +141,13 @@ async def get_current_user(
     path = request.url.path
     role = str(user.get("role") or "")
 
-    # 1) Vínculo do dispositivo. Endpoints de autenticação são a porta de entrada.
+        # 1) V?nculo do dispositivo (desativado por ora).
+    # O acesso segue por login + situa??o da licen?a. O c?digo de licen?a
+    # permanece no cadastro/perfis para controle administrativo.
+    _device_binding_enabled = False
     if (
-        role in {"gestor", "contador"}
+        _device_binding_enabled
+        and role in {"gestor", "contador"}
         and user["device_binding_required"]
         and not path.startswith("/auth")
     ):
@@ -153,10 +157,9 @@ async def get_current_user(
         if machine is None:
             raise HTTPException(
                 status_code=403,
-                detail="Este dispositivo não está vinculado. Informe o código de licença ou use o reconhecimento do dispositivo.",
+                detail="Este dispositivo n?o est? vinculado. Informe o c?digo de licen?a.",
                 headers={"X-Device-Binding": "required"},
             )
-
     # 2) Permissões granulares do CONTADOR (legado com permissions=null passa).
     if role == "contador" and user.get("permissions") is not None:
         required = required_modules_for_request(path, await _document_types(request))
