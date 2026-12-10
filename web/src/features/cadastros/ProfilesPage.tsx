@@ -238,7 +238,7 @@ export function ProfilesPage() {
       setEditing(null)
       await load()
     } catch (err) {
-      showError('N?o foi poss?vel salvar', err instanceof Error ? err.message : undefined)
+      showError('Não foi possível salvar', err instanceof Error ? err.message : undefined)
     } finally {
       setSavingEdit(false)
     }
@@ -282,7 +282,7 @@ export function ProfilesPage() {
       setResetTarget(null)
       setNewPassword('')
     } catch (err) {
-      showError('N?o foi poss?vel redefinir', err instanceof Error ? err.message : undefined)
+      showError('Não foi possível redefinir', err instanceof Error ? err.message : undefined)
     } finally {
       setResetBusy(false)
     }
@@ -303,17 +303,17 @@ export function ProfilesPage() {
         return
       }
       if (!deleteTarget.licenseId) {
-        showError('Licen?a do perfil n?o encontrada.')
+        showError('Licença do perfil não encontrada.')
         return
       }
       setDeleteBusy(true)
       try {
         await licenseService.deleteUser(deleteTarget.licenseId, deleteAdminPassword, profile?.id, deleteData)
-        success('Perfil removido.', deleteData ? 'Usu?rio e dados relacionados removidos.' : 'Usu?rio removido do sistema.')
+        success('Perfil removido.', deleteData ? 'Usuário e dados relacionados removidos.' : 'Usuário removido do sistema.')
         closeDelete()
         await load()
       } catch (err) {
-        showError('N?o foi poss?vel remover', err instanceof Error ? err.message : undefined)
+        showError('Não foi possível remover', err instanceof Error ? err.message : undefined)
       } finally {
         setDeleteBusy(false)
       }
@@ -326,7 +326,7 @@ export function ProfilesPage() {
       closeDelete()
       await load()
     } catch (err) {
-      showError('N?o foi poss?vel remover', err instanceof Error ? err.message : undefined)
+      showError('Não foi possível remover', err instanceof Error ? err.message : undefined)
     } finally {
       setDeleteBusy(false)
     }
@@ -355,7 +355,7 @@ export function ProfilesPage() {
       return
     }
     if (!passwordTarget.licenseId) {
-      showError('Licen?a do perfil n?o encontrada.')
+      showError('Licença do perfil não encontrada.')
       return
     }
     setPasswordBusy(true)
@@ -364,7 +364,7 @@ export function ProfilesPage() {
       setRevealedPassword(senha)
       setShowRevealed(true)
     } catch (err) {
-      showError('N?o foi poss?vel consultar a senha', err instanceof Error ? err.message : undefined)
+      showError('Não foi possível consultar a senha', err instanceof Error ? err.message : undefined)
     } finally {
       setPasswordBusy(false)
     }
@@ -392,7 +392,7 @@ export function ProfilesPage() {
       },
       {
         key: 'status',
-        header: 'Situa??o',
+        header: 'Situação',
         render: (row) => <StatusBadge status={(row.licenseStatus as LicenseStatus) ?? 'pendente'} />,
       },
       {
@@ -420,7 +420,7 @@ export function ProfilesPage() {
       },
       {
         key: 'permissions',
-        header: 'Permiss?es',
+        header: 'Permissões',
         render: (row) =>
           row.role !== 'contador' ? (
             <span className="text-txt-muted">Acesso completo</span>
@@ -435,7 +435,7 @@ export function ProfilesPage() {
       },
       {
         key: 'actions',
-        header: 'A?es',
+        header: 'A??es',
         render: (row) => {
           if (row.role === 'admin') return <span className="text-txt-muted">?</span>
           return (
@@ -473,7 +473,7 @@ export function ProfilesPage() {
                 loadingText="Gerando..."
                 onClick={() => void generateCode(row)}
               >
-                <RefreshCw className="h-3.5 w-3.5" /> Novo c?digo
+                <RefreshCw className="h-3.5 w-3.5" /> Novo código
               </Button>
               <Button size="sm" variant="danger" onClick={() => setDeleteTarget(row)}>
                 <Trash2 className="h-3.5 w-3.5" /> Excluir
@@ -772,7 +772,7 @@ export function ProfilesPage() {
             />
             <div>
               <label className="mb-1.5 block text-xs font-medium text-txt-secondary" htmlFor="edit-status">
-                Situa?o da licen?a
+                Situação da licença
               </label>
               <select
                 id="edit-status"
@@ -798,7 +798,7 @@ export function ProfilesPage() {
                 value={editForm.days}
                 onChange={(event) => setEditForm({ ...editForm, days: event.target.value })}
               >
-                <option value="">N?o alterar</option>
+                <option value="">Não alterar</option>
                 {DURATIONS.map((option) => (
                   <option key={option.value} value={String(option.value)}>
                     {option.label}
@@ -864,7 +864,7 @@ export function ProfilesPage() {
         open={codeModal !== null}
         onOpenChange={(open) => !open && setCodeModal(null)}
         title="Código de licença"
-        description={`Repasse este c?digo para ${codeModal?.name ?? 'o usu?rio'}. Ele n?o ser? exibido novamente.`}
+        description={`Repasse este código para ${codeModal?.name ?? 'o usuário'}. Ele não será exibido novamente.`}
         size="sm"
         footer={
           <Button variant="secondary" onClick={() => setCodeModal(null)}>
@@ -897,7 +897,7 @@ export function ProfilesPage() {
         open={resetTarget !== null}
         onOpenChange={(open) => !open && setResetTarget(null)}
         title="Redefinir senha"
-        description={`Defina uma nova senha para ${resetTarget?.fullName ?? 'o usu?rio'}.`}
+        description={`Defina uma nova senha para ${resetTarget?.fullName ?? 'o usuário'}.`}
         size="sm"
         footer={
           <>
@@ -923,7 +923,7 @@ export function ProfilesPage() {
         open={deleteTarget !== null}
         onOpenChange={(open) => !open && closeDelete()}
         title="Excluir perfil"
-        description={`Excluir ${deleteTarget?.fullName ?? 'o perfil'}? Esta a??o n?o pode ser desfeita.`}
+        description={`Excluir ${deleteTarget?.fullName ?? 'o perfil'}? Esta ação não pode ser desfeita.`}
         size="sm"
         footer={
           <>
@@ -938,7 +938,7 @@ export function ProfilesPage() {
       >
         <div className="space-y-4">
           <div className="rounded-sm border border-danger-border bg-danger-soft p-3 text-sm text-danger-fg">
-            O acesso, a licen?a e os v?nculos deste usu?rio ser?o removidos.
+            O acesso, a licença e os vínculos deste usuário serão removidos.
           </div>
           {actorRole === 'admin' && (
             <>
@@ -964,9 +964,9 @@ export function ProfilesPage() {
                   onChange={(e) => setDeleteData(e.target.checked)}
                 />
                 <span>
-                  <span className="font-medium text-txt-primary">Apagar tamb?m todos os dados relacionados</span>
+                  <span className="font-medium text-txt-primary">Apagar também todos os dados relacionados</span>
                   <span className="mt-1 block text-xs text-txt-muted">
-                    Remove empresas em que este usu?rio ? o ?nico membro, incluindo documentos/XMLs, certificados, etiquetas, SPED e arquivos no storage. Empresas compartilhadas com outros usu?rios n?o s?o apagadas.
+                    Remove empresas em que este usuário é o único membro, incluindo documentos/XMLs, certificados, etiquetas, SPED e arquivos no storage. Empresas compartilhadas com outros usuários não são apagadas.
                   </span>
                 </span>
               </label>
@@ -979,8 +979,8 @@ export function ProfilesPage() {
       <Modal
         open={passwordTarget !== null}
         onOpenChange={(open) => !open && closePassword()}
-        title="Visualizar senha do usu?rio"
-        description={`Confirme sua senha de administrador para ver a senha de ${passwordTarget?.fullName ?? 'o usu?rio'}.`}
+        title="Visualizar senha do usuário"
+        description={`Confirme sua senha de administrador para ver a senha de ${passwordTarget?.fullName ?? 'o usuário'}.`}
         size="sm"
         footer={
           <>
