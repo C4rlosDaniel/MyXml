@@ -12,7 +12,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from app.services import device_service, license_code_service, password_vault
+from app.services import action_history_service, device_service, license_code_service, password_vault
 from app.services.access import allowed_company_ids
 from app.services.permissions import normalize_permissions
 from app.services.supabase_client import get_supabase_admin, maybe_data
@@ -459,6 +459,21 @@ def create_profile(
         )
 
         profile = _profile_out(client, _target_or_404(client, user_id))
+        try:
+            action_history_service.record_action(
+                client,
+                actor=actor,
+                action_code="PERFIL_CRIADO",
+                action_label=f"Criou o perfil {full_name} ({role})",
+                module="perfis",
+                result="sucesso",
+                target_type="perfil",
+                target_id=user_id,
+                target_name=full_name,
+                details={"role": role, "email": email, "max_contadores": max_contadores},
+            )
+        except Exception:
+            pass
         return {"profile": profile, "license_code": code}
     except Exception:
         # Rollback best-effort: não deixa usuário órfão no Auth.

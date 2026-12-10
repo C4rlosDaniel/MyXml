@@ -22,6 +22,7 @@ from app.routers import (
     device,
     documents,
     download,
+    history,
     empresas,
     health,
     jobs,
@@ -89,6 +90,7 @@ app.include_router(licenses.router)
 app.include_router(profiles.router)
 app.include_router(notes.router)
 app.include_router(download.router)
+app.include_router(history.router)
 app.include_router(empresas.router)
 app.include_router(nfe.router)
 app.include_router(nfe_emitidas.router)

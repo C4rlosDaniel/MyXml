@@ -1,0 +1,108 @@
+﻿from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import PlainTextResponse
+
+from app.security import get_current_user
+from app.services.supabase_client import get_supabase_admin
+from app.services import action_history_service
+
+router = APIRouter(prefix="/history", tags=["history"])
+
+
+def _parse_period(period: Optional[str], date_from: Optional[str], date_to: Optional[str]):
+    now = datetime.now(timezone.utc)
+    df = None
+    dt = None
+    if period == "today":
+        df = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+    elif period == "7d":
+        df = (now - timedelta(days=7)).isoformat()
+    elif period == "30d":
+        df = (now - timedelta(days=30)).isoformat()
+    elif period == "custom":
+        df = date_from
+        dt = date_to
+    return df, dt
+
+
+@router.get("/actions")
+def list_actions(
+    request: Request,
+    period: Optional[str] = Query(None),
+    date_from: Optional[str] = Query(None),
+    date_to: Optional[str] = Query(None),
+    q: Optional[str] = Query(None),
+    result: Optional[str] = Query(None),
+    module: Optional[str] = Query(None),
+    actor_user_id: Optional[str] = Query(None),
+    company_id: Optional[str] = Query(None),
+    action_code: Optional[str] = Query(None),
+    limit: int = Query(30, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    user=Depends(get_current_user),
+):
+    client = get_supabase_admin()
+    df, dt = _parse_period(period, date_from, date_to)
+    filters = {
+        "date_from": df,
+        "date_to": dt,
+        "q": q,
+        "result": result,
+        "module": module,
+        "actor_user_id": actor_user_id,
+        "company_id": company_id,
+        "action_code": action_code,
+    }
+    return action_history_service.list_actions(client, actor=user, filters=filters, limit=limit, offset=offset)
+
+
+@router.get("/actions/export.csv")
+def export_actions(
+    period: Optional[str] = Query(None),
+    date_from: Optional[str] = Query(None),
+    date_to: Optional[str] = Query(None),
+    q: Optional[str] = Query(None),
+    result: Optional[str] = Query(None),
+    module: Optional[str] = Query(None),
+    actor_user_id: Optional[str] = Query(None),
+    company_id: Optional[str] = Query(None),
+    action_code: Optional[str] = Query(None),
+    user=Depends(get_current_user),
+):
+    client = get_supabase_admin()
+    df, dt = _parse_period(period, date_from, date_to)
+    filters = {
+        "date_from": df,
+        "date_to": dt,
+        "q": q,
+        "result": result,
+        "module": module,
+        "actor_user_id": actor_user_id,
+        "company_id": company_id,
+        "action_code": action_code,
+    }
+    csv_text = action_history_service.export_actions_csv(client, actor=user, filters=filters)
+    # registra exportação (sem IP no arquivo para quem não pode ver, já tratado)
+    action_history_service.record_action(
+        client,
+        actor=user,
+        action_code="HISTORICO_EXPORTADO",
+        action_label=f"Exportou histórico de ações ({len(csv_text.splitlines())-1} registros)",
+        module="historico",
+        result="sucesso",
+        origin="manual",
+        details={"filtros": {k:v for k,v in filters.items() if v}},
+        request=None,
+        ip_address=None,
+    )
+    return PlainTextResponse(csv_text, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": "attachment; filename=historico-acoes.csv"})
+
+
+@router.get("/actions/{action_id}")
+def get_action(action_id: str, user=Depends(get_current_user)):
+    client = get_supabase_admin()
+    return action_history_service.get_action(client, actor=user, action_id=action_id)
