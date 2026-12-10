@@ -137,6 +137,9 @@ export function DashboardPage() {
   const canCheckCertificate = canAccess(profile, 'baixar_nfe_recebida')
   const [docs, setDocs] = useState<DocumentItem[]>([])
   const [total, setTotal] = useState(0)
+  const [summaryValor, setSummaryValor] = useState(0)
+  const [summaryByType, setSummaryByType] = useState<Record<DocumentType, number>>({ nfe_recebida: 0, nfe_emitida: 0, nfce: 0, nfse: 0 })
+  const [summaryByStatus, setSummaryByStatus] = useState<Record<string, number>>({})
   const [loading, setLoading] = useState(true)
   const [certInfo, setCertInfo] = useState<CertificateInfo | null>(null)
   const [syncInfo, setSyncInfo] = useState<Partial<Record<DocumentType, SyncInfo>>>({})
@@ -155,6 +158,9 @@ export function DashboardPage() {
     const empresa = selectedCompanyId
     setDocs([])
     setTotal(0)
+    setSummaryValor(0)
+    setSummaryByType({ nfe_recebida: 0, nfe_emitida: 0, nfce: 0, nfse: 0 })
+    setSummaryByStatus({})
     setCertInfo(null)
     setSyncInfo({})
     setAutoSync(false)
@@ -221,49 +227,26 @@ export function DashboardPage() {
         setLoading(false)
         return
       }
-      let totalRecebido = false
       try {
-        // A empresa selecionada é a única fonte de company_id; certificado não reatribui.
-        // Para contador com permissões granulares, limita aos tipos autorizados.
+        // Usa resumo local do sistema (document_index/tabelas locais). Sem consulta SEFAZ.
         const types = allowedDocumentTypes.length ? allowedDocumentTypes : undefined
-        const first = await documentsService.list({
-          companyId: empresa!,
-          types,
-          page: 1,
-          pageSize: 50,
-          sort: 'issue_desc',
-        })
+        const summary = await documentsService.dashboardSummary(empresa!, types)
         if (!ativo) return
-        let itens = first.items
-        const totalReal = Number(first.total) || 0
-        setTotal(totalReal)
+        setDocs(summary.recent || [])
+        setTotal(Number(summary.total) || 0)
+        setSummaryValor(Number(summary.valorTotal) || 0)
+        setSummaryByType((summary.byType || {}) as Record<DocumentType, number>)
+        setSummaryByStatus(summary.byStatus || {})
         setTotalState('loaded')
-        totalRecebido = true
-        const paginas = Math.ceil(totalReal / 50)
-        if (paginas > 1) {
-          const restantes = await Promise.all(
-            Array.from({ length: paginas - 1 }, (_, i) =>
-              documentsService.list({
-                companyId: empresa!,
-                types,
-                page: i + 2,
-                pageSize: 50,
-                sort: 'issue_desc',
-              }),
-            ),
-          )
-          if (!ativo) return
-          itens = [...itens, ...restantes.flatMap((r) => r.items)]
-        }
-        setDocs(itens)
         setValorState('loaded')
       } catch {
         if (!ativo) return
         setDocs([])
-        if (!totalRecebido) {
-          setTotal(0)
-          setTotalState('error')
-        }
+        setTotal(0)
+        setSummaryValor(0)
+        setSummaryByType({ nfe_recebida: 0, nfe_emitida: 0, nfce: 0, nfse: 0 })
+        setSummaryByStatus({})
+        setTotalState('error')
         setValorState('error')
       } finally {
         if (ativo) setLoading(false)
@@ -311,25 +294,15 @@ export function DashboardPage() {
     }
   }
 
-  const valorTotal = useMemo(
-    () => docs.reduce((acc, d) => acc + (Number(d.valor) || 0), 0),
-    [docs],
-  )
+  const valorTotal = summaryValor
 
   const typeCounts = useMemo(() => {
     const counts = { nfe_recebida: 0, nfe_emitida: 0, nfce: 0, nfse: 0 } as Record<DocumentType, number>
-    for (const d of docs) counts[d.documentType] = (counts[d.documentType] || 0) + 1
+    for (const k of Object.keys(counts) as DocumentType[]) counts[k] = Number(summaryByType[k] || 0)
     return counts
-  }, [docs])
+  }, [summaryByType])
 
-  const situacaoCounts = useMemo(() => {
-    const counts: Record<string, number> = {}
-    for (const d of docs) {
-      const s = normalizeStatus(d.situacao)
-      counts[s] = (counts[s] || 0) + 1
-    }
-    return counts
-  }, [docs])
+  const situacaoCounts = summaryByStatus
 
   const dias = diasParaVencer(certInfo?.validade)
   const certVencido = dias !== null && dias < 0

@@ -2122,6 +2122,114 @@ def _gerar_xlsx_export(*, client, company_id: str, ctx: dict, colunas: list[dict
     return tmp, total
 
 
+@router.get("/dashboard-summary")
+def dashboard_summary(
+    company_id: str = Query(..., min_length=1),
+    type: list[str] = Query(default=[]),
+    user: dict = Depends(get_current_user),
+) -> dict:
+    "Resumo do dashboard usando apenas dados locais (document_index). Sem consulta SEFAZ."
+    _guard()
+    client = get_supabase_admin()
+    _acesso_empresa(company_id, user, client)
+    tipos = [_normalizar_tipo(t) for t in _lista_param(type)] or ["nfce", "nfe_recebida", "nfe_emitida", "nfse"]
+
+    def _norm_status(s: str) -> str:
+        v = (s or "").lower()
+        if "cancel" in v: return "cancelada"
+        if "rejeit" in v or "deneg" in v: return "rejeitada"
+        if "autor" in v or "conclu" in v or "emitid" in v: return "autorizada"
+        if "pend" in v or "rascun" in v or "enviad" in v or "process" in v: return "enviada"
+        return v or "enviada"
+
+    total = 0
+    valor_total = 0.0
+    by_type = {t: 0 for t in tipos}
+    by_status: dict[str, int] = {}
+    recent: list[dict] = []
+
+    if settings.document_index_enabled:
+        offset = 0
+        page = 1000
+        while True:
+            q = (
+                client.from_("document_index")
+                .select("document_type,document_key,document_number,document_series,issued_at,valor,situacao,emitente_nome,destinatario_nome,emitente_cnpj,destinatario_cnpj,created_at", count="exact")
+                .eq("company_id", company_id)
+                .in_("document_type", tipos)
+                .order("issued_at", desc=True)
+                .range(offset, offset + page - 1)
+            )
+            res = q.execute()
+            rows = res.data or []
+            if offset == 0:
+                total = int(res.count or 0)
+            for r in rows:
+                dt = str(r.get("document_type") or "")
+                by_type[dt] = by_type.get(dt, 0) + 1
+                try:
+                    valor_total += float(r.get("valor") or 0)
+                except Exception:
+                    pass
+                st = _norm_status(str(r.get("situacao") or ""))
+                by_status[st] = by_status.get(st, 0) + 1
+                if len(recent) < 10:
+                    recent.append({
+                        "id": f"{dt}:{r.get('document_key')}",
+                        "companyId": company_id,
+                        "documentType": dt,
+                        "tipoLabel": {"nfe_recebida":"NF-e recebida","nfe_emitida":"NF-e emitida","nfce":"NFC-e","nfse":"NFS-e"}.get(dt, dt),
+                        "chave": r.get("document_key"),
+                        "numero": r.get("document_number"),
+                        "serie": r.get("document_series"),
+                        "emitidaEm": r.get("issued_at"),
+                        "valor": r.get("valor"),
+                        "situacao": r.get("situacao") or "",
+                        "emitenteCnpj": r.get("emitente_cnpj"),
+                        "destinatarioCnpj": r.get("destinatario_cnpj"),
+                        "emitenteNome": r.get("emitente_nome") or "",
+                        "destinatarioNome": r.get("destinatario_nome") or "",
+                    })
+            if len(rows) < page:
+                break
+            offset += page
+            if offset > 20000:
+                break
+    else:
+        for dt, table, fields, mapper in [
+            ("nfe_emitida","nfe_emitidas_notes","id, company_id, chave, numero, serie, emitida_em, valor, situacao, emitente_cnpj, destinatario_cnpj, storage_path", _map_nfe_emitida),
+            ("nfe_recebida","nfe_notes","id, company_id, chave, numero, serie, emitida_em, valor, situacao, emitente_cnpj, destinatario_cnpj, storage_path", _map_nfe_recebida),
+            ("nfce","notes","id, company_id, chave, numero, serie, emitida_em, valor, situacao, client_name, storage_path", _map_nfce),
+            ("nfse","nfse_notes","id, company_id, nsu, chave, numero, serie, emitida_em, valor, situacao, prestador_cnpj, tomador_cnpj, storage_path", _map_nfse),
+        ]:
+            if dt not in tipos:
+                continue
+            rows = _fetch_table(client, table, fields, company_id, None, None, None, 'emitida_em')
+            by_type[dt] = len(rows)
+            for row in rows:
+                item = mapper(row)
+                total += 1
+                try:
+                    valor_total += float(item.get('valor') or 0)
+                except Exception:
+                    pass
+                st = _norm_status(str(item.get('situacao') or ''))
+                by_status[st] = by_status.get(st, 0) + 1
+                recent.append(item)
+        recent.sort(key=lambda it: (it.get('emitidaEm') or ''), reverse=True)
+        recent = recent[:10]
+
+    return {
+        "companyId": company_id,
+        "source": "local",
+        "total": total,
+        "valorTotal": round(valor_total, 2),
+        "byType": by_type,
+        "byStatus": by_status,
+        "recent": recent,
+    }
+
+
 @router.post("/export")
 def exportar_documentos(payload: dict, user: dict = Depends(get_current_user)):
     """Exporta relat?rio (XLSX) por filtros/sele??o. Sem gravar arquivo no banco/Storage."""

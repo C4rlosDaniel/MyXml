@@ -40,6 +40,16 @@ export interface DocumentsResponse {
   source?: string
 }
 
+export interface DashboardSummary {
+  companyId: string
+  source: string
+  total: number
+  valorTotal: number
+  byType: Record<string, number>
+  byStatus: Record<string, number>
+  recent: DocumentItem[]
+}
+
 type Row = Record<string, unknown>
 
 function mapTag(row: Row): Tag {
@@ -219,6 +229,12 @@ export const documentsService = {
       valorTotal: null,
       source: 'legacy',
     }
+  },
+
+  async dashboardSummary(companyId: string, types?: DocumentType[]): Promise<DashboardSummary> {
+    const params = new URLSearchParams({ company_id: companyId })
+    for (const t of types ?? []) params.append('type', t)
+    return apiRequest<DashboardSummary>(`/documents/dashboard-summary?${params.toString()}`)
   },
 
   async getSyncState(companyId: string, documentType: DocumentType): Promise<{ lastFullSyncAt: string | null; status: string | null }> {
