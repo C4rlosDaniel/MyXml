@@ -655,14 +655,38 @@ def update_profile(
 
         # vínculos cert/empresa
         if certs_changed and str(before.get("certificate_company_ids")) != str(after.get("certificate_company_ids")):
+            before_ids = {str(x) for x in (before.get("certificate_company_ids") or [])}
+            after_ids = {str(x) for x in (after.get("certificate_company_ids") or [])}
+            added = sorted(after_ids - before_ids)
+            removed = sorted(before_ids - after_ids)
             action_history_service.record_action(
                 client, actor=actor, action_code="PERFIL_VINCULOS_ALTERADOS",
                 action_label=f"Alterou vínculos de empresas/certificados de {target_name}",
                 module="perfis", result="sucesso",
                 target_type="perfil", target_id=str(user_id), target_name=target_name,
-                details={"before": {"certificate_company_ids": before.get("certificate_company_ids")}, "after": {"certificate_company_ids": after.get("certificate_company_ids")}},
+                details={"before": {"certificate_company_ids": before.get("certificate_company_ids")}, "after": {"certificate_company_ids": after.get("certificate_company_ids")}, "adicionados": added, "removidos": removed},
                 ip_address=ip,
             )
+            for cid in added:
+                action_history_service.record_action(
+                    client, actor=actor, action_code="CERT_VINCULADO",
+                    action_label=f"Vinculou certificado/empresa ao perfil {target_name}",
+                    module="certificados", result="sucesso", origin="manual",
+                    target_type="perfil", target_id=str(user_id), target_name=target_name,
+                    company_id=cid,
+                    details={"perfil_id": str(user_id), "company_id": cid},
+                    ip_address=ip,
+                )
+            for cid in removed:
+                action_history_service.record_action(
+                    client, actor=actor, action_code="CERT_DESVINCULADO",
+                    action_label=f"Desvinculou certificado/empresa do perfil {target_name}",
+                    module="certificados", result="sucesso", origin="manual",
+                    target_type="perfil", target_id=str(user_id), target_name=target_name,
+                    company_id=cid,
+                    details={"perfil_id": str(user_id), "company_id": cid},
+                    ip_address=ip,
+                )
 
         # nome/outros
         other_changes = []

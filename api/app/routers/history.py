@@ -149,3 +149,21 @@ def register_logout(request: Request, user=Depends(get_current_user)):
         request=request,
     )
     return {"ok": True}
+
+
+@router.get("/notifications")
+def list_notifications(limit: int = Query(20, ge=1, le=50), offset: int = Query(0, ge=0), user=Depends(get_current_user)):
+    client = get_supabase_admin()
+    return action_history_service.list_notifications(client, actor=user, limit=limit, offset=offset)
+
+
+@router.post("/notifications/read-all")
+def read_all_notifications(user=Depends(get_current_user)):
+    client = get_supabase_admin()
+    return action_history_service.mark_all_notifications_read(client, actor=user)
+
+
+@router.post("/notifications/{notification_id}/read")
+def read_notification(notification_id: str, user=Depends(get_current_user)):
+    client = get_supabase_admin()
+    return action_history_service.mark_notification_read(client, actor=user, notification_id=notification_id)

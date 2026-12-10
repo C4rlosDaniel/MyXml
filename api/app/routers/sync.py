@@ -3,13 +3,14 @@ from __future__ import annotations
 import threading
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from app.config import settings
 from app.security import get_current_user
 from app.services.access import allowed_company_ids
 from app.services import system_settings
 from app.services.supabase_client import get_supabase_admin
+from app.services import action_history_service
 
 router = APIRouter(prefix="/sync", tags=["sync"])
 DOC_TYPES = {"nfce", "nfe_recebida", "nfe_emitida", "nfse"}
@@ -71,7 +72,7 @@ def create_schedule(payload: dict, user: dict = Depends(get_current_user)) -> di
 
 
 @router.post("/jobs")
-def enqueue_job(payload: dict, user: dict = Depends(get_current_user)) -> dict:
+def enqueue_job(payload: dict, request: Request, user: dict = Depends(get_current_user)) -> dict:
     _guard()
     client = get_supabase_admin()
     company_id = str(payload.get("company_id") or "").strip()
@@ -93,6 +94,21 @@ def enqueue_job(payload: dict, user: dict = Depends(get_current_user)) -> dict:
         "reason": str(payload.get("reason") or "manual"),
     }
     res = client.from_("document_sync_jobs").insert(row).execute()
+    try:
+        action_history_service.record_action(
+            client,
+            actor=user,
+            action_code='BUSCA_MANUAL_INICIADA',
+            action_label=f'Iniciou busca manual ({doc_type})',
+            module='documentos',
+            result='sucesso',
+            origin='manual',
+            company_id=company_id,
+            details={'resumo': {'document_type': doc_type, 'mode': mode, 'reason': row['reason']}},
+            request=request,
+        )
+    except Exception:
+        pass
     return {"item": (res.data or [row])[0]}
 
 
@@ -407,7 +423,7 @@ def list_authorized_certificates(user: dict = Depends(get_current_user)) -> dict
 
 
 @router.post('/authorize')
-def authorize_automatic_search(payload: dict, user: dict = Depends(get_current_user)) -> dict:
+def authorize_automatic_search(payload: dict, request: Request, user: dict = Depends(get_current_user)) -> dict:
     "Autorizacao do usuario comum: agenda busca automatica a cada 12 horas para os tipos do certificado."
     _guard()
     client = get_supabase_admin()
@@ -507,6 +523,21 @@ def authorize_automatic_search(payload: dict, user: dict = Depends(get_current_u
 
     if enfileirados:
         _kick_worker()
+    try:
+        action_history_service.record_action(
+            client,
+            actor=user,
+            action_code='BUSCA_AUTO_ATIVADA',
+            action_label=f'Ativou busca automática para {len(empresas_alvo)} empresa(s)',
+            module='documentos',
+            result='sucesso',
+            origin='manual',
+            company_id=company_id,
+            details={'resumo': {'empresas': len(empresas_alvo), 'tipos': tipos, 'enfileirados': enfileirados}},
+            request=request,
+        )
+    except Exception:
+        pass
     return {
         'ok': True,
         'companies_count': len(empresas_alvo),
@@ -519,6 +550,7 @@ def authorize_automatic_search(payload: dict, user: dict = Depends(get_current_u
 
 @router.delete('/authorize')
 def revoke_automatic_search(
+    request: Request,
     company_id: str = Query(..., min_length=1),
     user: dict = Depends(get_current_user),
 ) -> dict:
@@ -530,10 +562,26 @@ def revoke_automatic_search(
     if user.get('id'):
         q = q.eq('owner_user_id', user.get('id'))
     q.execute()
+    try:
+        action_history_service.record_action(
+            client,
+            actor=user,
+            action_code='BUSCA_AUTO_DESATIVADA',
+            action_label=f'Desativou busca automática para {len(empresas)} empresa(s)',
+            module='documentos',
+            result='sucesso',
+            origin='manual',
+            company_id=company_id,
+            details={'resumo': {'empresas': len(empresas)}},
+            request=request,
+        )
+    except Exception:
+        pass
     return {'ok': True, 'companies_count': len(empresas)}
 
 @router.delete('/schedules/bulk')
 def cancel_schedule_bulk(
+    request: Request,
     company_id: str = Query(..., min_length=1),
     document_type: str = Query(..., min_length=1),
     user: dict = Depends(get_current_user),
@@ -549,6 +597,21 @@ def cancel_schedule_bulk(
     if user.get('id'):
         q = q.eq('owner_user_id', user.get('id'))
     q.execute()
+    try:
+        action_history_service.record_action(
+            client,
+            actor=user,
+            action_code='BUSCA_AUTO_DESATIVADA',
+            action_label=f'Desativou busca automatica ({document_type}) para {len(empresas)} empresa(s)',
+            module='documentos',
+            result='sucesso',
+            origin='manual',
+            company_id=company_id,
+            details={'resumo': {'empresas': len(empresas), 'document_type': document_type}},
+            request=request,
+        )
+    except Exception:
+        pass
     return {'ok': True, 'companies_count': len(empresas)}
 
 

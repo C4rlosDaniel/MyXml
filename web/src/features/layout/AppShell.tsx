@@ -85,49 +85,45 @@ export function AppShell() {
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [expandedNav, setExpandedNav] = useState<string | null>(null)
   const [notifOpen, setNotifOpen] = useState(false)
-  const [notifs, setNotifs] = useState<{id:string;action_label:string;created_at:string;origin:string;actor_role:string;module:string;result:string}[]>([])
+  const [notifs, setNotifs] = useState<{id:string;action_label?:string|null;created_at:string;read_at?:string|null;action_history_id:string;result?:string|null}[]>([])
+  const [notifUnread, setNotifUnread] = useState(0)
   const [notifLoading, setNotifLoading] = useState(false)
   const lastG = useRef(0)
 
-  const lastSeenKey = `myxml-notif-seen:${profile?.id ?? 'anon'}`
-  const [notifLastSeen, setNotifLastSeen] = useState<string>('')
-
-  useEffect(() => {
-    setNotifLastSeen(localStorage.getItem(lastSeenKey) || '')
-  }, [lastSeenKey])
+  const canSeeNotifs = profile?.role === 'admin' || profile?.role === 'gestor' || profile?.role === 'contador'
 
   const loadNotifs = useCallback(async () => {
-    if (!profile) return
+    if (!profile || !canSeeNotifs) return
     setNotifLoading(true)
     try {
       const mod = await import('@/services/history.service')
-      const data = await mod.historyService.list({ limit: 15, offset: 0 })
-      const items = (data.items || []).filter((i: any) => i.origin === 'automatica' || i.origin === 'sistema' || i.actor_role === 'sistema')
-      setNotifs(items.slice(0, 10) as any)
+      const data = await mod.historyService.listNotifications(10)
+      setNotifs((data.items || []) as any)
+      setNotifUnread(data.unread || 0)
     } catch {
       // silencioso: sininho não deve quebrar o shell
     } finally {
       setNotifLoading(false)
     }
-  }, [profile?.id])
+  }, [profile?.id, canSeeNotifs])
 
   useEffect(() => { loadNotifs() }, [loadNotifs])
   useEffect(() => {
-    const id = window.setInterval(loadNotifs, 60000)
-    return () => window.clearInterval(id)
-  }, [loadNotifs])
+    if (!canSeeNotifs) return
+    const tick = () => { if (!document.hidden) void loadNotifs() }
+    const id = window.setInterval(tick, 60000)
+    document.addEventListener('visibilitychange', tick)
+    return () => { window.clearInterval(id); document.removeEventListener('visibilitychange', tick) }
+  }, [loadNotifs, canSeeNotifs])
 
-  const unreadNotifs = useMemo(() => {
-    if (!notifLastSeen) return notifs.length
-    const seen = new Date(notifLastSeen).getTime()
-    return notifs.filter((n) => new Date(n.created_at).getTime() > seen).length
-  }, [notifs, notifLastSeen])
-
-  const markNotifsSeen = useCallback(() => {
-    const now = new Date().toISOString()
-    localStorage.setItem(lastSeenKey, now)
-    setNotifLastSeen(now)
-  }, [lastSeenKey])
+  const markAllNotifsRead = useCallback(async () => {
+    try {
+      const mod = await import('@/services/history.service')
+      await mod.historyService.markAllNotificationsRead()
+      setNotifUnread(0)
+      setNotifs((prev) => prev.map((n) => ({ ...n, read_at: n.read_at || new Date().toISOString() })))
+    } catch { /* ignore */ }
+  }, [])
 
   useEffect(() => {
     localStorage.setItem('myxml-sidebar', collapsed ? 'collapsed' : 'expanded')
@@ -539,7 +535,8 @@ export function AppShell() {
               </DropdownMenu.Portal>
             </DropdownMenu.Root>
 
-            <DropdownMenu.Root open={notifOpen} onOpenChange={(o) => { setNotifOpen(o); if (o) { loadNotifs(); markNotifsSeen(); } }}>
+            {canSeeNotifs && (
+            <DropdownMenu.Root open={notifOpen} onOpenChange={(o) => { setNotifOpen(o); if (o) { loadNotifs(); } }}>
               <DropdownMenu.Trigger asChild>
                 <button
                   aria-label="Notificações do sistema"
@@ -547,9 +544,9 @@ export function AppShell() {
                   title="Notificações"
                 >
                   <Bell className="h-4 w-4" />
-                  {unreadNotifs > 0 && (
+                  {notifUnread > 0 && (
                     <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold text-accent-on">
-                      {unreadNotifs > 9 ? '9+' : unreadNotifs}
+                      {notifUnread > 9 ? '9+' : notifUnread}
                     </span>
                   )}
                 </button>
@@ -558,9 +555,10 @@ export function AppShell() {
                 <DropdownMenu.Content align="end" sideOffset={6} className="surface-raised z-50 w-[340px] p-2 shadow-md">
                   <div className="flex items-center justify-between px-2 py-1.5">
                     <p className="text-sm font-semibold text-txt-primary">Notificações</p>
-                    <button type="button" className="text-xs text-primary-fg hover:underline" onClick={() => { setNotifOpen(false); requestNavigation(() => navigate('/historico')); }}>
-                      Ver histórico
-                    </button>
+                    <div className="flex items-center gap-2">
+                      {notifUnread > 0 && <button type="button" className="text-xs text-txt-secondary hover:underline" onClick={() => { void markAllNotifsRead() }}>Marcar lidas</button>}
+                      <button type="button" className="text-xs text-primary-fg hover:underline" onClick={() => { setNotifOpen(false); requestNavigation(() => navigate('/historico')); }}>Ver histórico</button>
+                    </div>
                   </div>
                   <DropdownMenu.Separator className="my-1 h-px bg-line" />
                   {notifLoading && <p className="px-3 py-3 text-sm text-txt-secondary">Carregando...</p>}
@@ -571,15 +569,21 @@ export function AppShell() {
                     <DropdownMenu.Item
                       key={n.id}
                       className="cursor-pointer rounded-sm px-3 py-2 outline-none data-[highlighted]:bg-hover"
-                      onSelect={() => requestNavigation(() => navigate(`/historico?id=${n.id}`))}
+                      onSelect={() => {
+                        void import('@/services/history.service').then(m => m.historyService.markNotificationRead(n.id).catch(() => {}))
+                        setNotifs((prev) => prev.map(x => x.id === n.id ? { ...x, read_at: x.read_at || new Date().toISOString() } : x))
+                        setNotifUnread((prev) => Math.max(0, prev - (n.read_at ? 0 : 1)))
+                        requestNavigation(() => navigate(`/historico?id=${n.action_history_id}`))
+                      }}
                     >
-                      <p className="text-sm text-txt-primary line-clamp-2">{n.action_label}</p>
+                      <p className={`text-sm line-clamp-2 ${n.read_at ? 'text-txt-secondary' : 'text-txt-primary font-medium'}`}>{n.action_label || 'Atividade do sistema'}</p>
                       <p className="mt-0.5 text-[11px] text-txt-muted">{new Date(n.created_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}</p>
                     </DropdownMenu.Item>
                   ))}
                 </DropdownMenu.Content>
               </DropdownMenu.Portal>
             </DropdownMenu.Root>
+            )}
 
             <ThemeToggle />
 

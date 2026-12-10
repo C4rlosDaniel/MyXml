@@ -141,7 +141,13 @@ def record_action(
             "details": details or None,
             "ip_address": ip,
         }
-        client.table("action_history").insert(payload).execute()
+        res = client.table("action_history").insert(payload).execute()
+        row = (res.data or [None])[0]
+        if row:
+            try:
+                _create_notifications_for_action(client, row)
+            except Exception:
+                log.exception("Falha ao gerar notificações para action_history id=%s", row.get("id"))
     except Exception:
         # Auditoria nunca deve quebrar a operação principal, mas não pode ser silenciosa.
         log.exception("Falha ao registrar action_history action_code=%s target_id=%s", action_code, target_id)
@@ -188,6 +194,134 @@ def _apply_filters(query, *, actor: dict[str, Any], filters: dict[str, Any]):
             ])
         )
     return query
+
+
+def _admin_user_ids(client) -> list[str]:
+    try:
+        rows = client.table("profiles").select("id,role").eq("role", "admin").execute().data or []
+        return [str(r["id"]) for r in rows if r.get("id")]
+    except Exception:
+        return []
+
+
+def _member_ids_for_company(client, company_id: str | None, roles: list[str]) -> list[str]:
+    if not company_id:
+        return []
+    try:
+        rows = client.table("company_members").select("user_id,role").eq("company_id", company_id).in_("role", roles).execute().data or []
+        return [str(r["user_id"]) for r in rows if r.get("user_id")]
+    except Exception:
+        return []
+
+
+def _user_role(client, user_id: str | None) -> str | None:
+    if not user_id:
+        return None
+    try:
+        row = client.table("profiles").select("id,role").eq("id", str(user_id)).limit(1).execute().data
+        row = (row or [None])[0]
+        return str(row.get("role") or "").lower() if row else None
+    except Exception:
+        return None
+
+
+def _create_notifications_for_action(client, action: dict[str, Any]) -> None:
+    origin = str(action.get("origin") or "").lower()
+    actor_role = str(action.get("actor_role") or "").lower()
+    result = str(action.get("result") or "").lower()
+    is_auto = origin in {"automatica", "sistema"} or actor_role == "sistema"
+    if not is_auto:
+        return
+
+    recipients: set[str] = set()
+    gestor_id = action.get("gestor_responsavel_id")
+    company_id = str(action.get("company_id") or "") or None
+    target_type = str(action.get("target_type") or "").lower()
+    target_id = str(action.get("target_id") or "") or None
+
+    # Gestor responsável recebe automações da sua conta/escopo
+    if gestor_id:
+        recipients.add(str(gestor_id))
+
+    # Gestores vinculados à empresa recebem automações da empresa
+    if company_id:
+        for uid in _member_ids_for_company(client, company_id, ["gestor"]):
+            recipients.add(uid)
+
+    # Contador recebe apenas automação relacionada ao próprio perfil/usuário
+    if target_id and target_type in {"perfil", "usuario", "user", "contador"}:
+        role = _user_role(client, target_id)
+        if role == "contador":
+            recipients.add(target_id)
+
+    # ADM recebe somente eventos do sistema com erro/alerta (não recebe rotina operacional)
+    if result in {"falha", "alerta", "erro"}:
+        for uid in _admin_user_ids(client):
+            recipients.add(uid)
+
+    # remove ator se por algum motivo entrou
+    actor_id = action.get("actor_user_id")
+    if actor_id:
+        recipients.discard(str(actor_id))
+
+    if not recipients:
+        return
+
+    rows = [{"action_history_id": action.get("id"), "user_id": uid} for uid in recipients if uid and action.get("id")]
+    if not rows:
+        return
+    try:
+        client.table("action_notifications").upsert(rows, on_conflict="action_history_id,user_id").execute()
+    except Exception:
+        # tabela pode não existir em ambientes sem migration; não quebrar ação principal
+        log.exception("Falha ao inserir action_notifications")
+
+
+def list_notifications(client, *, actor: dict[str, Any], limit: int = 20, offset: int = 0) -> dict[str, Any]:
+    role = str(actor.get("role") or "").lower()
+    if role not in {"admin", "gestor", "contador"}:
+        return {"items": [], "total": 0, "unread": 0, "limit": limit, "offset": offset}
+    uid = str(actor.get("id"))
+    limit = max(1, min(limit, 50))
+    offset = max(0, offset)
+    q = client.table("action_notifications").select("id,created_at,read_at,action_history_id,action_history:action_history_id(id,created_at,action_label,module,result,origin,actor_role,company_name)", count="exact")
+    q = q.eq("user_id", uid).order("created_at", desc=True).range(offset, offset + limit - 1)
+    res = q.execute()
+    rows = res.data or []
+    # unread count
+    unread_res = client.table("action_notifications").select("id", count="exact").eq("user_id", uid).is_("read_at", "null").limit(1).execute()
+    unread = int(unread_res.count or 0)
+    items = []
+    for r in rows:
+        ah = r.get("action_history") or {}
+        items.append({
+            "id": r.get("id"),
+            "created_at": r.get("created_at"),
+            "read_at": r.get("read_at"),
+            "action_history_id": r.get("action_history_id"),
+            "action_label": ah.get("action_label"),
+            "module": ah.get("module"),
+            "result": ah.get("result"),
+            "origin": ah.get("origin"),
+            "company_name": ah.get("company_name"),
+            "action_created_at": ah.get("created_at"),
+        })
+    return {"items": items, "total": int(res.count or len(items)), "unread": unread, "limit": limit, "offset": offset}
+
+
+def mark_notification_read(client, *, actor: dict[str, Any], notification_id: str) -> dict[str, Any]:
+    uid = str(actor.get("id"))
+    row = (client.table("action_notifications").select("id,user_id").eq("id", notification_id).limit(1).execute().data or [None])[0]
+    if not row or str(row.get("user_id")) != uid:
+        raise HTTPException(status_code=404, detail="Notificação não encontrada.")
+    client.table("action_notifications").update({"read_at": datetime.now(timezone.utc).isoformat()}).eq("id", notification_id).eq("user_id", uid).execute()
+    return {"ok": True}
+
+
+def mark_all_notifications_read(client, *, actor: dict[str, Any]) -> dict[str, Any]:
+    uid = str(actor.get("id"))
+    client.table("action_notifications").update({"read_at": datetime.now(timezone.utc).isoformat()}).eq("user_id", uid).is_("read_at", "null").execute()
+    return {"ok": True}
 
 
 def list_actions(client, *, actor: dict[str, Any], filters: dict[str, Any], limit: int = 30, offset: int = 0) -> dict[str, Any]:

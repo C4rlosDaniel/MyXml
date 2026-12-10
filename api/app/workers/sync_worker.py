@@ -446,7 +446,7 @@ def executar_lote(max_jobs: int = MAX_JOBS_POR_CICLO, client=None, *, incluir_ag
             action_history_service.record_action(
                 client,
                 actor={"role": "sistema", "full_name": "Sistema"},
-                action_code="SYNC_AUTOMATICO_EXECUTADO",
+                action_code="BUSCA_AUTO_EXECUTADA",
                 action_label=label,
                 module="documentos",
                 result=result,

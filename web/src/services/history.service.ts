@@ -58,11 +58,41 @@ function qs(filters: HistoryFilters) {
   return s ? `?${s}` : ''
 }
 
+export interface NotificationItem {
+  id: string
+  created_at: string
+  read_at?: string | null
+  action_history_id: string
+  action_label?: string | null
+  module?: string | null
+  result?: string | null
+  origin?: string | null
+  company_name?: string | null
+  action_created_at?: string | null
+}
+
+export interface NotificationsResponse {
+  items: NotificationItem[]
+  total: number
+  unread: number
+  limit: number
+  offset: number
+}
+
 export const historyService = {
   list(filters: HistoryFilters): Promise<ActionHistoryList> {
     return apiRequest<ActionHistoryList>(`/history/actions${qs(filters)}`)
   },
   get(id: string): Promise<ActionHistoryItem> {
     return apiRequest<ActionHistoryItem>(`/history/actions/${encodeURIComponent(id)}`)
+  },
+  listNotifications(limit = 20): Promise<NotificationsResponse> {
+    return apiRequest<NotificationsResponse>(`/history/notifications?limit=${limit}`)
+  },
+  markNotificationRead(id: string): Promise<{ ok: boolean }> {
+    return apiRequest<{ ok: boolean }>(`/history/notifications/${encodeURIComponent(id)}/read`, { method: 'POST' })
+  },
+  markAllNotificationsRead(): Promise<{ ok: boolean }> {
+    return apiRequest<{ ok: boolean }>(`/history/notifications/read-all`, { method: 'POST' })
   },
 }
