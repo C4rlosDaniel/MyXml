@@ -1,6 +1,12 @@
-﻿MYXML - FUNCIONALIDADES DO SISTEMA (estado atual)
-Atualizado em: 06/12/2026
-Versão de referência: commit 5287d6a em produção (Render live + Vercel READY).
+﻿MYXML - FUNCIONALIDADES DO SISTEMA
+Atualizado em: 10/12/2026
+Versão de referência: main (commit d9228be) — API Render live + Vercel produção READY.
+
+O que o MyXML oferece ao usuário (visão de capacidades):
+- Consultar e organizar documentos fiscais (NF-e recebida, NF-e emitida, NFC-e, NFS-e) por empresa.
+- Baixar XMLs e gerar DANFE/DANFCE localmente a partir do XML autorizado.
+- Controlar acesso por perfis (Administrador, Gestor, Contador), com permissões por módulo e código de ativação.
+- Automatizar buscas, filtrar, etiquetar, exportar e acompanhar histórico por empresa.
 
 =====================================================================
 0) CONDICOES GERAIS (configuracao, flags e limites)
@@ -18,17 +24,18 @@ Versão de referência: commit 5287d6a em produção (Render live + Vercel READY
 - base de dados observada em producao: document_index com 705 documentos, todos NFC-e, 705 com XML, 0 em Resumo; NF-e recebida, NF-e emitida e NFS-e sem dados reais.
 
 =====================================================================
-1) ACESSO E SEGURANCA
+1) ACESSO, PERFIS E PERMISSÕES
 =====================================================================
 - Login com e-mail e senha (Supabase Auth).
-- Perfis de acesso: ADMIN e CONTADOR.
-- Licencas por usuario: pendente / ativo / bloqueado / expirado, com validade e gestao pelo administrador.
-- Admin pode criar usuarios e licencas pelo painel.
-- Admin pode definir limite de empresas com certificado digital por licenca (cota por conta/usuario).
-- Upload de certificado e bloqueado quando a cota e atingida (reupload da mesma empresa nao consome cota).
-- Isolamento por empresa: o usuario so acessa dados das empresas vinculadas (access.py no back-end).
+- Perfis: Administrador (ADM), Gestor e Contador.
+- ADM: acesso completo; cria/gerencia Gestores e Contadores; define limite de Contadores do Gestor; gera código de acesso; redefine senha; bloqueia/ativa; exclui perfis.
+- Gestor: cria e gerencia seus Contadores (dentro do limite), vincula certificados/empresas e define permissões granulares por módulo.
+- Contador: acessa apenas módulos e empresas/certificados autorizados pelo ADM/Gestor.
+- Ativação por código de acesso (uso único): perfil Gestor/Contador novo nasce pendente; mesmo com e-mail e senha, o acesso só é liberado após validar o código gerado pelo ADM/Gestor. Sem vínculo de máquina/cookie por ora.
+- Situação da licença: pendente / ativo / bloqueado / expirado, com validade e gestão em Cadastros > Perfis.
+- Tela de Perfis (Cadastros > Perfis): lista, criação, edição, código, senha, bloqueio/ativação e exclusão (ações no menu de engrenagem por perfil).
+- Isolamento por empresa: usuário só acessa dados das empresas vinculadas (validado no back-end).
 
-=====================================================================
 2) EMPRESAS E CERTIFICADO DIGITAL
 =====================================================================
 - Cadastro e gestao de empresas (CNPJ, razao social, nome de exibicao) com validacao de CNPJ (14 digitos, nao zerado, DV valido) antes de salvar.

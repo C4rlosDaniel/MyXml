@@ -1,6 +1,6 @@
-﻿# CONTEXTO — MyXML (infraestrutura e estado atual)
+﻿# CONTEXTO - MyXML (infraestrutura e estado atual)
 
-> Atualizado em 2026-12-06. Não contém segredos/tokens/certificados.
+> Atualizado em 2026-12-10. Não contém segredos/tokens/certificados.
 
 ## Produto
 - MyXML: consulta/organização de documentos fiscais (NF-e recebida DistDFe, NF-e emitida, NFC-e SEFAZ-SP, NFS-e). Sem emissão/cancelamento/transmissão SEFAZ.
@@ -8,11 +8,11 @@
 - DANFE/DANFCE: representação gráfica **local** gerada a partir do XML autorizado armazenado (`brazilfiscalreport 1.5.0`, LGPL-3.0, sem nova dependência). Nenhum PDF é gravado no banco nem no Storage.
 
 ## Produção (estado atual)
-- Front: https://myxml.myfly.store (Vercel, projeto `myfly`, branch `main`, deploy `dpl_4zknEC265jMA1wnJJb8jH48aMeWA` READY).
-- Backend: Render web service `myxml-api` (srv-dc85ni68bjmc73cgotug), auto-deploy por push em `main`, deploy live `dep-dcb08mks728c739h7hkg`.
-- Banco: Supabase projeto MyXml (sa-east-1, ref `ecauinnvvhkxavlgnwvl`). Migrations aplicadas até 0027 (`system_settings`); `0028` e `0029_tags_pro.sql` criadas localmente, **sem deploy** (ver `docs/TAGS_IMPLEMENTATION.md`).
-- Commit atual em produção: `5287d6a` (DANFE abre por cima do modal de detalhes).
-- Dados reais: `document_index` com 705 documentos, todos `nfce`, 705 com XML, 0 em Resumo. NF-e recebida/emitida e NFS-e sem documentos no índice.
+- Front: https://myxml.myfly.store (Vercel, projeto `myfly`, branch `main`, deploy de produção READY mais recente: `dpl_3ZzT8JfEj4kRq4xTqCBaQTXxPER4`).
+- Backend: Render web service `myxml-api` (srv-dc85ni68bjmc73cgotug), auto-deploy por push em `main`, deploy live atual: `dep-dcda9meifb1s73flf46g` (commit `d9228be`).
+- Banco: Supabase projeto MyXml (sa-east-1, ref `ecauinnvvhkxavlgnwvl`). Migrations aplicadas até `0034_gestor_perfis_licencas_maquinas.sql` (aplicada em produção). `0028`/`0029_tags_pro.sql` permanecem como histórico local conforme docs/tags.
+- Commit de referência em produção (API): `d9228be` (validação de código de licença para ativar acesso, sem vínculo de máquina).
+- Dados reais (referência anterior): `document_index` com 705 documentos, todos `nfce`, 705 com XML, 0 em Resumo. NF-e recebida/emitida e NFS-e sem documentos no índice.
 
 ## Flags (produção)
 - `DOCUMENT_INDEX_ENABLED=true` (consulta unificada ativa).
@@ -63,14 +63,15 @@
 - Front: 19 testes Vitest; `tsc --noEmit` e `vite build` verdes.
 - Deploy comprovado por commit no Render/Vercel e texto novo no bundle (não apenas `/health`).
 
-## Perfis GESTOR / licenças com máquina (0034)
-- Migration aditiva `0034_gestor_perfis_licencas_maquinas.sql` (pendente de deploy): papel `gestor`, `profiles.max_contadores/created_by/permissions/device_binding_required`, `profile_certificates`, `license_codes`, `user_machines`, `webauthn_credentials`, `webauthn_challenges` e `license_audit_events`.
-- Backend: `api/app/routers/{profiles,device}.py`; serviços `profile_service`, `license_code_service`, `device_service`, `webauthn_service`, `permissions`.
-- Front: `Cadastros > Perfis` (`ProfilesPage`), `DeviceBindingPage` e permissões granulares no menu/rotas.
-- Configurar em produção: `LICENSE_CODE_PEPPER` (segredo), `DEVICE_COOKIE_SECURE=true`, `WEBAUTHN_RP_ID=myxml.myfly.store`, `WEBAUTHN_ORIGIN=https://myxml.myfly.store`. Em dev local HTTP, `DEVICE_COOKIE_SECURE=false`.
-- O cookie de dispositivo é HttpOnly/Secure/SameSite=None. Para funcionar em produção sem bloqueio de cookie de terceiros, a API deve ser servida no mesmo site do front (ex.: `api.myxml.myfly.store` ou rewrite `/api` na Vercel); front e API em domínios distintos (Vercel + Render) podem ter o cookie bloqueado pelo navegador.
-- WebAuthn/Passkey é a prova principal: se o usuário apagar cookies, a passkey reemite o vínculo sem novo código. Se apagar cookies e passkey, será necessário novo código de licença.
-- Perfis antigos (ADM/CONTADOR) permanecem com `device_binding_required=false` e `permissions=null` (acesso legado), evitando lockout.
+## Perfis, permissões e código de licença (0034)
+
+- Migration aditiva `0034_gestor_perfis_licencas_maquinas.sql` aplicada em produção (papel `gestor`, limites, `created_by`, permissões granulares, vínculos perfil-certificado, códigos de licença, máquinas/WebAuthn/auditoria).
+- **Cadastros > Perfis** (ADM/GESTOR): ADM cria Gestor (define limite de Contadores) e também pode criar Contador; Gestor cria Contadores dentro do limite, vincula certificados/empresas e define permissões granulares.
+- **Acesso por código (regra atual):** perfis Gestor/Contador novos nascem com licença **pendente**. Mesmo com e-mail e senha, o usuário só acessa após validar o **código de acesso** (uso único) gerado pelo ADM/Gestor. A validação ativa a licença. Perfis já ativos não são bloqueados.
+- **Sem vínculo de máquina/cookie (por ora):** o gate de device binding/passkey está desativado no backend e no front (acesso por login + status da licença). A infraestrutura de máquina/WebAuthn permanece no banco/código para reativação futura.
+- **UI de ações em Perfis:** menu de engrenagem (dropdown) por perfil com Editar, Bloquear/Ativar, Senha, Ver senha (admin), Novo código e Excluir (com confirmação).
+- **Segurança:** backend valida role/permissões/escopo/ownership; Gestor não acessa dados de outro Gestor; CONTADOR sem permissão recebe 403.
+- **Compatibilidade:** perfis antigos (ADM/CONTADOR) preservados (`permissions=null` = acesso legado).
 
 ## Pendências seguras
 - Não enviar Ciência da Operação: depende de `MANIFESTACAO_ENABLED`, consentimento formal e homologação.

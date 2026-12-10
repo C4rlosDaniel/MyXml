@@ -249,8 +249,10 @@ export function FechamentoMesPage() {
                 disabled={disabled}
                 onClick={() => setMes(m)}
                 className={[
-                  'rounded-sm border px-2 py-2 text-xs font-semibold transition-colors',
-                  ativo ? 'border-primary bg-primary text-white' : 'border-line bg-surface text-txt-secondary hover:bg-hover',
+                  'rounded-sm border-2 px-2 py-2 text-xs font-semibold transition-colors',
+                  ativo
+                    ? 'border-orange-500 bg-orange-50 text-orange-700 dark:bg-orange-500/10 dark:text-orange-400'
+                    : 'border-line bg-surface text-txt-secondary hover:bg-hover',
                   disabled ? 'opacity-40 cursor-not-allowed hover:bg-surface' : '',
                 ].join(' ')}
               >

@@ -426,12 +426,12 @@ export function ProfilesPage() {
         render: (row) =>
           row.role !== 'contador' ? (
             <span className="text-txt-muted">Acesso completo</span>
-          ) : row.permissions === null ? (
-            <span className="text-txt-muted">Acesso total (legado)</span>
           ) : (
             <span className="text-sm">
-              {ALL_PERMISSION_KEYS.filter((key) => row.permissions?.[key]).length} de{' '}
-              {ALL_PERMISSION_KEYS.length}
+              {(row.permissions === null
+                ? ALL_PERMISSION_KEYS.length
+                : ALL_PERMISSION_KEYS.filter((key) => row.permissions?.[key]).length)}{' '}
+              de {ALL_PERMISSION_KEYS.length}
             </span>
           ),
       },
@@ -582,9 +582,7 @@ export function ProfilesPage() {
           <div>
             <h1 className="text-2xl font-semibold tracking-tight text-txt-primary">Perfis</h1>
             <p className="mt-1 text-sm text-txt-secondary">
-              {actorRole === 'gestor'
-                ? 'Gerencie os Contadores que você criou, com certificados e permissões.'
-                : 'Gerencie Gestores e Contadores, limites, certificados e permissões.'}
+              Gerencie Seus Perfis
             </p>
           </div>
         </div>
