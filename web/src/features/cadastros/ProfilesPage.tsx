@@ -5,7 +5,6 @@ import {
   Eye,
   EyeOff,
   KeyRound,
-  Monitor,
   Plus,
   RefreshCw,
   ShieldOff,
@@ -32,7 +31,6 @@ import {
   profilesService,
   type AvailableCertificate,
   type ManagedProfile,
-  type ProfileMachine,
 } from '@/services/profiles.service'
 import type { LicenseStatus } from '@/types'
 
@@ -88,9 +86,6 @@ export function ProfilesPage() {
   const [editPerms, setEditPerms] = useState<string[]>([])
   const [savingEdit, setSavingEdit] = useState(false)
 
-  const [machinesTarget, setMachinesTarget] = useState<ManagedProfile | null>(null)
-  const [machines, setMachines] = useState<ProfileMachine[]>([])
-  const [machinesBusy, setMachinesBusy] = useState(false)
 
   const [resetTarget, setResetTarget] = useState<ManagedProfile | null>(null)
   const [newPassword, setNewPassword] = useState('')
@@ -274,33 +269,6 @@ export function ProfilesPage() {
     }
   }
 
-  const openMachines = async (row: ManagedProfile) => {
-    setMachinesTarget(row)
-    setMachinesBusy(true)
-    try {
-      setMachines(await profilesService.machines(row.id))
-    } catch (err) {
-      showError('Não foi possível carregar as máquinas', err instanceof Error ? err.message : undefined)
-    } finally {
-      setMachinesBusy(false)
-    }
-  }
-
-  const revokeMachine = async (machineId: string) => {
-    if (!machinesTarget) return
-    setMachinesBusy(true)
-    try {
-      await profilesService.revokeMachine(machinesTarget.id, machineId)
-      setMachines(await profilesService.machines(machinesTarget.id))
-      success('Máquina revogada.', 'Um novo código será necessário para vincular outra máquina.')
-      await load()
-    } catch (err) {
-      showError('Não foi possível revogar', err instanceof Error ? err.message : undefined)
-    } finally {
-      setMachinesBusy(false)
-    }
-  }
-
   const submitReset = async () => {
     if (!resetTarget) return
     if (newPassword.length < 6) {
@@ -314,7 +282,7 @@ export function ProfilesPage() {
       setResetTarget(null)
       setNewPassword('')
     } catch (err) {
-      showError('Não foi possível redefinir', err instanceof Error ? err.message : undefined)
+      showError('N?o foi poss?vel redefinir', err instanceof Error ? err.message : undefined)
     } finally {
       setResetBusy(false)
     }
@@ -466,17 +434,8 @@ export function ProfilesPage() {
           ),
       },
       {
-        key: 'machines',
-        header: 'M?quinas',
-        render: (row) => (
-          <span className="text-sm">
-            {row.machines.filter((machine) => machine.status === 'active').length}
-          </span>
-        ),
-      },
-      {
         key: 'actions',
-        header: 'A??es',
+        header: 'A?es',
         render: (row) => {
           if (row.role === 'admin') return <span className="text-txt-muted">?</span>
           return (
@@ -515,9 +474,6 @@ export function ProfilesPage() {
                 onClick={() => void generateCode(row)}
               >
                 <RefreshCw className="h-3.5 w-3.5" /> Novo c?digo
-              </Button>
-              <Button size="sm" variant="secondary" onClick={() => void openMachines(row)}>
-                <Monitor className="h-3.5 w-3.5" /> M?quinas
               </Button>
               <Button size="sm" variant="danger" onClick={() => setDeleteTarget(row)}>
                 <Trash2 className="h-3.5 w-3.5" /> Excluir
@@ -816,7 +772,7 @@ export function ProfilesPage() {
             />
             <div>
               <label className="mb-1.5 block text-xs font-medium text-txt-secondary" htmlFor="edit-status">
-                Situa??o da licen?a
+                Situa?o da licen?a
               </label>
               <select
                 id="edit-status"
@@ -908,7 +864,7 @@ export function ProfilesPage() {
         open={codeModal !== null}
         onOpenChange={(open) => !open && setCodeModal(null)}
         title="Código de licença"
-        description={`Repasse este código para ${codeModal?.name ?? 'o usuário'}. Ele não será exibido novamente.`}
+        description={`Repasse este c?digo para ${codeModal?.name ?? 'o usu?rio'}. Ele n?o ser? exibido novamente.`}
         size="sm"
         footer={
           <Button variant="secondary" onClick={() => setCodeModal(null)}>
@@ -936,59 +892,12 @@ export function ProfilesPage() {
         </p>
       </Modal>
 
-      {/* Máquinas */}
-      <Modal
-        open={machinesTarget !== null}
-        onOpenChange={(open) => !open && setMachinesTarget(null)}
-        title={`Máquinas de ${machinesTarget?.fullName ?? ''}`}
-        size="md"
-        footer={
-          <Button variant="secondary" onClick={() => setMachinesTarget(null)}>
-            Fechar
-          </Button>
-        }
-      >
-        {machinesBusy ? (
-          <Skeleton className="h-24 w-full" />
-        ) : machines.length === 0 ? (
-          <p className="text-sm text-txt-muted">Nenhuma máquina vinculada.</p>
-        ) : (
-          <div className="space-y-2">
-            {machines.map((machine) => (
-              <div
-                key={machine.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-sm border border-line bg-subtle p-3"
-              >
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium text-txt-primary">
-                    {machine.nickname || 'Dispositivo web'}
-                  </p>
-                  <p className="text-xs text-txt-muted">
-                    {machine.kind === 'webauthn' ? 'Passkey' : 'Cookie'} · {machine.status}
-                    {machine.last_seen_at ? ` · último acesso ${formatDate(machine.last_seen_at)}` : ''}
-                  </p>
-                </div>
-                {machine.status === 'active' && (
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    onClick={() => void revokeMachine(machine.id)}
-                  >
-                    Revogar
-                  </Button>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-      </Modal>
-
       {/* Redefinir senha */}
       <Modal
         open={resetTarget !== null}
         onOpenChange={(open) => !open && setResetTarget(null)}
         title="Redefinir senha"
-        description={`Defina uma nova senha para ${resetTarget?.fullName ?? 'o usuário'}.`}
+        description={`Defina uma nova senha para ${resetTarget?.fullName ?? 'o usu?rio'}.`}
         size="sm"
         footer={
           <>
@@ -1108,7 +1017,7 @@ export function ProfilesPage() {
             <p className="text-xs font-medium text-txt-secondary">Senha de {passwordTarget?.fullName}</p>
             <div className="mt-2 flex items-center gap-2">
               <code className="min-w-0 flex-1 truncate rounded-sm border border-line bg-surface px-3 py-2 text-sm text-txt-primary">
-                {showRevealed ? revealedPassword : '??????????'}
+                {showRevealed ? revealedPassword : '???'}
               </code>
               <Button
                 variant="ghost"

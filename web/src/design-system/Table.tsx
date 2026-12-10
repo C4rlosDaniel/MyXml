@@ -105,13 +105,13 @@ export function Table<T>({
         {data.map((row, index) => (
           <div
             key={rowKey(row)}
-            className="surface stagger-item p-4"
+            className="surface stagger-item p-3"
             style={{ animationDelay: `${index * 30}ms` }}
           >
             {columns.map((column) => (
-              <div key={column.key} className="flex items-start justify-between gap-4 py-1">
-                <span className="text-xs font-medium text-txt-muted">{column.header}</span>
-                <span className="text-right text-sm text-txt-primary">{column.render(row)}</span>
+              <div key={column.key} className="flex items-start justify-between gap-3 py-0.5">
+                <span className="shrink-0 text-[11px] font-medium text-txt-muted">{column.header}</span>
+                <span className="min-w-0 text-right text-xs text-txt-primary">{column.render(row)}</span>
               </div>
             ))}
           </div>
