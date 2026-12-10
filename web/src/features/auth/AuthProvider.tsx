@@ -80,17 +80,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setProfile(logged)
       setLicense(await licenseService.getMyLicense(logged.id))
       await loadDevice(logged)
+      try {
+        const { apiRequest } = await import('@/services/api.client')
+        await apiRequest('/history/events/login', { method: 'POST' })
+      } catch {
+        // auditoria não deve bloquear login
+      }
     },
     [loadDevice],
   )
 
   const signOut = useCallback(async () => {
+    try {
+      const { apiRequest } = await import('@/services/api.client')
+      await apiRequest('/history/events/logout', { method: 'POST' })
+    } catch {
+      // ignora
+    }
     await authService.signOut()
     setProfile(null)
     setLicense(null)
-    setDevice(null)
-    setDeviceError(null)
-    setPendingPasskeySetup(false)
   }, [])
 
   const refreshLicense = useCallback(async () => {

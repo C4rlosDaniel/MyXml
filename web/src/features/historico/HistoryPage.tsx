@@ -295,11 +295,16 @@ function DetailsPanel({ item, onClose }: { item: ActionHistoryItem; onClose: () 
           </DetailBlock>
         )}
 
-        {item.details && !hasDiff && !resumo && Object.keys(item.details).length > 0 && (
-          <DetailBlock title="Detalhes">
-            <pre className="mt-1 whitespace-pre-wrap rounded-md bg-hover/50 p-3 text-xs text-txt-secondary">{JSON.stringify(item.details, null, 2)}</pre>
-          </DetailBlock>
-        )}
+        {(() => {
+          if (!item.details || hasDiff || resumo) return null
+          const rest = Object.fromEntries(Object.entries(item.details).filter(([k]) => k !== 'filtros'))
+          if (Object.keys(rest).length === 0) return null
+          return (
+            <DetailBlock title="Detalhes">
+              <pre className="mt-1 whitespace-pre-wrap rounded-md bg-hover/50 p-3 text-xs text-txt-secondary">{JSON.stringify(rest, null, 2)}</pre>
+            </DetailBlock>
+          )
+        })()}
       </div>
     </div>
   )
@@ -328,6 +333,7 @@ export function HistoryPage() {
   const [showFilters, setShowFilters] = useState(false)
   const [resultFilter, setResultFilter] = useState('')
   const [moduleFilter, setModuleFilter] = useState('')
+  const [actorFilter, setActorFilter] = useState('')
   const [companyFilter, setCompanyFilter] = useState('')
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
@@ -346,9 +352,10 @@ export function HistoryPage() {
     }
     if (resultFilter) f.result = resultFilter
     if (moduleFilter) f.module = moduleFilter
+    if (actorFilter) f.actor_user_id = actorFilter
     if (companyFilter) f.company_id = companyFilter
     return f
-  }, [period, q, resultFilter, moduleFilter, companyFilter, dateFrom, dateTo])
+  }, [period, q, resultFilter, moduleFilter, actorFilter, companyFilter, dateFrom, dateTo])
 
   const load = useCallback(async (reset: boolean, currentOffset: number) => {
     if (reset) { setLoading(true); setError(null) } else { setLoadingMore(true) }
@@ -405,6 +412,7 @@ export function HistoryPage() {
     setQDraft('')
     setResultFilter('')
     setModuleFilter('')
+    setActorFilter('')
     setCompanyFilter('')
     setDateFrom('')
     setDateTo('')
@@ -414,6 +422,7 @@ export function HistoryPage() {
   if (q) activeChips.push({ key: 'q', label: `Busca: ${q}`, clear: () => { setQ(''); setQDraft('') } })
   if (resultFilter) activeChips.push({ key: 'result', label: `Resultado: ${resultFilter}`, clear: () => setResultFilter('') })
   if (moduleFilter) activeChips.push({ key: 'module', label: `Categoria: ${moduleLabel(moduleFilter)}`, clear: () => setModuleFilter('') })
+  if (actorFilter) { const a = items.find(i=>i.actor_user_id===actorFilter); activeChips.push({ key: 'actor', label: `Usuário: ${a?.actor_name || actorFilter}`, clear: () => setActorFilter('') }) }
   if (companyFilter) activeChips.push({ key: 'company', label: `Empresa filtrada`, clear: () => setCompanyFilter('') })
   if (period === 'custom' && (dateFrom || dateTo)) activeChips.push({ key: 'date', label: `Período personalizado`, clear: () => { setDateFrom(''); setDateTo(''); setPeriod('7d') } })
 
@@ -440,6 +449,12 @@ export function HistoryPage() {
     items.forEach((i) => { if (i.module) s.add(i.module) })
     ;['perfis','acesso','empresas','certificados','documentos','sped','historico','sistema'].forEach((m) => s.add(m))
     return Array.from(s)
+  }, [items])
+
+  const actorOptions = useMemo(() => {
+    const map = new Map<string, string>()
+    items.forEach((i) => { if (i.actor_user_id) map.set(i.actor_user_id, i.actor_name || i.actor_email || i.actor_user_id) })
+    return Array.from(map.entries()).map(([id, name]) => ({ id, name }))
   }, [items])
 
   return (
@@ -513,6 +528,13 @@ export function HistoryPage() {
                 <select value={moduleFilter} onChange={(e) => setModuleFilter(e.target.value)} className="h-9 w-full rounded-sm border border-line bg-surface px-2 text-sm text-txt-primary">
                   <option value="">Todas</option>
                   {moduleOptions.map((m) => <option key={m} value={m}>{moduleLabel(m)}</option>)}
+                </select>
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-xs font-medium text-txt-secondary">Usuário</span>
+                <select value={actorFilter} onChange={(e) => setActorFilter(e.target.value)} className="h-9 w-full rounded-sm border border-line bg-surface px-2 text-sm text-txt-primary">
+                  <option value="">Todos</option>
+                  {actorOptions.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
                 </select>
               </label>
               <label className="block">

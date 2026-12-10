@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from typing import Any
 import io, zipfile
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 import tempfile
 from openpyxl.cell import WriteOnlyCell
@@ -16,6 +16,7 @@ from openpyxl.cell import WriteOnlyCell
 from app.config import settings
 from app.security import get_current_user
 from app.services import danfe_service, tag_service
+from app.services.action_history_service import get_client_ip, record_action
 from app.services.access import allowed_company_ids
 from app.services.document_index_schema import tem_colunas_filtros, tem_colunas_papeis
 from app.services.document_refs import (
@@ -2191,7 +2192,7 @@ def exportar_documentos(payload: dict, user: dict = Depends(get_current_user)):
 
 
 @router.post("/xml/zip")
-def baixar_xml_zip(payload: dict, user: dict = Depends(get_current_user)) -> Response:
+def baixar_xml_zip(payload: dict, request: Request, user: dict = Depends(get_current_user)) -> Response:
     _guard()
     client = get_supabase_admin()
     company_id = str(payload.get("company_id", "")).strip()
@@ -2223,6 +2224,10 @@ def baixar_xml_zip(payload: dict, user: dict = Depends(get_current_user)) -> Res
             zf.writestr("_faltando.txt", "Sem XML armazenado para:\n" + "\n".join(faltando))
 
     buf.seek(0)
+    try:
+        record_action(get_supabase_admin(), actor=user, action_code="XML_BAIXADO", action_label=f"Baixou XML em lote ({len(itens) - len(faltando)} arquivo(s))", module="documentos", result="sucesso", origin="manual", company_id=company_id, details={"resumo":{"solicitados":len(itens),"baixados":len(itens)-len(faltando),"faltando":len(faltando)}}, request=request)
+    except Exception:
+        pass
     return Response(
         content=buf.getvalue(),
         media_type="application/zip",
@@ -2287,6 +2292,7 @@ def danfe_pdf(
     document_type: str = Query(..., min_length=1),
     document_key: str = Query(..., min_length=1),
     download: bool = Query(default=False),
+    request: Request = None,
     user: dict = Depends(get_current_user),
 ) -> Response:
     """Gera o PDF sob demanda a partir do XML autorizado. Nunca grava o PDF."""
@@ -2304,6 +2310,10 @@ def danfe_pdf(
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=500, detail="Não foi possível gerar o DANFE.") from exc
     disposicao = "attachment" if download else "inline"
+    try:
+        record_action(get_supabase_admin(), actor=user, action_code="DANFE_BAIXADO" if download else "DANFE_VISUALIZADO", action_label=f"{'Baixou' if download else 'Visualizou'} DANFE {chave}", module="documentos", result="sucesso", origin="manual", company_id=company_id, target_type="documento", target_id=chave, target_name=chave, request=request)
+    except Exception:
+        pass
     return Response(
         content=pdf,
         media_type="application/pdf",

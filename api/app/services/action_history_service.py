@@ -1,11 +1,14 @@
 ﻿from __future__ import annotations
 
 import io
+import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import HTTPException
 from app.services.supabase_client import get_supabase_admin
+
+log = logging.getLogger(__name__)
 
 
 def _now():
@@ -15,15 +18,18 @@ def _now():
 def get_client_ip(request) -> str | None:
     if request is None:
         return None
-    # Render/proxy: use first X-Forwarded-For IP.
-    xff = (request.headers.get("x-forwarded-for") or "").strip()
-    if xff:
-        ip = xff.split(",")[0].strip()
-        if ip:
-            return ip[:100]
-    xri = (request.headers.get("x-real-ip") or "").strip()
-    if xri:
-        return xri[:100]
+    import os
+    trust_proxy = os.getenv("TRUST_PROXY_HEADERS", "true").lower() in {"1", "true", "yes", "on"}
+    if trust_proxy:
+        # Render/proxy: use first X-Forwarded-For IP (trusted proxy chain).
+        xff = (request.headers.get("x-forwarded-for") or "").strip()
+        if xff:
+            ip = xff.split(",")[0].strip()
+            if ip:
+                return ip[:100]
+        xri = (request.headers.get("x-real-ip") or "").strip()
+        if xri:
+            return xri[:100]
     client = getattr(request, "client", None)
     host = getattr(client, "host", None) if client else None
     return str(host)[:100] if host else None
@@ -137,7 +143,8 @@ def record_action(
         }
         client.table("action_history").insert(payload).execute()
     except Exception:
-        # Auditoria nunca deve quebrar a operação principal.
+        # Auditoria nunca deve quebrar a operação principal, mas não pode ser silenciosa.
+        log.exception("Falha ao registrar action_history action_code=%s target_id=%s", action_code, target_id)
         return
 
 
@@ -161,6 +168,8 @@ def _apply_filters(query, *, actor: dict[str, Any], filters: dict[str, Any]):
         query = query.eq("company_id", filters["company_id"])
     if filters.get("action_code"):
         query = query.eq("action_code", filters["action_code"])
+    if filters.get("origin"):
+        query = query.eq("origin", filters["origin"])
     if filters.get("date_from"):
         query = query.gte("created_at", filters["date_from"])
     if filters.get("date_to"):
@@ -225,10 +234,19 @@ def _fmt_dt_br(iso: str | None) -> str:
         return str(iso)
 
 
-def export_actions_xlsx(client, *, actor: dict[str, Any], filters: dict[str, Any]) -> bytes:
+def _safe_cell(value: Any) -> Any:
+    if not isinstance(value, str):
+        return value
+    if value.startswith(("=", "+", "-", "@", "\t", "\r")):
+        return "'" + value
+    return value
+
+
+def export_actions_xlsx(client, *, actor: dict[str, Any], filters: dict[str, Any]) -> tuple[bytes, int]:
     # exporta até 5000 respeitando visibilidade; resumo de metadados (sem JSON técnico)
     data = list_actions(client, actor=actor, filters=filters, limit=5000, offset=0)
     rows = data["items"]
+    total = int(data.get("total") or len(rows))
 
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment
@@ -246,12 +264,13 @@ def export_actions_xlsx(client, *, actor: dict[str, Any], filters: dict[str, Any
     ws.append(headers)
 
     header_font = Font(bold=True, color="FFFFFF")
-    header_fill = PatternFill("solid", fgColor="2F6B4F")
+    header_fill = PatternFill("solid", fgColor="F26522")  # laranja padrão do sistema
+    alt_fill = PatternFill("solid", fgColor="FFF7F2")
     for col, _ in enumerate(headers, start=1):
         cell = ws.cell(row=1, column=col)
         cell.font = header_font
         cell.fill = header_fill
-        cell.alignment = Alignment(vertical="top")
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
 
     for r in rows:
         alvo = r.get("target_name") or ""
@@ -261,7 +280,7 @@ def export_actions_xlsx(client, *, actor: dict[str, Any], filters: dict[str, Any
             alvo = str(r.get("target_type"))
         origem = "Automática" if str(r.get("origin") or "").lower() in ("automatica", "automática", "sistema") else "Manual"
         resultado = str(r.get("result") or "").capitalize()
-        ws.append([
+        ws.append([_safe_cell(v) for v in [
             _fmt_dt_br(r.get("created_at")),
             r.get("actor_name") or "",
             r.get("actor_email") or "",
@@ -274,17 +293,19 @@ def export_actions_xlsx(client, *, actor: dict[str, Any], filters: dict[str, Any
             r.get("result_reason") or "",
             origem,
             r.get("ip_address") or "",  # já redatado pela visibilidade
-        ])
+        ]])
 
     ws.freeze_panes = "A2"
     ws.auto_filter.ref = f"A1:L{max(ws.max_row,1)}"
     widths = [20, 24, 28, 12, 50, 14, 30, 28, 12, 30, 12, 18]
     for i, wdt in enumerate(widths, start=1):
         ws.column_dimensions[get_column_letter(i)].width = wdt
-    for row in ws.iter_rows(min_row=2):
+    for row_idx, row in enumerate(ws.iter_rows(min_row=2), start=2):
         for cell in row:
             cell.alignment = Alignment(vertical="top", wrap_text=True)
+            if row_idx % 2 == 0:
+                cell.fill = alt_fill
 
     bio = io.BytesIO()
     wb.save(bio)
-    return bio.getvalue()
+    return bio.getvalue(), total

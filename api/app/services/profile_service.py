@@ -471,6 +471,7 @@ def create_profile(
                 target_id=user_id,
                 target_name=full_name,
                 details={"role": role, "email": email, "max_contadores": max_contadores},
+                ip_address=ip,
             )
         except Exception:
             pass
@@ -490,10 +491,28 @@ def update_profile(
     payload: dict[str, Any],
     *,
     client: Any | None = None,
+    ip: str | None = None,
 ) -> dict[str, Any]:
     client = client or get_supabase_admin()
     target = _target_or_404(client, user_id)
     _authorize(actor, target)
+    target_name = target.get("full_name") or target.get("email") or str(user_id)
+    target_role = str(target.get("role") or "")
+
+    # estado antes (para auditoria)
+    before = {
+        "full_name": target.get("full_name"),
+        "permissions": _parse_permissions(target.get("permissions")),
+        "max_contadores": target.get("max_contadores"),
+    }
+    lic_before = maybe_data(client.from_("licenses").select("id,status,valid_until,max_certificados_empresas").eq("user_id", user_id).maybe_single().execute()) or {}
+    before["status_licenca"] = lic_before.get("status")
+    before["valid_until"] = lic_before.get("valid_until")
+    before["max_certificados_empresas"] = lic_before.get("max_certificados_empresas")
+    if target_role == "contador":
+        before["certificate_company_ids"] = [str(r["company_id"]) for r in (maybe_data(client.from_("user_company_certificates").select("company_id").eq("user_id", user_id).execute()) or []) if r.get("company_id")]
+    elif target_role == "gestor":
+        before["certificate_company_ids"] = [str(r["company_id"]) for r in (maybe_data(client.from_("company_certificates").select("company_id").eq("owner_user_id", user_id).eq("is_active", True).execute()) or []) if r.get("company_id")]
 
     changes: dict[str, Any] = {}
     if "full_name" in payload:
@@ -525,7 +544,9 @@ def update_profile(
     if changes:
         client.from_("profiles").update(changes).eq("id", user_id).execute()
 
+    certs_changed = False
     if "certificate_company_ids" in payload:
+        certs_changed = True
         if target.get("role") == "contador":
             _sync_certificates(
                 client,
@@ -552,7 +573,7 @@ def update_profile(
     if "status" in payload:
         status_value = str(payload.get("status") or "").strip().lower()
         if status_value not in {"ativo", "bloqueado", "expirado", "pendente"}:
-            raise HTTPException(status_code=422, detail="Situa??o de licen?a inv?lida.")
+            raise HTTPException(status_code=422, detail="Situação de licença inválida.")
         lic_changes["status"] = status_value
         if status_value == "ativo" and actor.get("role") in {"admin", "gestor"}:
             lic_changes["activated_by"] = actor["id"]
@@ -571,6 +592,97 @@ def update_profile(
         if lic:
             lic_changes["updated_at"] = _now()
             client.from_("licenses").update(lic_changes).eq("id", lic["id"]).execute()
+
+    # auditoria
+    try:
+        after = {
+            "full_name": changes.get("full_name", before.get("full_name")),
+            "permissions": changes.get("permissions", before.get("permissions")),
+            "max_contadores": changes.get("max_contadores", before.get("max_contadores")),
+            "status_licenca": lic_changes.get("status", before.get("status_licenca")),
+            "valid_until": lic_changes.get("valid_until", before.get("valid_until")),
+            "max_certificados_empresas": lic_changes.get("max_certificados_empresas", before.get("max_certificados_empresas")),
+        }
+        if certs_changed:
+            after["certificate_company_ids"] = payload.get("certificate_company_ids") or []
+        else:
+            after["certificate_company_ids"] = before.get("certificate_company_ids")
+
+        def _changed(key: str) -> bool:
+            return str(before.get(key)) != str(after.get(key))
+
+        # permissão concedida/revogada (contador)
+        if "permissions" in payload and target_role == "contador":
+            bperms = before.get("permissions") or {}
+            aperms = after.get("permissions") or {}
+            granted = [k for k, v in aperms.items() if v and not bperms.get(k)]
+            revoked = [k for k, v in bperms.items() if v and not aperms.get(k)]
+            if granted or revoked:
+                label_parts = []
+                if granted: label_parts.append(f"concedeu {len(granted)} permissão(ões)")
+                if revoked: label_parts.append(f"revogou {len(revoked)} permissão(ões)")
+                action_code = "HISTORICO_ACESSO_CONCEDIDO" if granted and not revoked else ("HISTORICO_ACESSO_REVOGADO" if revoked and not granted else "PERMISSOES_ALTERADAS")
+                action_history_service.record_action(
+                    client, actor=actor, action_code=action_code,
+                    action_label=f"{' e '.join(label_parts).capitalize()} de {target_name}",
+                    module="perfis", result="sucesso",
+                    target_type="perfil", target_id=str(user_id), target_name=target_name,
+                    details={"before": {"permissions": bperms}, "after": {"permissions": aperms}, "concedidas": granted, "revogadas": revoked},
+                    ip_address=ip,
+                )
+
+        # limite
+        if "max_contadores" in payload and _changed("max_contadores"):
+            action_history_service.record_action(
+                client, actor=actor, action_code="PERFIL_LIMITE_ALTERADO",
+                action_label=f"Alterou o limite de contadores de {target_name} ({before.get('max_contadores')} → {after.get('max_contadores')})",
+                module="perfis", result="sucesso",
+                target_type="perfil", target_id=str(user_id), target_name=target_name,
+                details={"before": {"max_contadores": before.get("max_contadores")}, "after": {"max_contadores": after.get("max_contadores")}},
+                ip_address=ip,
+            )
+
+        # status licença
+        if "status" in payload and _changed("status_licenca"):
+            action_history_service.record_action(
+                client, actor=actor, action_code="PERFIL_STATUS_ALTERADO",
+                action_label=f"Alterou a situação de {target_name} ({before.get('status_licenca')} → {after.get('status_licenca')})",
+                module="perfis", result="sucesso",
+                target_type="perfil", target_id=str(user_id), target_name=target_name,
+                details={"before": {"status_licenca": before.get("status_licenca")}, "after": {"status_licenca": after.get("status_licenca")}},
+                ip_address=ip,
+            )
+
+        # vínculos cert/empresa
+        if certs_changed and str(before.get("certificate_company_ids")) != str(after.get("certificate_company_ids")):
+            action_history_service.record_action(
+                client, actor=actor, action_code="PERFIL_VINCULOS_ALTERADOS",
+                action_label=f"Alterou vínculos de empresas/certificados de {target_name}",
+                module="perfis", result="sucesso",
+                target_type="perfil", target_id=str(user_id), target_name=target_name,
+                details={"before": {"certificate_company_ids": before.get("certificate_company_ids")}, "after": {"certificate_company_ids": after.get("certificate_company_ids")}},
+                ip_address=ip,
+            )
+
+        # nome/outros
+        other_changes = []
+        if "full_name" in payload and _changed("full_name"): other_changes.append("nome")
+        if "days" in payload or "valid_until" in payload:
+            if _changed("valid_until"): other_changes.append("validade")
+        if "max_certificados_empresas" in payload and _changed("max_certificados_empresas"): other_changes.append("limite de certificados")
+        if other_changes:
+            action_history_service.record_action(
+                client, actor=actor, action_code="PERFIL_ATUALIZADO",
+                action_label=f"Atualizou {', '.join(other_changes)} de {target_name}",
+                module="perfis", result="sucesso",
+                target_type="perfil", target_id=str(user_id), target_name=target_name,
+                details={"before": {k: before.get(k) for k in ["full_name","valid_until","max_certificados_empresas"]},
+                          "after": {k: after.get(k) for k in ["full_name","valid_until","max_certificados_empresas"]}},
+                ip_address=ip,
+            )
+    except Exception:
+        pass
+
     return _profile_out(client, _target_or_404(client, user_id))
 
 
@@ -579,16 +691,51 @@ def delete_profile(
     user_id: str,
     *,
     client: Any | None = None,
+    ip: str | None = None,
 ) -> None:
     client = client or get_supabase_admin()
     target = _target_or_404(client, user_id)
     _authorize(actor, target)
     if str(user_id) == str(actor.get("id")):
         raise HTTPException(status_code=400, detail="Você não pode apagar o próprio usuário.")
+    target_name = target.get("full_name") or target.get("email") or str(user_id)
+    target_role = str(target.get("role") or "")
     try:
         client.auth.admin.delete_user(user_id)
     except Exception as exc:  # noqa: BLE001
+        try:
+            action_history_service.record_action(
+                client,
+                actor=actor,
+                action_code="PERFIL_EXCLUIDO",
+                action_label=f"Tentou excluir o perfil {target_name} ({target_role})",
+                module="perfis",
+                result="falha",
+                result_reason="Não foi possível apagar o usuário.",
+                target_type="perfil",
+                target_id=str(user_id),
+                target_name=target_name,
+                ip_address=ip,
+            )
+        except Exception:
+            pass
         raise HTTPException(status_code=400, detail="Não foi possível apagar o usuário.") from exc
+    try:
+        action_history_service.record_action(
+            client,
+            actor=actor,
+            action_code="PERFIL_EXCLUIDO",
+            action_label=f"Excluiu o perfil {target_name} ({target_role})",
+            module="perfis",
+            result="sucesso",
+            target_type="perfil",
+            target_id=str(user_id),
+            target_name=target_name,
+            details={"role": target_role, "email": target.get("email")},
+            ip_address=ip,
+        )
+    except Exception:
+        pass
 
 
 def reset_password(
@@ -597,15 +744,26 @@ def reset_password(
     password: str,
     *,
     client: Any | None = None,
+    ip: str | None = None,
 ) -> None:
     client = client or get_supabase_admin()
     target = _target_or_404(client, user_id)
     _authorize(actor, target)
     if len(password or "") < 6:
         raise HTTPException(status_code=422, detail="A senha deve ter pelo menos 6 caracteres.")
+    target_name = target.get("full_name") or target.get("email") or str(user_id)
     try:
         client.auth.admin.update_user_by_id(user_id, {"password": password})
     except Exception as exc:  # noqa: BLE001
+        try:
+            action_history_service.record_action(
+                client, actor=actor, action_code="SENHA_REDEFINIDA",
+                action_label=f"Tentou redefinir a senha de {target_name}",
+                module="perfis", result="falha", result_reason="Não foi possível redefinir a senha.",
+                target_type="perfil", target_id=str(user_id), target_name=target_name,
+            )
+        except Exception:
+            pass
         raise HTTPException(status_code=400, detail="Não foi possível redefinir a senha.") from exc
     lic = maybe_data(
         client.from_("licenses").select("id").eq("user_id", user_id).maybe_single().execute()
@@ -615,7 +773,15 @@ def reset_password(
             password_vault.save(str(lic["id"]), password)
         except Exception:
             pass
-
+    try:
+        action_history_service.record_action(
+            client, actor=actor, action_code="SENHA_REDEFINIDA",
+            action_label=f"Redefiniu a senha de {target_name}",
+            module="perfis", result="sucesso",
+            target_type="perfil", target_id=str(user_id), target_name=target_name,
+        )
+    except Exception:
+        pass
 
 def generate_new_code(
     actor: dict[str, Any],
@@ -633,14 +799,32 @@ def generate_new_code(
         raise HTTPException(status_code=422, detail="Este perfil não usa código de licença.")
     if actor.get("role") == "gestor" and role != "contador":
         raise HTTPException(status_code=403, detail="O Gestor só gera códigos para Contadores.")
-    return license_code_service.generate_code(
+    code = license_code_service.generate_code(
         client,
-        user_id=user_id,
+        user_id=str(user_id),
         role_scope=role,
         generated_by=str(actor["id"]),
         ip=ip,
         user_agent=user_agent,
     )
+    try:
+        target_name = target.get("full_name") or target.get("email") or str(user_id)
+        action_history_service.record_action(
+            client,
+            actor=actor,
+            action_code="CODIGO_LICENCA_GERADO",
+            action_label=f"Gerou novo código de acesso para {target_name}",
+            module="perfis",
+            result="sucesso",
+            target_type="perfil",
+            target_id=str(user_id),
+            target_name=target_name,
+            ip_address=ip,
+        )
+    except Exception:
+        pass
+    return code
+
 
 
 def list_machines(

@@ -128,6 +128,8 @@ def modules_for_request(path: str, document_type: str | None = None) -> set[str]
         return {"empresas"}
     if path.startswith(("/sync", "/retention", "/admin/retention")):
         return {"configuracoes"}
+    if path.startswith("/history"):
+        return {"historico"}
     if path in {"/documents", "/documents/"}:
         tipo = (document_type or "").lower()
         if not tipo:

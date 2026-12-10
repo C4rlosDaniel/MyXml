@@ -18,6 +18,7 @@ from app.schemas.profile import (
 )
 from app.security import gestor_or_admin
 from app.services import profile_service
+from app.services.action_history_service import get_client_ip
 from app.services.supabase_client import get_supabase_admin
 
 router = APIRouter(prefix="/profiles", tags=["profiles"])

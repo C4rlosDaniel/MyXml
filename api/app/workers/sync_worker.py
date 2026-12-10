@@ -417,6 +417,47 @@ def executar_lote(max_jobs: int = MAX_JOBS_POR_CICLO, client=None, *, incluir_ag
             **desfecho,
             "finished_at": _agora(),
         }).eq("id", job["id"]).execute()
+        # histórico automático
+        try:
+            from app.services import action_history_service
+            status = str(desfecho.get("status") or "")
+            tipo = str(job.get("job_type") or "")
+            company_id = job.get("company_id")
+            company_name = None
+            if company_id:
+                try:
+                    cres = client.table("companies").select("nome,razao_social").eq("id", company_id).limit(1).execute()
+                    crow = (cres.data or [None])[0] or {}
+                    company_name = crow.get("nome") or crow.get("razao_social")
+                except Exception:
+                    company_name = None
+            labels = {
+                "nfce": "Busca automática de NFC-e",
+                "nfe_recebida": "Busca automática de NF-e recebida",
+                "nfe_emitida": "Busca automática de NF-e emitida",
+                "nfse": "Busca automática de NFS-e",
+            }
+            label = labels.get(tipo, f"Execução automática ({tipo})")
+            if company_name:
+                label = f"{label} - {company_name}"
+            result = "sucesso" if status in {"completed", "success", "succeeded"} else ("falha" if status == "failed" else "alerta")
+            reason = desfecho.get("error_message")
+            resumo = {k: v for k, v in desfecho.items() if k in ("documents_found","documents_new","documents_updated","total","imported","skipped","errors","message","status")}
+            action_history_service.record_action(
+                client,
+                actor={"role": "sistema", "full_name": "Sistema"},
+                action_code="SYNC_AUTOMATICO_EXECUTADO",
+                action_label=label,
+                module="documentos",
+                result=result,
+                result_reason=str(reason)[:300] if reason else None,
+                origin="automatica",
+                company_id=str(company_id) if company_id else None,
+                company_name=company_name,
+                details={"resumo": resumo} if resumo else None,
+            )
+        except Exception:
+            pass
         processados += 1
     return processados
 

@@ -129,4 +129,26 @@ def executar_limpeza(*, apply: bool = False, limite: int | None = None) -> dict[
         resumo["total_erros"],
         resumo["corte_utc"],
     )
+    # histórico (automação do sistema)
+    try:
+        if apply and (resumo["total_removidos"] > 0 or resumo["total_erros"] > 0):
+            from app.services import action_history_service
+            action_history_service.record_action(
+                client,
+                actor={"role": "sistema", "full_name": "Sistema"},
+                action_code="RETENCAO_XML_EXECUTADA",
+                action_label=f"Executou a retenção de XMLs: {resumo['total_removidos']} removido(s), {resumo['total_erros']} erro(s)",
+                module="sistema",
+                result="sucesso" if resumo["total_erros"] == 0 else "alerta",
+                origin="automatica",
+                details={"resumo": {
+                    "retencao_dias": resumo["retencao_dias"],
+                    "corte_utc": resumo["corte_utc"],
+                    "total_candidatos": resumo["total_candidatos"],
+                    "total_removidos": resumo["total_removidos"],
+                    "total_erros": resumo["total_erros"],
+                }},
+            )
+    except Exception:
+        pass
     return resumo

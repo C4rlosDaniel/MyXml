@@ -2,6 +2,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
+  Bell,
   Building2,
   ChevronDown,
   ChevronLeft,
@@ -83,7 +84,50 @@ export function AppShell() {
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [expandedNav, setExpandedNav] = useState<string | null>(null)
+  const [notifOpen, setNotifOpen] = useState(false)
+  const [notifs, setNotifs] = useState<{id:string;action_label:string;created_at:string;origin:string;actor_role:string;module:string;result:string}[]>([])
+  const [notifLoading, setNotifLoading] = useState(false)
   const lastG = useRef(0)
+
+  const lastSeenKey = `myxml-notif-seen:${profile?.id ?? 'anon'}`
+  const [notifLastSeen, setNotifLastSeen] = useState<string>('')
+
+  useEffect(() => {
+    setNotifLastSeen(localStorage.getItem(lastSeenKey) || '')
+  }, [lastSeenKey])
+
+  const loadNotifs = useCallback(async () => {
+    if (!profile) return
+    setNotifLoading(true)
+    try {
+      const mod = await import('@/services/history.service')
+      const data = await mod.historyService.list({ limit: 15, offset: 0 })
+      const items = (data.items || []).filter((i: any) => i.origin === 'automatica' || i.origin === 'sistema' || i.actor_role === 'sistema')
+      setNotifs(items.slice(0, 10) as any)
+    } catch {
+      // silencioso: sininho não deve quebrar o shell
+    } finally {
+      setNotifLoading(false)
+    }
+  }, [profile?.id])
+
+  useEffect(() => { loadNotifs() }, [loadNotifs])
+  useEffect(() => {
+    const id = window.setInterval(loadNotifs, 60000)
+    return () => window.clearInterval(id)
+  }, [loadNotifs])
+
+  const unreadNotifs = useMemo(() => {
+    if (!notifLastSeen) return notifs.length
+    const seen = new Date(notifLastSeen).getTime()
+    return notifs.filter((n) => new Date(n.created_at).getTime() > seen).length
+  }, [notifs, notifLastSeen])
+
+  const markNotifsSeen = useCallback(() => {
+    const now = new Date().toISOString()
+    localStorage.setItem(lastSeenKey, now)
+    setNotifLastSeen(now)
+  }, [lastSeenKey])
 
   useEffect(() => {
     localStorage.setItem('myxml-sidebar', collapsed ? 'collapsed' : 'expanded')
@@ -491,6 +535,48 @@ export function AppShell() {
                   >
                     + Gerenciar empresas / certificados
                   </DropdownMenu.Item>
+                </DropdownMenu.Content>
+              </DropdownMenu.Portal>
+            </DropdownMenu.Root>
+
+            <DropdownMenu.Root open={notifOpen} onOpenChange={(o) => { setNotifOpen(o); if (o) { loadNotifs(); markNotifsSeen(); } }}>
+              <DropdownMenu.Trigger asChild>
+                <button
+                  aria-label="Notificações do sistema"
+                  className="focus-ring relative flex h-9 w-9 items-center justify-center rounded-sm border border-line bg-surface text-txt-secondary hover:bg-hover"
+                  title="Notificações"
+                >
+                  <Bell className="h-4 w-4" />
+                  {unreadNotifs > 0 && (
+                    <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold text-accent-on">
+                      {unreadNotifs > 9 ? '9+' : unreadNotifs}
+                    </span>
+                  )}
+                </button>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Portal>
+                <DropdownMenu.Content align="end" sideOffset={6} className="surface-raised z-50 w-[340px] p-2 shadow-md">
+                  <div className="flex items-center justify-between px-2 py-1.5">
+                    <p className="text-sm font-semibold text-txt-primary">Notificações</p>
+                    <button type="button" className="text-xs text-primary-fg hover:underline" onClick={() => { setNotifOpen(false); requestNavigation(() => navigate('/historico')); }}>
+                      Ver histórico
+                    </button>
+                  </div>
+                  <DropdownMenu.Separator className="my-1 h-px bg-line" />
+                  {notifLoading && <p className="px-3 py-3 text-sm text-txt-secondary">Carregando...</p>}
+                  {!notifLoading && notifs.length === 0 && (
+                    <p className="px-3 py-3 text-sm text-txt-secondary">Nenhuma atividade automática recente.</p>
+                  )}
+                  {!notifLoading && notifs.map((n) => (
+                    <DropdownMenu.Item
+                      key={n.id}
+                      className="cursor-pointer rounded-sm px-3 py-2 outline-none data-[highlighted]:bg-hover"
+                      onSelect={() => requestNavigation(() => navigate(`/historico?id=${n.id}`))}
+                    >
+                      <p className="text-sm text-txt-primary line-clamp-2">{n.action_label}</p>
+                      <p className="mt-0.5 text-[11px] text-txt-muted">{new Date(n.created_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}</p>
+                    </DropdownMenu.Item>
+                  ))}
                 </DropdownMenu.Content>
               </DropdownMenu.Portal>
             </DropdownMenu.Root>

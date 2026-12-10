@@ -41,6 +41,7 @@ def list_actions(
     actor_user_id: Optional[str] = Query(None),
     company_id: Optional[str] = Query(None),
     action_code: Optional[str] = Query(None),
+    origin: Optional[str] = Query(None),
     limit: int = Query(30, ge=1, le=100),
     offset: int = Query(0, ge=0),
     user=Depends(get_current_user),
@@ -56,12 +57,12 @@ def list_actions(
         "actor_user_id": actor_user_id,
         "company_id": company_id,
         "action_code": action_code,
+        "origin": origin,
     }
     return action_history_service.list_actions(client, actor=user, filters=filters, limit=limit, offset=offset)
 
 
 @router.get("/actions/export.xlsx")
-@router.get("/actions/export.csv")
 def export_actions(
     period: Optional[str] = Query(None),
     date_from: Optional[str] = Query(None),
@@ -86,9 +87,8 @@ def export_actions(
         "company_id": company_id,
         "action_code": action_code,
     }
-    content = action_history_service.export_actions_xlsx(client, actor=user, filters=filters)
+    content, total = action_history_service.export_actions_xlsx(client, actor=user, filters=filters)
     # registra exportação (sem IP no arquivo para quem não pode ver, já tratado)
-    total = action_history_service.list_actions(client, actor=user, filters=filters, limit=1, offset=0)["total"]
     action_history_service.record_action(
         client,
         actor=user,
@@ -111,3 +111,41 @@ def export_actions(
 def get_action(action_id: str, user=Depends(get_current_user)):
     client = get_supabase_admin()
     return action_history_service.get_action(client, actor=user, action_id=action_id)
+
+
+@router.post("/events/login")
+def register_login(request: Request, user=Depends(get_current_user)):
+    client = get_supabase_admin()
+    action_history_service.record_action(
+        client,
+        actor=user,
+        action_code="LOGIN",
+        action_label="Entrou no sistema",
+        module="acesso",
+        result="sucesso",
+        origin="manual",
+        target_type="perfil",
+        target_id=str(user.get("id")),
+        target_name=user.get("full_name") or user.get("email"),
+        request=request,
+    )
+    return {"ok": True}
+
+
+@router.post("/events/logout")
+def register_logout(request: Request, user=Depends(get_current_user)):
+    client = get_supabase_admin()
+    action_history_service.record_action(
+        client,
+        actor=user,
+        action_code="LOGOUT",
+        action_label="Saiu do sistema",
+        module="acesso",
+        result="sucesso",
+        origin="manual",
+        target_type="perfil",
+        target_id=str(user.get("id")),
+        target_name=user.get("full_name") or user.get("email"),
+        request=request,
+    )
+    return {"ok": True}
