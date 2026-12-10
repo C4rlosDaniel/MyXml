@@ -2154,10 +2154,10 @@ def dashboard_summary(
         while True:
             q = (
                 client.from_("document_index")
-                .select("document_type,document_key,document_number,document_series,issued_at,valor,situacao,emitente_nome,destinatario_nome,emitente_cnpj,destinatario_cnpj,created_at", count="exact")
+                .select("document_type,document_key,numero,serie,emitida_em,valor,situacao,emitente_nome,destinatario_nome,emitente_cnpj,destinatario_cnpj,created_at", count="exact")
                 .eq("company_id", company_id)
                 .in_("document_type", tipos)
-                .order("issued_at", desc=True)
+                .order("emitida_em", desc=True)
                 .range(offset, offset + page - 1)
             )
             res = q.execute()
@@ -2180,9 +2180,9 @@ def dashboard_summary(
                         "documentType": dt,
                         "tipoLabel": {"nfe_recebida":"NF-e recebida","nfe_emitida":"NF-e emitida","nfce":"NFC-e","nfse":"NFS-e"}.get(dt, dt),
                         "chave": r.get("document_key"),
-                        "numero": r.get("document_number"),
-                        "serie": r.get("document_series"),
-                        "emitidaEm": r.get("issued_at"),
+                        "numero": r.get("numero"),
+                        "serie": r.get("serie"),
+                        "emitidaEm": r.get("emitida_em"),
                         "valor": r.get("valor"),
                         "situacao": r.get("situacao") or "",
                         "emitenteCnpj": r.get("emitente_cnpj"),
