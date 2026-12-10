@@ -69,7 +69,7 @@ def listar_empresas(user: dict = Depends(get_current_user)) -> list[dict]:
 
 
 @router.post("")
-def cadastrar_empresa(payload: dict, request: Request, user: dict = Depends(get_current_user)) -> dict:
+def cadastrar_empresa(payload: dict, request: Request = None, user: dict = Depends(get_current_user)) -> dict:
     """Cria a empresa e vincula o usuário autenticado como membro.
 
     TODO: receber o .pfx e a senha, validar no servidor (cryptography) e salvar
@@ -185,10 +185,10 @@ def _checar_limite_certificados(client, company_id: str, user: dict) -> None:
 @router.post("/{company_id}/certificate")
 async def enviar_certificado(
     company_id: str,
-    request: Request,
     arquivo: UploadFile = File(...),
     senha: str = Form(...),
     user: dict = Depends(get_current_user),
+    request: Request = None,
 ) -> dict:
     """Valida o .pfx no servidor e guarda pfx+senha criptografados no cofre."""
     _guard()
@@ -313,7 +313,7 @@ def atualizar_empresa(
 
 
 @router.delete("/{company_id}")
-def excluir_empresa(company_id: str, request: Request, user: dict = Depends(get_current_user)) -> dict:
+def excluir_empresa(company_id: str, user: dict = Depends(get_current_user), request: Request = None) -> dict:
     _guard()
     _exige_gestao_certificados(user)
     client = get_supabase_admin()
