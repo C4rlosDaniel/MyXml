@@ -74,6 +74,21 @@ def _visibility_filter(actor: dict[str, Any]) -> dict[str, Any]:
     return {"type": "actor", "id": actor_id}
 
 
+def _is_technical_reason(msg: str | None) -> bool:
+    if not msg:
+        return False
+    m = str(msg).lower()
+    return any(x in m for x in ["errno", "traceback", "exception", "resource temporarily unavailable", "timed out", "httpx", "supabase", "postgres", "psycopg", "stacktrace"])
+
+
+def _friendly_reason(msg: str | None) -> str | None:
+    if not msg:
+        return None
+    if _is_technical_reason(msg):
+        return "Ocorreu uma instabilidade temporária. Tente novamente em instantes."
+    return msg
+
+
 def _redact_ip(actor: dict[str, Any], row: dict[str, Any]) -> dict[str, Any]:
     out = dict(row)
     if not _can_see_ip(actor, row):
@@ -81,6 +96,7 @@ def _redact_ip(actor: dict[str, Any], row: dict[str, Any]) -> dict[str, Any]:
         out["ip_visible"] = False
     else:
         out["ip_visible"] = out.get("ip_address") is not None
+    out["result_reason"] = _friendly_reason(out.get("result_reason"))
     return out
 
 
@@ -422,7 +438,7 @@ def export_actions_xlsx(client, *, actor: dict[str, Any], filters: dict[str, Any
             alvo,
             r.get("company_name") or "",
             resultado,
-            r.get("result_reason") or "",
+            _friendly_reason(r.get("result_reason")) or "",
             origem,
             r.get("ip_address") or "",  # já redatado pela visibilidade
         ]])

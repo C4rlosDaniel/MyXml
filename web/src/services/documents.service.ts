@@ -237,6 +237,13 @@ export const documentsService = {
     return apiRequest<DashboardSummary>(`/documents/dashboard-summary?${params.toString()}`)
   },
 
+  async getSyncStates(companyId: string, types?: DocumentType[]): Promise<{ document_type: string; last_full_sync_at: string | null; last_full_sync_status: string | null }[]> {
+    const params = new URLSearchParams({ company_id: companyId })
+    for (const t of types ?? []) params.append('type', t)
+    const r = await apiRequest<{ items: any[] }>(`/documents/sync-states?${params.toString()}`)
+    return r.items || []
+  },
+
   async getSyncState(companyId: string, documentType: DocumentType): Promise<{ lastFullSyncAt: string | null; status: string | null }> {
     if (!isApiConfigured) return { lastFullSyncAt: null, status: null }
     const params = new URLSearchParams({ company_id: companyId, document_type: documentType })

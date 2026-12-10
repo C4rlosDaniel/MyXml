@@ -7,6 +7,7 @@ camada ǧnica de throttle quando aplicǭvel.
 from __future__ import annotations
 
 import logging
+import os
 import time
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
@@ -18,7 +19,7 @@ from app.services.supabase_client import get_supabase_admin
 logger = logging.getLogger("myxml.sync_worker")
 
 STATUS_TERMINAIS = {"completed", "failed", "cancelled"}
-INTERVALO_POLL_SEGUNDOS = 15
+INTERVALO_POLL_SEGUNDOS = int(os.getenv('WORKER_POLL_SECONDS', '120'))
 MAX_JOBS_POR_CICLO = 10
 SP_TZ = ZoneInfo("America/Sao_Paulo")
 

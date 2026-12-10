@@ -189,13 +189,10 @@ export function DashboardPage() {
         return
       }
       try {
-        const [cfg, authorized] = await Promise.all([
-          syncService.config().catch(() => ({ autoSyncEnabled: false })),
-          syncService.listAuthorizedCertificates().catch(() => []),
-        ])
+        const authorized = await syncService.listAuthorizedCertificates().catch(() => [])
         if (!ativo) return
         const hasAuthorizedForCompany = (authorized || []).some((c: any) => String(c.companyId || c.company_id || '') === String(empresa))
-        setAutoSync(Boolean((cfg as any)?.autoSyncEnabled) && hasAuthorizedForCompany)
+        setAutoSync(hasAuthorizedForCompany)
         setAutoSyncState('loaded')
       } catch {
         if (!ativo) return
@@ -263,15 +260,18 @@ export function DashboardPage() {
         if (ativo) setSyncInfo({})
         return
       }
-      const syncs = await Promise.all(
-        tipos.map((t) =>
-          documentsService.getSyncState(empresa!, t.key).catch(() => ({ lastFullSyncAt: null, status: null })),
-        ),
-      )
-      if (!ativo) return
-      const map: Partial<Record<DocumentType, SyncInfo>> = {}
-      tipos.forEach((t, i) => { map[t.key] = syncs[i] as SyncInfo })
-      setSyncInfo(map)
+      try {
+        const syncs = await documentsService.getSyncStates(empresa!, tipos.map((t) => t.key))
+        if (!ativo) return
+        const map: Partial<Record<DocumentType, SyncInfo>> = {}
+        for (const row of syncs as any[]) {
+          const key = String(row.document_type || row.documentType) as DocumentType
+          map[key] = { lastFullSyncAt: row.last_full_sync_at ?? row.lastFullSyncAt ?? null, status: row.last_full_sync_status ?? row.status ?? null }
+        }
+        setSyncInfo(map)
+      } catch {
+        if (ativo) setSyncInfo({})
+      }
     }
 
     void Promise.all([carregarBuscaAutomatica(), carregarCertificado(), carregarDocumentos(), carregarSincronizacoes()])

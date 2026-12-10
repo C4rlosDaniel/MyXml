@@ -1014,6 +1014,35 @@ def _facets_contar(mapa: dict[str, int], valor: object) -> None:
         mapa[texto] = mapa.get(texto, 0) + 1
 
 
+@router.get("/sync-states")
+def estados_sincronizacao(
+    company_id: str = Query(..., min_length=1),
+    type: list[str] = Query(default=[]),
+    user: dict = Depends(get_current_user),
+) -> dict:
+    _guard()
+    client = get_supabase_admin()
+    _acesso_empresa(company_id, user, client)
+    tipos = [_normalizar_tipo(t) for t in _lista_param(type)] or ["nfce", "nfe_recebida", "nfe_emitida", "nfse"]
+    rows = (
+        client.from_("document_sync_state")
+        .select("company_id, document_type, last_full_sync_at, last_full_sync_status, last_full_sync_run_id, last_full_sync_result, updated_at")
+        .eq("company_id", company_id)
+        .in_("document_type", tipos)
+        .execute()
+        .data or []
+    )
+    by_type = {str(r.get("document_type")): r for r in rows if r.get("document_type")}
+    items = []
+    for t in tipos:
+        row = by_type.get(t)
+        if not row:
+            items.append({"company_id": company_id, "document_type": t, "last_full_sync_at": None, "last_full_sync_status": "nunca"})
+        else:
+            items.append(row)
+    return {"company_id": company_id, "items": items}
+
+
 @router.get("/facets")
 def facets_documentos(
     company_id: str = Query(..., min_length=1),

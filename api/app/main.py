@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import time
 
 from fastapi import FastAPI, Request
@@ -131,6 +132,6 @@ def _start_worker_thread() -> None:
                 tag_job_worker.executar_lote()
             except Exception:
                 logger.exception("worker automático falhou")
-            _time.sleep(60)
+            _time.sleep(int(os.getenv("WORKER_POLL_SECONDS", "120")))
 
     threading.Thread(target=_loop, daemon=True, name="myxml-sync-worker").start()

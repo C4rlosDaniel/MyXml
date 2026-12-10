@@ -111,9 +111,10 @@ export function AppShell() {
   useEffect(() => {
     if (!canSeeNotifs) return
     const tick = () => { if (!document.hidden) void loadNotifs() }
-    const id = window.setInterval(tick, 60000)
+    const id = window.setInterval(tick, 5 * 60 * 1000) // 5 min (economia Render)
+    window.addEventListener('focus', tick)
     document.addEventListener('visibilitychange', tick)
-    return () => { window.clearInterval(id); document.removeEventListener('visibilitychange', tick) }
+    return () => { window.clearInterval(id); window.removeEventListener('focus', tick); document.removeEventListener('visibilitychange', tick) }
   }, [loadNotifs, canSeeNotifs])
 
   const markAllNotifsRead = useCallback(async () => {

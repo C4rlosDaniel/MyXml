@@ -257,7 +257,7 @@ function DetailsPanel({ item, onClose }: { item: ActionHistoryItem; onClose: () 
             </span>
             <span className="text-txt-secondary text-xs">{item.origin === 'automatica' || item.origin === 'sistema' ? 'Automática' : 'Manual'}</span>
           </div>
-          {item.result_reason && <p className="mt-1 text-txt-secondary">{item.result_reason}</p>}
+          {friendlyReason(item.result_reason) && <p className="mt-1 text-txt-secondary">{friendlyReason(item.result_reason)}</p>}
         </DetailBlock>
 
         {item.ip_visible && item.ip_address && (
@@ -299,6 +299,17 @@ function DetailsPanel({ item, onClose }: { item: ActionHistoryItem; onClose: () 
   )
 }
 
+
+function isTechnicalReason(msg?: string | null): boolean {
+  if (!msg) return false
+  return /errno|\btraceback\b|exception|supabase|httpx|postgres|psycopg|stack|resource temporarily unavailable|timed out/i.test(msg)
+}
+
+function friendlyReason(msg?: string | null): string | null {
+  if (!msg) return null
+  if (isTechnicalReason(msg)) return 'Ocorreu uma instabilidade temporária. Tente novamente em instantes.'
+  return msg
+}
 function formatVal(v: unknown): string {
   if (v === null || v === undefined) return '—'
   if (typeof v === 'boolean') return v ? 'Sim' : 'Não'
