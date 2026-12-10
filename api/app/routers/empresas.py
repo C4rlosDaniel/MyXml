@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from postgrest.exceptions import APIError
 
 from app.config import settings
@@ -11,6 +11,7 @@ from app.services import certificate_vault, cnpj as cnpj_service
 from app.services.access import allowed_company_ids
 from app.services.document_ownership import mesma_raiz_cnpj
 from app.services.supabase_client import get_supabase_admin, maybe_data
+from app.services.action_history_service import get_client_ip, record_action
 from core.certificado import CertificadoInvalido, carregar
 
 router = APIRouter(prefix="/companies", tags=["companies"])
@@ -68,7 +69,7 @@ def listar_empresas(user: dict = Depends(get_current_user)) -> list[dict]:
 
 
 @router.post("")
-def cadastrar_empresa(payload: dict, user: dict = Depends(get_current_user)) -> dict:
+def cadastrar_empresa(payload: dict, request: Request, user: dict = Depends(get_current_user)) -> dict:
     """Cria a empresa e vincula o usuário autenticado como membro.
 
     TODO: receber o .pfx e a senha, validar no servidor (cryptography) e salvar
@@ -120,6 +121,10 @@ def cadastrar_empresa(payload: dict, user: dict = Depends(get_current_user)) -> 
             else "contador"
         ),
     }).execute()
+    try:
+        record_action(client, actor=user, action_code="EMPRESA_CADASTRADA", action_label=f"Cadastrou a empresa {company.get('nome_exibicao') or company.get('razao_social') or cnpj}", module="empresas", result="sucesso", origin="manual", target_type="empresa", target_id=str(company.get('id')), target_name=company.get('nome_exibicao') or company.get('razao_social'), company_id=str(company.get('id')), company_name=company.get('nome_exibicao') or company.get('razao_social'), details={"cnpj": cnpj}, request=request)
+    except Exception:
+        pass
     return company
 
 
@@ -180,6 +185,7 @@ def _checar_limite_certificados(client, company_id: str, user: dict) -> None:
 @router.post("/{company_id}/certificate")
 async def enviar_certificado(
     company_id: str,
+    request: Request,
     arquivo: UploadFile = File(...),
     senha: str = Form(...),
     user: dict = Depends(get_current_user),
@@ -197,6 +203,7 @@ async def enviar_certificado(
 
     _checar_limite_certificados(client, company_id, user)
 
+    ja_existia = certificate_vault.info(company_id) is not None
     content = await arquivo.read()
     try:
         dados = carregar(content, senha)
@@ -245,6 +252,11 @@ async def enviar_certificado(
         "cert_validade": validade,
     }).eq("id", company_id).execute()
 
+    try:
+        nome_emp = str((atual or {}).get("razao_social") or (cnpj_cadastrado or cnpj_cert))
+        record_action(client, actor=user, action_code=("CERT_REENVIADO" if ja_existia else "CERT_CADASTRADO"), action_label=f"{'Reenviou' if ja_existia else 'Cadastrou'} certificado da empresa {nome_emp}", module="certificados", result="sucesso", origin="manual", target_type="certificado", target_id=str(company_id), target_name=nome_emp, company_id=str(company_id), company_name=nome_emp, details={"validade": validade, "cnpj": cnpj_cadastrado or cnpj_cert}, request=request)
+    except Exception:
+        pass
     return {
         "cnpj": cnpj_cadastrado or cnpj_cert,
         "razaoSocial": str((atual or {}).get("razao_social") or ""),
@@ -301,17 +313,21 @@ def atualizar_empresa(
 
 
 @router.delete("/{company_id}")
-def excluir_empresa(company_id: str, user: dict = Depends(get_current_user)) -> dict:
+def excluir_empresa(company_id: str, request: Request, user: dict = Depends(get_current_user)) -> dict:
     _guard()
     _exige_gestao_certificados(user)
     client = get_supabase_admin()
     _acesso_empresa(company_id, user, client)
     existe = maybe_data(
-        client.from_("companies").select("id").eq("id", company_id).maybe_single().execute()
+        client.from_("companies").select("id,razao_social,nome_exibicao,cnpj").eq("id", company_id).maybe_single().execute()
     )
     if not existe:
         raise HTTPException(status_code=404, detail="Empresa não encontrada.")
     # O PostgREST pode devolver data vazio mesmo apagando a linha. A existência
     # já foi confirmada acima, então não transformamos isso em 404 falso.
     client.from_("companies").delete().eq("id", company_id).execute()
+    try:
+        record_action(client, actor=user, action_code="EMPRESA_EXCLUIDA", action_label=f"Excluiu a empresa {existe.get('nome_exibicao') or existe.get('razao_social') or company_id}", module="empresas", result="sucesso", origin="manual", target_type="empresa", target_id=str(company_id), target_name=existe.get('nome_exibicao') or existe.get('razao_social'), details={"cnpj": existe.get('cnpj')}, request=request)
+    except Exception:
+        pass
     return {"message": "Empresa removida."}
