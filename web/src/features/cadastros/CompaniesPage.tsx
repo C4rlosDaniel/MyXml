@@ -97,10 +97,15 @@ export function CompaniesPage() {
       } else {
         await new Promise((resolve) => setTimeout(resolve, 800))
       }
-      // Certificado só autentica. Não sobrescrever CNPJ/razão social da matriz/filial.
-      setForm((atual) => ({ ...atual, certValidade: dados.validade.slice(0, 10) }))
+      // Preenche automaticamente CNPJ/Razão Social pelo certificado; Nome de exibição fica manual.
+      setForm((atual) => ({
+        ...atual,
+        cnpj: dados.cnpj || atual.cnpj,
+        razaoSocial: dados.razaoSocial || atual.razaoSocial,
+        certValidade: dados.validade ? dados.validade.slice(0, 10) : atual.certValidade,
+      }))
       setValidated(true)
-      success('Certificado validado!', 'Confira os dados próprios da empresa; o certificado só autentica.')
+      success('Certificado validado!', 'CNPJ e Razão Social foram preenchidos pelo certificado. Confira e informe o Nome de exibição.')
     } catch (err) {
       showError('Não foi possível validar', err instanceof Error ? err.message : undefined)
     } finally {

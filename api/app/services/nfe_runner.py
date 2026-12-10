@@ -606,6 +606,32 @@ def executar(job_id: str) -> None:
                         _upsert_nfe_note(linha, None)
                         baixadas += 1
 
+                    # Se a NF-e for emitida pela própria empresa, registra também como emitida conhecida.
+                    try:
+                        if dados.emitente_cnpj and cnpj and dados.emitente_cnpj == cnpj and chave:
+                            emitida_row = {
+                                "company_id": empresa,
+                                "chave": chave,
+                                "numero": dados.numero,
+                                "serie": dados.serie,
+                                "emitida_em": dados.emitida_em,
+                                "valor": dados.valor,
+                                "situacao": linha.get("situacao") or dados.situacao,
+                                "emitente_cnpj": dados.emitente_cnpj,
+                                "destinatario_cnpj": dados.destinatario_cnpj,
+                                "storage_path": caminho,
+                                "updated_at": _agora(),
+                            }
+                            ex_emit = maybe_data(
+                                client.from_("nfe_emitidas_notes").select("id").eq("company_id", empresa).eq("chave", chave).maybe_single().execute()
+                            )
+                            if ex_emit:
+                                client.from_("nfe_emitidas_notes").update(emitida_row).eq("id", ex_emit["id"]).execute()
+                            else:
+                                client.from_("nfe_emitidas_notes").insert(emitida_row).execute()
+                    except Exception:
+                        logger.warning("job NF-e %s: falha ao espelhar emitida chave=%s", job_id, chave)
+
                     # Enriquecimento do indice (best-effort). Nao rebaixa documento_nivel.
                     try:
                         idx_patch = {

@@ -225,7 +225,45 @@ def _executar_nfe_emitida(job: dict, client) -> dict:
         or []
     )
     chaves = [str(r.get("chave") or "").strip() for r in rows if str(r.get("chave") or "").strip()]
-    chaves = list(dict.fromkeys(chaves))
+
+    # Semeadura local (sem SEFAZ): aproveita chaves já indexadas como emitidas.
+    try:
+        idx_rows = (
+            client.from_("document_index")
+            .select("document_key")
+            .eq("company_id", empresa)
+            .eq("document_type", "nfe_emitida")
+            .not_.is_("document_key", "null")
+            .limit(200)
+            .execute()
+            .data
+            or []
+        )
+        chaves.extend([str(r.get("document_key") or "").strip() for r in idx_rows if str(r.get("document_key") or "").strip()])
+    except Exception:
+        pass
+
+    # Semeadura local: NF-e recebida cujo emitente seja a própria empresa.
+    try:
+        comp = client.from_("companies").select("cnpj").eq("id", empresa).maybe_single().execute().data or {}
+        cnpj_empresa = "".join([c for c in str(comp.get("cnpj") or "") if c.isdigit()])
+        if cnpj_empresa:
+            rec_rows = (
+                client.from_("nfe_notes")
+                .select("chave")
+                .eq("company_id", empresa)
+                .eq("emitente_cnpj", cnpj_empresa)
+                .not_.is_("chave", "null")
+                .limit(200)
+                .execute()
+                .data
+                or []
+            )
+            chaves.extend([str(r.get("chave") or "").strip() for r in rec_rows if str(r.get("chave") or "").strip()])
+    except Exception:
+        pass
+
+    chaves = list(dict.fromkeys([c for c in chaves if len(c) == 44]))
     if not chaves:
         return {
             "status": "completed",
@@ -233,7 +271,7 @@ def _executar_nfe_emitida(job: dict, client) -> dict:
                 "kind": "nfe_emitida",
                 "skipped": True,
                 "reason": "sem_chaves_importadas",
-                "message": "Nenhuma chave emitida conhecida para atualizar. Importe/consulte chaves primeiro.",
+                "message": "Nenhuma NF-e emitida encontrada ainda. Quando houver notas emitidas no sistema, a atualização automática passa a usar essas chaves.",
             },
         }
 
@@ -438,7 +476,7 @@ def executar_lote(max_jobs: int = MAX_JOBS_POR_CICLO, client=None, *, incluir_ag
                 "nfe_emitida": "Busca automática de NF-e emitida",
                 "nfse": "Busca automática de NFS-e",
             }
-            label = labels.get(tipo, f"Execução automática ({tipo})")
+            label = labels.get(tipo) or "Busca automática ativada 🙂"
             if company_name:
                 label = f"{label} - {company_name}"
             result = "sucesso" if status in {"completed", "success", "succeeded"} else ("falha" if status == "failed" else "alerta")
