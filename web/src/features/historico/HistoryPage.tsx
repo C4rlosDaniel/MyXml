@@ -428,7 +428,7 @@ export function HistoryPage() {
     Object.entries(f).forEach(([k, v]) => { if (v) params.set(k, String(v)) })
     const qs = params.toString()
     try {
-      await apiDownload(`/history/actions/export.csv${qs ? `?${qs}` : ''}`, 'historico-acoes.csv')
+      await apiDownload(`/history/actions/export.xlsx${qs ? `?${qs}` : ''}`, 'historico-acoes.xlsx')
     } catch (e: any) {
       setError(e?.message || 'Não foi possível exportar o histórico.')
     }
@@ -454,7 +454,7 @@ export function HistoryPage() {
             <p className="mt-1 text-sm text-txt-secondary">Acompanhe o que aconteceu no sistema, com clareza.</p>
           </div>
         </div>
-        <Button variant="secondary" size="sm" onClick={handleExport} title="Exportar CSV">
+        <Button variant="secondary" size="sm" onClick={handleExport} title="Exportar Excel (resumo)">
           <Download className="h-4 w-4" /> Exportar
         </Button>
       </header>

@@ -65,8 +65,4 @@ export const historyService = {
   get(id: string): Promise<ActionHistoryItem> {
     return apiRequest<ActionHistoryItem>(`/history/actions/${encodeURIComponent(id)}`)
   },
-  exportUrl(filters: HistoryFilters): string {
-    // relative to API base; caller will prefix with API base if needed
-    return `/history/actions/export.csv${qs(filters)}`
-  },
 }

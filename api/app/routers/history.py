@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query, Request
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import Response
 
 from app.security import get_current_user
 from app.services.supabase_client import get_supabase_admin
@@ -60,6 +60,7 @@ def list_actions(
     return action_history_service.list_actions(client, actor=user, filters=filters, limit=limit, offset=offset)
 
 
+@router.get("/actions/export.xlsx")
 @router.get("/actions/export.csv")
 def export_actions(
     period: Optional[str] = Query(None),
@@ -85,21 +86,25 @@ def export_actions(
         "company_id": company_id,
         "action_code": action_code,
     }
-    csv_text = action_history_service.export_actions_csv(client, actor=user, filters=filters)
+    content = action_history_service.export_actions_xlsx(client, actor=user, filters=filters)
     # registra exportação (sem IP no arquivo para quem não pode ver, já tratado)
+    total = action_history_service.list_actions(client, actor=user, filters=filters, limit=1, offset=0)["total"]
     action_history_service.record_action(
         client,
         actor=user,
         action_code="HISTORICO_EXPORTADO",
-        action_label=f"Exportou histórico de ações ({len(csv_text.splitlines())-1} registros)",
+        action_label=f"Exportou histórico de ações ({total} registros)",
         module="historico",
         result="sucesso",
         origin="manual",
-        details={"filtros": {k:v for k,v in filters.items() if v}},
         request=None,
         ip_address=None,
     )
-    return PlainTextResponse(csv_text, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": "attachment; filename=historico-acoes.csv"})
+    return Response(
+        content=content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": "attachment; filename=historico-acoes.xlsx"},
+    )
 
 
 @router.get("/actions/{action_id}")

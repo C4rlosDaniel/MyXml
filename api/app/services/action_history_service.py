@@ -1,6 +1,5 @@
 ﻿from __future__ import annotations
 
-import csv
 import io
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -214,17 +213,78 @@ def get_action(client, *, actor: dict[str, Any], action_id: str) -> dict[str, An
     return _redact_ip(actor, row)
 
 
-def export_actions_csv(client, *, actor: dict[str, Any], filters: dict[str, Any]) -> str:
-    # exporta até 5000 respeitando visibilidade
+def _fmt_dt_br(iso: str | None) -> str:
+    if not iso:
+        return ""
+    try:
+        dt = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+        # Brasilia (UTC-3) sem dependência externa
+        dt = dt.astimezone(timezone(timedelta(hours=-3)))
+        return dt.strftime("%d/%m/%Y %H:%M:%S")
+    except Exception:
+        return str(iso)
+
+
+def export_actions_xlsx(client, *, actor: dict[str, Any], filters: dict[str, Any]) -> bytes:
+    # exporta até 5000 respeitando visibilidade; resumo de metadados (sem JSON técnico)
     data = list_actions(client, actor=actor, filters=filters, limit=5000, offset=0)
     rows = data["items"]
-    out = io.StringIO()
-    fieldnames = [
-        "created_at","actor_name","actor_email","actor_role","action_code","action_label","module",
-        "target_type","target_id","target_name","company_name","result","result_reason","origin","ip_address"
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment
+    from openpyxl.utils import get_column_letter
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Histórico de Ações"
+
+    headers = [
+        "Data/Hora (Brasília)", "Usuário", "E-mail", "Perfil",
+        "Ação", "Categoria", "Alvo", "Empresa",
+        "Resultado", "Motivo", "Origem", "IP de origem"
     ]
-    w = csv.DictWriter(out, fieldnames=fieldnames, extrasaction="ignore")
-    w.writeheader()
+    ws.append(headers)
+
+    header_font = Font(bold=True, color="FFFFFF")
+    header_fill = PatternFill("solid", fgColor="2F6B4F")
+    for col, _ in enumerate(headers, start=1):
+        cell = ws.cell(row=1, column=col)
+        cell.font = header_font
+        cell.fill = header_fill
+        cell.alignment = Alignment(vertical="top")
+
     for r in rows:
-        w.writerow(r)
-    return out.getvalue()
+        alvo = r.get("target_name") or ""
+        if r.get("target_type") and alvo:
+            alvo = f"{r.get('target_type')}: {alvo}"
+        elif r.get("target_type") and not alvo:
+            alvo = str(r.get("target_type"))
+        origem = "Automática" if str(r.get("origin") or "").lower() in ("automatica", "automática", "sistema") else "Manual"
+        resultado = str(r.get("result") or "").capitalize()
+        ws.append([
+            _fmt_dt_br(r.get("created_at")),
+            r.get("actor_name") or "",
+            r.get("actor_email") or "",
+            _role_label(r.get("actor_role")),
+            r.get("action_label") or r.get("action_code") or "",
+            r.get("module") or "",
+            alvo,
+            r.get("company_name") or "",
+            resultado,
+            r.get("result_reason") or "",
+            origem,
+            r.get("ip_address") or "",  # já redatado pela visibilidade
+        ])
+
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = f"A1:L{max(ws.max_row,1)}"
+    widths = [20, 24, 28, 12, 50, 14, 30, 28, 12, 30, 12, 18]
+    for i, wdt in enumerate(widths, start=1):
+        ws.column_dimensions[get_column_letter(i)].width = wdt
+    for row in ws.iter_rows(min_row=2):
+        for cell in row:
+            cell.alignment = Alignment(vertical="top", wrap_text=True)
+
+    bio = io.BytesIO()
+    wb.save(bio)
+    return bio.getvalue()
