@@ -235,7 +235,7 @@ function DetailsPanel({ item, onClose }: { item: ActionHistoryItem; onClose: () 
             <p className="text-txt-secondary">Módulo: {moduleLabel(item.module)}</p>
             {(item.target_name || item.target_type) && (
               <p className="text-txt-secondary">
-                Alvo: {item.target_type ? `${item.target_type}` : ''}{item.target_name ? ` — ${item.target_name}` : ''}{item.target_id ? ` (${item.target_id})` : ''}
+                Alvo: {item.target_type ? `${item.target_type}` : ''}{item.target_name ? ` — ${item.target_name}` : ''}
               </p>
             )}
             {(item.company_name) && (
@@ -289,22 +289,11 @@ function DetailsPanel({ item, onClose }: { item: ActionHistoryItem; onClose: () 
           </DetailBlock>
         )}
 
-        {resumo && !hasDiff && (
+        {resumo && !hasDiff && typeof resumo === 'string' && resumo.trim() && (
           <DetailBlock title="Resumo">
-            <pre className="mt-1 whitespace-pre-wrap rounded-md bg-hover/50 p-3 text-xs text-txt-secondary">{typeof resumo === 'string' ? resumo : JSON.stringify(resumo, null, 2)}</pre>
+            <p className="mt-1 text-sm text-txt-secondary">{resumo}</p>
           </DetailBlock>
         )}
-
-        {(() => {
-          if (!item.details || hasDiff || resumo) return null
-          const rest = Object.fromEntries(Object.entries(item.details).filter(([k]) => k !== 'filtros'))
-          if (Object.keys(rest).length === 0) return null
-          return (
-            <DetailBlock title="Detalhes">
-              <pre className="mt-1 whitespace-pre-wrap rounded-md bg-hover/50 p-3 text-xs text-txt-secondary">{JSON.stringify(rest, null, 2)}</pre>
-            </DetailBlock>
-          )
-        })()}
       </div>
     </div>
   )
@@ -334,7 +323,6 @@ export function HistoryPage() {
   const [resultFilter, setResultFilter] = useState('')
   const [moduleFilter, setModuleFilter] = useState('')
   const [actorFilter, setActorFilter] = useState('')
-  const [companyFilter, setCompanyFilter] = useState('')
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
 
@@ -353,9 +341,8 @@ export function HistoryPage() {
     if (resultFilter) f.result = resultFilter
     if (moduleFilter) f.module = moduleFilter
     if (actorFilter) f.actor_user_id = actorFilter
-    if (companyFilter) f.company_id = companyFilter
     return f
-  }, [period, q, resultFilter, moduleFilter, actorFilter, companyFilter, dateFrom, dateTo])
+  }, [period, q, resultFilter, moduleFilter, actorFilter, dateFrom, dateTo])
 
   const load = useCallback(async (reset: boolean, currentOffset: number) => {
     if (reset) { setLoading(true); setError(null) } else { setLoadingMore(true) }
@@ -413,7 +400,6 @@ export function HistoryPage() {
     setResultFilter('')
     setModuleFilter('')
     setActorFilter('')
-    setCompanyFilter('')
     setDateFrom('')
     setDateTo('')
   }
@@ -423,7 +409,6 @@ export function HistoryPage() {
   if (resultFilter) activeChips.push({ key: 'result', label: `Resultado: ${resultFilter}`, clear: () => setResultFilter('') })
   if (moduleFilter) activeChips.push({ key: 'module', label: `Categoria: ${moduleLabel(moduleFilter)}`, clear: () => setModuleFilter('') })
   if (actorFilter) { const a = items.find(i=>i.actor_user_id===actorFilter); activeChips.push({ key: 'actor', label: `Usuário: ${a?.actor_name || actorFilter}`, clear: () => setActorFilter('') }) }
-  if (companyFilter) activeChips.push({ key: 'company', label: `Empresa filtrada`, clear: () => setCompanyFilter('') })
   if (period === 'custom' && (dateFrom || dateTo)) activeChips.push({ key: 'date', label: `Período personalizado`, clear: () => { setDateFrom(''); setDateTo(''); setPeriod('7d') } })
 
   const groups = useMemo(() => groupByDay(items), [items])
@@ -545,10 +530,6 @@ export function HistoryPage() {
                   <option value="falha">Falha</option>
                   <option value="alerta">Alerta</option>
                 </select>
-              </label>
-              <label className="block">
-                <span className="mb-1 block text-xs font-medium text-txt-secondary">Empresa (ID)</span>
-                <input value={companyFilter} onChange={(e) => setCompanyFilter(e.target.value)} placeholder="ID da empresa" className="h-9 w-full rounded-sm border border-line bg-surface px-2 text-sm text-txt-primary placeholder:text-txt-muted" />
               </label>
             </div>
           )}

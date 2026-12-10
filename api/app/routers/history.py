@@ -39,7 +39,6 @@ def list_actions(
     result: Optional[str] = Query(None),
     module: Optional[str] = Query(None),
     actor_user_id: Optional[str] = Query(None),
-    company_id: Optional[str] = Query(None),
     action_code: Optional[str] = Query(None),
     origin: Optional[str] = Query(None),
     limit: int = Query(30, ge=1, le=100),
@@ -55,7 +54,6 @@ def list_actions(
         "result": result,
         "module": module,
         "actor_user_id": actor_user_id,
-        "company_id": company_id,
         "action_code": action_code,
         "origin": origin,
     }
@@ -71,7 +69,6 @@ def export_actions(
     result: Optional[str] = Query(None),
     module: Optional[str] = Query(None),
     actor_user_id: Optional[str] = Query(None),
-    company_id: Optional[str] = Query(None),
     action_code: Optional[str] = Query(None),
     user=Depends(get_current_user),
 ):
@@ -84,7 +81,6 @@ def export_actions(
         "result": result,
         "module": module,
         "actor_user_id": actor_user_id,
-        "company_id": company_id,
         "action_code": action_code,
     }
     content, total = action_history_service.export_actions_xlsx(client, actor=user, filters=filters)

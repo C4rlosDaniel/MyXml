@@ -331,7 +331,7 @@ export function DashboardPage() {
     return (
       <div>
         <header className="mb-6">
-          <h1 className="text-2xl font-semibold tracking-tight text-txt-primary">Visao geral</h1>
+          <h1 className="text-2xl font-semibold tracking-tight text-txt-primary">Visão Geral</h1>
           <p className="mt-1 text-sm text-txt-secondary">Selecione uma empresa para ver os dados.</p>
         </header>
         <Card className="flex min-h-[320px] flex-col items-center justify-center p-8 text-center">
@@ -352,7 +352,7 @@ export function DashboardPage() {
     <div>
       <header className="mb-6 flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-txt-primary">Visao geral</h1>
+          <h1 className="text-2xl font-semibold tracking-tight text-txt-primary">Visão Geral</h1>
           <p className="mt-1 text-sm text-txt-secondary">
             {loading ? (
               'Atualizando dados reais da empresa...'

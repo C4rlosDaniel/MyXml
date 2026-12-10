@@ -170,8 +170,6 @@ def _apply_filters(query, *, actor: dict[str, Any], filters: dict[str, Any]):
         query = query.eq("module", filters["module"])
     if filters.get("actor_user_id"):
         query = query.eq("actor_user_id", filters["actor_user_id"])
-    if filters.get("company_id"):
-        query = query.eq("company_id", filters["company_id"])
     if filters.get("action_code"):
         query = query.eq("action_code", filters["action_code"])
     if filters.get("origin"):

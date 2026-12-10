@@ -17,7 +17,6 @@ export interface ActionHistoryItem {
   target_type?: string | null
   target_id?: string | null
   target_name?: string | null
-  company_id?: string | null
   company_name?: string | null
   result: ActionResult
   result_reason?: string | null
@@ -42,7 +41,6 @@ export interface HistoryFilters {
   result?: string
   module?: string
   actor_user_id?: string
-  company_id?: string
   action_code?: string
   limit?: number
   offset?: number
