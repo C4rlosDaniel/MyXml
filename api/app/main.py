@@ -127,7 +127,7 @@ def _start_worker_thread() -> None:
         from app.workers import sync_worker
         while True:
             try:
-                sync_worker.executar_lote()
+                sync_worker.executar_lote(incluir_agendamentos=True)
                 from app.workers import tag_job_worker
                 tag_job_worker.executar_lote()
             except Exception:

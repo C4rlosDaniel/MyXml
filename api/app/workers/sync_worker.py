@@ -141,7 +141,18 @@ def claim_job(client=None):
         if tipo in {"nfe_recebida", "nfe_emitida", "nfce", "nfse"}:
             try:
                 sefaz_throttle.check(str(job["company_id"]), tipo)
-            except sefaz_throttle.ThrottleBlocked:
+            except sefaz_throttle.ThrottleBlocked as e:
+                # Para ciclo automático, não fica preso no mesmo passo: reseta para 1º após 12h.
+                if str(job.get("reason") or "").startswith("auto_cycle"):
+                    try:
+                        client.from_("document_sync_jobs").update({
+                            "status": "failed",
+                            "error_message": f"SEFAZ bloqueada por throttle: {str(e)[:300]}",
+                            "finished_at": _agora(),
+                        }).eq("id", job["id"]).eq("status", "queued").execute()
+                        _avancar_orquestracao_apos_job(client, job, {"status": "failed", "error_message": str(e)})
+                    except Exception:
+                        logger.exception("falha ao tratar throttle no job %s", job.get("id"))
                 continue
         liberado = (
             client.from_("document_sync_jobs")
@@ -363,8 +374,92 @@ def _auto_sync_enabled() -> bool:
         return False
 
 
+def _tem_orquestracao_ativa(client, owner_user_id: str, company_id: str) -> bool:
+    if not owner_user_id or not company_id:
+        return False
+    try:
+        from app.services import sync_orchestration
+        cfg = sync_orchestration.get_config(client, owner_user_id=owner_user_id, company_id=company_id)
+        return bool(cfg and cfg.get("enabled"))
+    except Exception:
+        return False
+
+
+def _enqueue_due_orchestrations(client=None) -> int:
+    """Enfileira o proximo tipo da fila sequencial quando o ciclo estiver devido."""
+    client = client or get_supabase_admin()
+    try:
+        from app.services import sync_orchestration
+    except Exception:
+        return 0
+    try:
+        configs = sync_orchestration.list_enabled_configs_due(client, limit=50)
+    except Exception:
+        return 0
+
+    enfileirados = 0
+    for cfg in configs:
+        company_id = str(cfg.get("company_id") or "")
+        owner_user_id = str(cfg.get("owner_user_id") or "")
+        if not company_id or not owner_user_id:
+            continue
+        try:
+            recentes = (
+                client.from_("document_sync_jobs")
+                .select("id,status")
+                .eq("company_id", company_id)
+                .in_("status", ["queued", "running"])
+                .limit(1)
+                .execute()
+                .data
+                or []
+            )
+            if recentes:
+                continue
+        except Exception:
+            pass
+
+        order = sync_orchestration.normalize_priority_order(cfg.get("priority_order"))
+        idx = int(cfg.get("next_type_index") or 0)
+        if idx < 0 or idx >= len(order):
+            idx = 0
+        doc_type = order[idx]
+        mode = "completa"
+        try:
+            srows = (
+                client.from_("document_sync_schedules")
+                .select("mode")
+                .eq("company_id", company_id)
+                .eq("document_type", doc_type)
+                .eq("owner_user_id", owner_user_id)
+                .limit(1)
+                .execute()
+                .data
+                or []
+            )
+            if srows and srows[0].get("mode") in {"completa", "resumo"}:
+                mode = str(srows[0]["mode"])
+        except Exception:
+            pass
+        if doc_type in {"nfce", "nfse"}:
+            mode = "completa"
+        try:
+            client.from_("document_sync_jobs").insert({
+                "company_id": company_id,
+                "document_type": doc_type,
+                "mode": mode,
+                "status": "queued",
+                "requested_by": owner_user_id,
+                "reason": "auto_cycle",
+            }).execute()
+            enfileirados += 1
+        except Exception:
+            logger.exception("falha ao enfileirar orquestracao %s/%s", company_id, doc_type)
+    return enfileirados
+
+
 def _enqueue_due_schedules(client=None) -> int:
-    """Reenfileira agendamentos habilitados a cada 12h (autorizacao do usuario)."""
+    """Reenfileira agendamentos habilitados a cada 12h (legado, sem orquestracao)."""
     client = client or get_supabase_admin()
     try:
         schedules = (
@@ -384,7 +479,11 @@ def _enqueue_due_schedules(client=None) -> int:
         company_id = str(s.get("company_id") or "")
         doc_type = str(s.get("document_type") or "")
         mode = str(s.get("mode") or "completa")
+        owner_user_id = str(s.get("owner_user_id") or "")
         if not company_id or not doc_type:
+            continue
+        # Novo modelo: fila sequencial por config (nao enfileira todos os tipos em paralelo).
+        if _tem_orquestracao_ativa(client, owner_user_id, company_id):
             continue
         try:
             recentes = (
@@ -430,13 +529,78 @@ def _enqueue_due_schedules(client=None) -> int:
     return enfileirados
 
 
+def _resultado_bloqueado_ou_falha(client, job: dict, desfecho: dict) -> tuple[bool, str]:
+    """Detecta falha/bloqueio (inclui 656) para controle do ciclo sequencial."""
+    status = str(desfecho.get("status") or "")
+    if status == "failed":
+        return True, str(desfecho.get("error_message") or "falha")
+    result = desfecho.get("result") if isinstance(desfecho.get("result"), dict) else {}
+    run_id = str(result.get("run_id") or "")
+    tipo = str(job.get("document_type") or "")
+    if not run_id:
+        return False, ""
+    table = {
+        "nfe_recebida": "nfe_download_runs",
+        "nfe_emitida": "nfe_emitidas_runs",
+        "nfce": "download_runs",
+        "nfse": "nfse_download_runs",
+    }.get(tipo)
+    if not table:
+        return False, ""
+    try:
+        row = client.from_(table).select("status,mensagem,cstat").eq("id", run_id).maybe_single().execute().data or {}
+    except Exception:
+        row = {}
+    run_status = str(row.get("status") or "").lower()
+    msg = str(row.get("mensagem") or row.get("cstat") or "")
+    cstat = str(row.get("cstat") or "")
+    if run_status in {"erro", "failed", "cancelado"}:
+        return True, msg or run_status
+    # 656 = consumo indevido / bloqueio temporario SEFAZ
+    if cstat == "656" or "656" in msg:
+        return True, msg or "SEFAZ 656"
+    return False, ""
+
+
+def _avancar_orquestracao_apos_job(client, job: dict, desfecho: dict) -> None:
+    reason = str(job.get("reason") or "")
+    if not reason.startswith("auto_cycle"):
+        return
+    company_id = str(job.get("company_id") or "")
+    owner_user_id = str(job.get("requested_by") or job.get("owner_user_id") or "")
+    if not company_id or not owner_user_id:
+        return
+    try:
+        from app.services import sync_orchestration
+        cfg = sync_orchestration.get_config(client, owner_user_id=owner_user_id, company_id=company_id)
+    except Exception:
+        cfg = None
+    if not cfg or not cfg.get("enabled"):
+        return
+
+    bloqueado, motivo = _resultado_bloqueado_ou_falha(client, job, desfecho)
+    try:
+        from app.services import sync_orchestration
+        if bloqueado:
+            # Regra: falha/bloqueio (ex.: 656) => retoma pelo primeiro tipo após 12h.
+            sync_orchestration.mark_cycle_blocked_or_failed(client, cfg, reason=motivo or "bloqueio/falha")
+        else:
+            sync_orchestration.mark_cycle_step_success(client, cfg)
+    except Exception:
+        logger.exception("falha ao avancar orquestracao %s", company_id)
+
+
 def executar_lote(max_jobs: int = MAX_JOBS_POR_CICLO, client=None, *, incluir_agendamentos: bool = False) -> int:
     """Executa ate ``max_jobs`` jobs; retorna quantos foram processados."""
     client = client or get_supabase_admin()
     # Jobs enfileirados representam autorizacao/solicitacao explicita.
-    # O agendador automatico de 12h roda quando a automacao global estiver ativa
+    # O agendador automatico roda quando a automacao global estiver ativa
     # ou quando explicitamente solicitado (loop).
     if incluir_agendamentos or _auto_sync_enabled():
+        try:
+            _enqueue_due_orchestrations(client)
+        except Exception:
+            logger.exception("falha ao avaliar orquestracao de busca automatica")
         try:
             _enqueue_due_schedules(client)
         except Exception:
@@ -456,6 +620,10 @@ def executar_lote(max_jobs: int = MAX_JOBS_POR_CICLO, client=None, *, incluir_ag
             **desfecho,
             "finished_at": _agora(),
         }).eq("id", job["id"]).execute()
+        try:
+            _avancar_orquestracao_apos_job(client, job, desfecho)
+        except Exception:
+            logger.exception("falha ao avancar orquestracao apos job %s", job.get("id"))
         # histórico automático
         try:
             from app.services import action_history_service

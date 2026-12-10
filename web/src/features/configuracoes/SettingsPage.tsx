@@ -47,6 +47,23 @@ export function SettingsPage() {
   const [authorizedCertificates, setAuthorizedCertificates] = useState<SyncCertificate[]>([])
   const [disableCertificateIds, setDisableCertificateIds] = useState<string[]>([])
 
+  const DOC_TYPE_OPTIONS = [
+    { id: 'nfe_recebida', label: 'NF-e recebida' },
+    { id: 'nfce', label: 'NFC-e' },
+    { id: 'nfe_emitida', label: 'NF-e emitida' },
+    { id: 'nfse', label: 'NFS-e' },
+  ] as const
+  const [priorityOrder, setPriorityOrder] = useState<string[]>(['nfe_recebida', 'nfce', 'nfe_emitida', 'nfse'])
+  const movePriority = (index: number, dir: -1 | 1) => {
+    setPriorityOrder((prev) => {
+      const next = [...prev]
+      const j = index + dir
+      if (j < 0 || j >= next.length) return prev
+      const tmp = next[index]; next[index] = next[j]; next[j] = tmp
+      return next
+    })
+  }
+
   useEffect(() => {
     if (!isApiConfigured || !selectedCompanyId) {
       setCertStatus(null)
@@ -82,30 +99,27 @@ export function SettingsPage() {
       showError('Selecione certificados', 'Escolha pelo menos um certificado para a busca automatica.')
       return
     }
-    // Card de aceite dos termos (uma vez só)
-    if (!automationAccepted) {
-      setTermsAccepted(false)
-      setShowTermsCard(true)
-      return
-    }
-    await autorizarCertificadosSelecionados()
+    // Mostra o termo unico antes de autorizar (primeira ativacao / confirmacao).
+    setTermsAccepted(false)
+    setShowTermsCard(true)
   }
 
   async function autorizarCertificadosSelecionados() {
+    const companyId = selectedCompanyId
+    if (!companyId) return
+    const fps = [...new Set(settingsCertificados
+      .filter((c) => settingsCertificateCompanyIds.includes(c.companyId))
+      .map((c) => c.fingerprintSha256 ?? c.companyId))]
+
+    // Autoriza a busca automatica para os certificados selecionados, vinculada ao perfil.
+    if (!autoSyncEnabled) return
     setSavingActivate(true)
     try {
-      // Autoriza a busca automática para os certificados selecionados, vinculada ao perfil
-      for (const companyId of settingsCertificateCompanyIds) {
-        const cert = settingsCertificados.find((c) => c.companyId === companyId)
-        const fps = cert?.fingerprintSha256 ? [cert.fingerprintSha256] : [companyId]
-        await syncService.authorize(companyId, fps)
-      }
-      success('BUSCA AUTOMATICA ATIVADA', '')
-    } catch (err) {
-      showError(
-        'Não foi possível salvar',
-        err instanceof Error ? err.message : undefined,
-      )
+      await syncService.authorize(companyId, fps, { priorityOrder, consentAccepted: true })
+      setShowTermsCard(false)
+      success('Busca automatica ativada', 'A fila sequencial foi configurada para os certificados selecionados.')
+    } catch (e) {
+      showError('Erro ao ativar busca automatica', (e as { message?: string })?.message)
     } finally {
       setSavingActivate(false)
     }
@@ -279,7 +293,7 @@ export function SettingsPage() {
         <Card className="p-5">
           <h2 className="text-sm font-semibold text-txt-primary">Busca automatica</h2>
           <p className="mt-1 text-xs text-txt-secondary">
-            Ative para buscar documentos automaticamente de 12 em 12 horas. Escolha quais certificados do seu perfil terão a busca automática. Os certificados são os cadastrados em Cadastros &gt; Empresas. A busca automática fica vinculada ao seu perfil, independentemente da empresa que você está visualizando.
+            Ative para buscar documentos automaticamente por certificado/empresa. Escolha os certificados, defina a ordem de prioridade e autorize uma unica vez. O sistema consulta um tipo por vez (intervalo de 30 minutos), respeita bloqueios da SEFAZ e, ao final do ciclo, pausa 12 horas antes de recomecar pelo primeiro.
           </p>
           <div className="mt-4 space-y-3">
             <label className="flex items-center justify-between gap-3 text-sm">
@@ -328,6 +342,28 @@ export function SettingsPage() {
                     })}
                   </div>
                 )}
+
+                <div className="mt-4">
+                  <label className="mb-1 block text-xs font-medium text-txt-secondary">
+                    Ordem de prioridade da consulta automatica
+                  </label>
+                  <p className="mb-2 text-xs text-txt-muted">
+                    O sistema consulta um tipo por vez, espera 30 minutos e passa para o próximo. Ao final do ciclo, pausa 12 horas e reinicia pelo primeiro.
+                  </p>
+                  <div className="space-y-1 rounded-sm border border-line p-2">
+                    {priorityOrder.map((id, idx) => {
+                      const opt = DOC_TYPE_OPTIONS.find((o) => o.id === id)
+                      return (
+                        <div key={id} className="flex items-center gap-2 rounded-sm bg-subtle px-2 py-1.5 text-sm">
+                          <span className="w-5 text-xs font-semibold text-txt-muted">{idx + 1}.</span>
+                          <span className="flex-1">{opt?.label ?? id}</span>
+                          <button type="button" className="rounded border border-line px-2 py-0.5 text-xs" onClick={() => movePriority(idx, -1)} disabled={idx === 0 || savingActivate}>Subir</button>
+                          <button type="button" className="rounded border border-line px-2 py-0.5 text-xs" onClick={() => movePriority(idx, 1)} disabled={idx === priorityOrder.length - 1 || savingActivate}>Descer</button>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
               </div>
             )}
 
@@ -371,19 +407,21 @@ export function SettingsPage() {
 
       {showTermsCard && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label="Autorizar busca automatica">
-          <Card className="w-full max-w-md p-5">
-            <h2 className="text-sm font-semibold text-txt-primary">Autorizar busca automática</h2>
+          <Card className="w-full max-w-lg p-5">
+            <h2 className="text-sm font-semibold text-txt-primary">Autorizar busca automatica</h2>
             <div className="mt-3 space-y-2 text-xs text-txt-secondary">
-              <p>Ao autorizar, o sistema vai consultar e baixar automaticamente as notas novas dos certificados selecionados de 12 em 12 horas, sem ação manual.</p>
-              <p>O sistema respeita os limites da SEFAZ e não emite, cancela nem transmite notas fiscais. Apenas consulta e baixa XMLs. Você pode desativar a busca automática a qualquer momento em Configurações.</p>
+              <p>Ao autorizar, voce permite que o sistema consulte e baixe automaticamente documentos fiscais dos certificados/empresas selecionados, na ordem de prioridade que voce escolheu.</p>
+              <p><strong>Como funciona:</strong> o sistema consulta 1 tipo por vez, aguarda 30 minutos para consultar o proximo e, ao terminar o ciclo, pausa por 12 horas. Depois, recomeca pelo primeiro da prioridade. Se a SEFAZ bloquear/limitar (ex.: erro 656) ou ocorrer falha, o sistema respeita a SEFAZ e retoma pelo primeiro da prioridade apos 12 horas.</p>
+              <p><strong>O que esta autorizado nesta unica permissao:</strong> consulta automatica DF-e (distDFe/NSU) para NF-e recebida; Ciencia da Operacao/Manifestacao do Destinatario (210210), quando aplicavel, para NF-e recebida e para ajudar a liberar o XML completo; consulta de NF-e emitida usando chaves ja conhecidas/importadas no sistema (sem descoberta automatica por periodo); consulta automatica de NFC-e; e consulta automatica de NFS-e pelos servicos configurados.</p>
+              <p><strong>Importante:</strong> a Manifestacao do Destinatario se aplica apenas a NF-e recebida e pode ter efeitos fiscais/operacionais. O sistema nao emite, nao cancela e nao transmite notas fiscais; ele apenas consulta/baixa documentos. Voce pode desativar a qualquer momento em Configuracoes.</p>
             </div>
             <label className="mt-4 flex items-start gap-2 text-sm">
               <input type="checkbox" checked={termsAccepted} onChange={(e) => setTermsAccepted(e.target.checked)} className="mt-0.5" />
-              <span>Li e concordo com os termos da busca automática.</span>
+              <span>Li e concordo com a autorizacao unica da busca automatica (incluindo Ciencia automatica/Manifestacao do Destinatario para NF-e recebida, quando aplicavel).</span>
             </label>
             <div className="mt-5 flex items-center justify-end gap-2">
               <Button size="sm" variant="secondary" onClick={() => setShowTermsCard(false)} disabled={savingActivate}>Cancelar</Button>
-              <Button size="sm" onClick={confirmarAceite} disabled={!termsAccepted || savingActivate} loading={savingActivate}>Confirmar ativação</Button>
+              <Button size="sm" onClick={confirmarAceite} disabled={!termsAccepted || savingActivate} loading={savingActivate}>Confirmar ativacao</Button>
             </div>
           </Card>
         </div>

@@ -632,6 +632,33 @@ def executar(job_id: str) -> None:
                     except Exception:
                         logger.warning("job NF-e %s: falha ao espelhar emitida chave=%s", job_id, chave)
 
+                    # Ciencia automatica (Manifestacao do Destinatario 210210) - best effort.
+                    # So registra quando ha consentimento/config habilitada para a empresa.
+                    # Nao transmite para SEFAZ se manifestacao global estiver desligada (dry-run/auditoria).
+                    try:
+                        if "destinatario" in (papeis_da_empresa or []) and chave and len(str(chave)) == 44:
+                            from app.services import manifestacao_service
+                            cfg_rows = (
+                                client.from_("document_sync_configs")
+                                .select("owner_user_id,manifestacao_ciencia_auto,enabled")
+                                .eq("company_id", empresa)
+                                .eq("enabled", True)
+                                .eq("manifestacao_ciencia_auto", True)
+                                .limit(1)
+                                .execute()
+                                .data
+                                or []
+                            )
+                            if cfg_rows:
+                                manifestacao_service.registrar_ciencia_automatica(
+                                    company_id=empresa,
+                                    document_key=chave,
+                                    requested_by=str(cfg_rows[0].get("owner_user_id") or "") or None,
+                                    client=client,
+                                )
+                    except Exception:
+                        logger.warning("job NF-e %s: falha ao registrar ciencia automatica chave=%s", job_id, chave)
+
                     # Enriquecimento do indice (best-effort). Nao rebaixa documento_nivel.
                     try:
                         idx_patch = {

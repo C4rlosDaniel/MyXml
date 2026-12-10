@@ -16,3 +16,4 @@ httpx>=0.28
 pytest>=8
 brazilfiscalreport>=0.5
 webauthn>=2.2,<3
+signxml>=3.2

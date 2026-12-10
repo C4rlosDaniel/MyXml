@@ -11,6 +11,7 @@ from app.services.access import allowed_company_ids
 from app.services import system_settings
 from app.services.supabase_client import get_supabase_admin
 from app.services import action_history_service
+from app.services import sync_orchestration
 
 router = APIRouter(prefix="/sync", tags=["sync"])
 DOC_TYPES = {"nfce", "nfe_recebida", "nfe_emitida", "nfse"}
@@ -424,7 +425,7 @@ def list_authorized_certificates(user: dict = Depends(get_current_user)) -> dict
 
 @router.post('/authorize')
 def authorize_automatic_search(payload: dict, request: Request, user: dict = Depends(get_current_user)) -> dict:
-    "Autorizacao do usuario comum: agenda busca automatica a cada 12 horas para os tipos do certificado."
+    """Autorizacao do usuario: configura busca automatica sequencial por prioridade."""
     _guard()
     client = get_supabase_admin()
     company_id = str(payload.get('company_id') or '').strip()
@@ -432,7 +433,16 @@ def authorize_automatic_search(payload: dict, request: Request, user: dict = Dep
         raise HTTPException(status_code=422, detail='Empresa nao informada.')
     _acesso_empresa(company_id, user, client)
 
-    # O perfil seleciona quais certificados (fingerprints) terão busca automática.
+    consent = payload.get('consent')
+    consent_accepted = bool(consent is True or (isinstance(consent, dict) and consent.get('accepted')))
+    if not consent_accepted:
+        raise HTTPException(status_code=422, detail='Consentimento obrigatorio para ativar a busca automatica.')
+
+    priority_order = sync_orchestration.normalize_priority_order(payload.get('priority_order'))
+    mode_default = str(payload.get('mode') or 'completa').strip() or 'completa'
+    if mode_default not in {'completa', 'resumo'}:
+        mode_default = 'completa'
+
     fingerprints = payload.get('fingerprints_sha256')
     if isinstance(fingerprints, str):
         fingerprints = [fingerprints]
@@ -452,8 +462,6 @@ def authorize_automatic_search(payload: dict, request: Request, user: dict = Dep
             cid = str(r.get('company_id') or '')
             if cid and (ids_permitidos is None or cid in ids_permitidos):
                 empresas_alvo.append(cid)
-        # Fallback robusto: certificados legados sem fingerprint no banco.
-        # O front pode enviar fingerprint sintético (company_id); aqui casamos por company_id.
         if not empresas_alvo:
             fps_set = set(fingerprints)
             comp_rows = (
@@ -470,7 +478,6 @@ def authorize_automatic_search(payload: dict, request: Request, user: dict = Dep
                 real_fp = r.get('fingerprint_sha256')
                 if (cid in fps_set or (real_fp and str(real_fp) in fps_set)) and (ids_permitidos is None or cid in ids_permitidos):
                     empresas_alvo.append(cid)
-        # Último fallback: a própria empresa já passou _acesso_empresa.
         if not empresas_alvo and company_id:
             ids_permitidos = allowed_company_ids(user, client)
             if ids_permitidos is None or company_id in ids_permitidos:
@@ -480,16 +487,30 @@ def authorize_automatic_search(payload: dict, request: Request, user: dict = Dep
 
     empresas_alvo = list(dict.fromkeys(empresas_alvo))
 
-    # Todos os tipos suportados pelo produto (NF-e recebida/emitida, NFC-e, NFS-e).
-    tipos = ['nfe_recebida', 'nfe_emitida', 'nfce', 'nfse']
-    mode_default = str(payload.get('mode') or 'completa').strip() or 'completa'
-    if mode_default not in {'completa', 'resumo'}:
-        mode_default = 'completa'
-
     salvos = []
     enfileirados = 0
-    for idx, emp in enumerate(empresas_alvo):
-        for t_idx, doc_type in enumerate(tipos):
+    now_iso = sync_orchestration.now_utc().isoformat()
+    for emp in empresas_alvo:
+        sync_orchestration.upsert_config(
+            client,
+            owner_user_id=str(user.get('id') or ''),
+            company_id=emp,
+            payload={
+                'enabled': True,
+                'priority_order': priority_order,
+                'next_type_index': 0,
+                'next_run_at': now_iso,
+                'cycle_started_at': now_iso,
+                'last_error': None,
+                'last_blocked_reason': None,
+                'consent_at': now_iso,
+                'consent_version': sync_orchestration.CONSENT_VERSION,
+                'consent_text': sync_orchestration.consent_text(),
+                'manifestacao_ciencia_auto': True,
+            },
+        )
+
+        for idx, doc_type in enumerate(priority_order):
             mode = 'completa' if doc_type in {'nfce', 'nfse'} else mode_default
             existente = (
                 client.from_('document_sync_schedules')
@@ -508,7 +529,7 @@ def authorize_automatic_search(payload: dict, request: Request, user: dict = Dep
                 'document_type': doc_type,
                 'mode': mode,
                 'enabled': True,
-                'run_at_time': _horario_automatico(idx * len(tipos) + t_idx),
+                'run_at_time': _horario_automatico(idx),
                 'timezone': 'America/Sao_Paulo',
                 'pause_reason': None,
             }
@@ -518,8 +539,11 @@ def authorize_automatic_search(payload: dict, request: Request, user: dict = Dep
                 res = client.from_('document_sync_schedules').insert(row).execute()
             if res.data:
                 salvos.extend(res.data)
-            if _enqueue_immediate(emp, doc_type, mode, user.get('id'), 'user_authorized_now', client):
-                enfileirados += 1
+
+        first_type = priority_order[0]
+        first_mode = 'completa' if first_type in {'nfce', 'nfse'} else mode_default
+        if _enqueue_immediate(emp, first_type, first_mode, user.get('id'), 'auto_cycle', client):
+            enfileirados += 1
 
     if enfileirados:
         _kick_worker()
@@ -528,12 +552,18 @@ def authorize_automatic_search(payload: dict, request: Request, user: dict = Dep
             client,
             actor=user,
             action_code='BUSCA_AUTO_ATIVADA',
-            action_label=f'Ativou busca automática para {len(empresas_alvo)} empresa(s)',
+            action_label=f'Ativou busca automatica para {len(empresas_alvo)} empresa(s)',
             module='documentos',
             result='sucesso',
             origin='manual',
             company_id=company_id,
-            details={'resumo': {'empresas': len(empresas_alvo), 'tipos': tipos, 'enfileirados': enfileirados}},
+            details={'resumo': {
+                'empresas': len(empresas_alvo),
+                'tipos': priority_order,
+                'enfileirados': enfileirados,
+                'intervalo_minutos_entre_tipos': sync_orchestration.GAP_MINUTES,
+                'pausa_ciclo_horas': sync_orchestration.CYCLE_PAUSE_HOURS,
+            }},
             request=request,
         )
     except Exception:
@@ -541,10 +571,42 @@ def authorize_automatic_search(payload: dict, request: Request, user: dict = Dep
     return {
         'ok': True,
         'companies_count': len(empresas_alvo),
-        'document_types': tipos,
+        'document_types': priority_order,
         'enqueued_count': enfileirados,
-        'interval_hours': 12,
+        'interval_minutes_between_types': sync_orchestration.GAP_MINUTES,
+        'cycle_pause_hours': sync_orchestration.CYCLE_PAUSE_HOURS,
         'items': salvos,
+        'consent_version': sync_orchestration.CONSENT_VERSION,
+    }
+
+
+@router.get('/automation')
+def get_automation_config(company_id: str = Query(..., min_length=1), user: dict = Depends(get_current_user)) -> dict:
+    _guard()
+    client = get_supabase_admin()
+    _acesso_empresa(company_id, user, client)
+    cfg = sync_orchestration.get_config(client, owner_user_id=str(user.get('id') or ''), company_id=company_id)
+    return {
+        'company_id': company_id,
+        'config': {
+            'enabled': bool((cfg or {}).get('enabled')),
+            'priority_order': sync_orchestration.normalize_priority_order((cfg or {}).get('priority_order')),
+            'next_type_index': int((cfg or {}).get('next_type_index') or 0),
+            'next_run_at': (cfg or {}).get('next_run_at'),
+            'last_cycle_completed_at': (cfg or {}).get('last_cycle_completed_at'),
+            'last_error': (cfg or {}).get('last_error'),
+            'last_blocked_reason': (cfg or {}).get('last_blocked_reason'),
+            'consent_at': (cfg or {}).get('consent_at'),
+            'consent_version': (cfg or {}).get('consent_version'),
+            'manifestacao_ciencia_auto': bool((cfg or {}).get('manifestacao_ciencia_auto')),
+        },
+        'defaults': {
+            'priority_order': sync_orchestration.DEFAULT_ORDER,
+            'interval_minutes_between_types': sync_orchestration.GAP_MINUTES,
+            'cycle_pause_hours': sync_orchestration.CYCLE_PAUSE_HOURS,
+            'consent_version': sync_orchestration.CONSENT_VERSION,
+            'consent_text': sync_orchestration.consent_text(),
+        },
     }
 
 
@@ -562,12 +624,29 @@ def revoke_automatic_search(
     if user.get('id'):
         q = q.eq('owner_user_id', user.get('id'))
     q.execute()
+    # desativa orquestração sequencial
+    for emp in empresas:
+        try:
+            sync_orchestration.upsert_config(
+                client,
+                owner_user_id=str(user.get('id') or ''),
+                company_id=emp,
+                payload={
+                    'enabled': False,
+                    'next_run_at': None,
+                    'cycle_started_at': None,
+                    'last_error': None,
+                    'last_blocked_reason': 'Autorizacao revogada pelo usuario',
+                },
+            )
+        except Exception:
+            pass
     try:
         action_history_service.record_action(
             client,
             actor=user,
             action_code='BUSCA_AUTO_DESATIVADA',
-            action_label=f'Desativou busca automática para {len(empresas)} empresa(s)',
+            action_label=f'Desativou busca automatica para {len(empresas)} empresa(s)',
             module='documentos',
             result='sucesso',
             origin='manual',

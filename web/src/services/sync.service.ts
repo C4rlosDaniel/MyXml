@@ -97,12 +97,22 @@ export const syncService = {
     }))
   },
 
-  async authorize(companyId: string, fingerprintsSha256?: string[] | null) {
+  async getAutomation(companyId: string) {
+    return apiRequest<Record<string, unknown>>(`/sync/automation?company_id=${encodeURIComponent(companyId)}`)
+  },
+
+  async authorize(
+    companyId: string,
+    fingerprintsSha256?: string[] | null,
+    options?: { priorityOrder?: string[]; consentAccepted?: boolean },
+  ) {
     return apiRequest<Record<string, unknown>>('/sync/authorize', {
       method: 'POST',
       body: JSON.stringify({
         company_id: companyId,
         ...(fingerprintsSha256 && fingerprintsSha256.length > 0 ? { fingerprints_sha256: fingerprintsSha256 } : {}),
+        ...(options?.priorityOrder ? { priority_order: options.priorityOrder } : {}),
+        consent: { accepted: Boolean(options?.consentAccepted) },
       }),
     })
   },
