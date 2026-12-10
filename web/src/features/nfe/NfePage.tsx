@@ -19,6 +19,7 @@ import {
   formatarDataNfe,
   nfeService,
   type NfeNote,
+  type NfeThrottleState,
 } from '@/services/nfe.service'
 
 export function NfePage() {
@@ -37,6 +38,7 @@ export function NfePage() {
   const [notes, setNotes] = useState<NfeNote[]>([])
   const [selected, setSelected] = useState<NfeNote | null>(null)
   const [downloading, setDownloading] = useState<string | null>(null)
+  const [throttle, setThrottle] = useState<NfeThrottleState | null>(null)
   const timer = useRef<number | null>(null)
   const logRef = useRef<HTMLDivElement | null>(null)
   const startRef = useRef(false)
@@ -63,6 +65,11 @@ export function NfePage() {
 
   useEffect(() => {
     nfeService.list(companyId || undefined).then(setNotes).catch(() => undefined)
+    if (companyId) {
+      nfeService.throttle(companyId).then(setThrottle).catch(() => setThrottle(null))
+    } else {
+      setThrottle(null)
+    }
   }, [companyId])
 
   useEffect(() => {
@@ -310,9 +317,13 @@ export function NfePage() {
               <Input label="NSU final" inputMode="numeric" value={nsuFim} onChange={(event) => setNsuFim(event.target.value)} />
             </div>
             <p className="text-xs text-txt-muted">
-              Deixe em branco para continuar do último número consultado. A SEFAZ disponibiliza
-              os DF-e por até 3 meses.
-            </p>
+              NF-e recebida é consultada por <strong>NSU</strong> (não por mês). Deixe em branco para continuar do último NSU consultado. Transporte/Citadas aparecem quando vierem nesses documentos.</p>
+            {throttle?.bloqueado && (
+              <div className="rounded-sm border border-warning-border bg-warning-soft p-3 text-xs text-warning-fg">
+                <p className="font-semibold">Consulta temporariamente bloqueada pela SEFAZ</p>
+                <p className="mt-1">Aguarde a liberação {throttle.liberadoAs ? `às ${throttle.liberadoAs}` : 'em breve'} antes de tentar novamente. Isso evita erro de consumo indevido (656).</p>
+              </div>
+            )}
             <Button fullWidth loading={running} loadingText="Buscando..." disabled={!habilitado} onClick={buscar}>
               <Play className="h-4 w-4" /> Buscar NF-e
             </Button>
