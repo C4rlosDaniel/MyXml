@@ -1,6 +1,6 @@
 ﻿# CONTEXTO - MyXML (infraestrutura e estado atual)
 
-> Atualizado em 2026-12-10. Não contém segredos/tokens/certificados.
+> Atualizado em 2026-12-10 (histórico de ações reestruturado; API corrigida e live). Não contém segredos/tokens/certificados.
 
 ## Produto
 - MyXML: consulta/organização de documentos fiscais (NF-e recebida DistDFe, NF-e emitida, NFC-e SEFAZ-SP, NFS-e). Sem emissão/cancelamento/transmissão SEFAZ.
@@ -8,10 +8,10 @@
 - DANFE/DANFCE: representação gráfica **local** gerada a partir do XML autorizado armazenado (`brazilfiscalreport 1.5.0`, LGPL-3.0, sem nova dependência). Nenhum PDF é gravado no banco nem no Storage.
 
 ## Produção (estado atual)
-- Front: https://myxml.myfly.store (Vercel, projeto `myfly`, branch `main`, deploy de produção READY mais recente: `dpl_3ZzT8JfEj4kRq4xTqCBaQTXxPER4`).
-- Backend: Render web service `myxml-api` (srv-dc85ni68bjmc73cgotug), auto-deploy por push em `main`, deploy live atual: `dep-dcda9meifb1s73flf46g` (commit `d9228be`).
-- Banco: Supabase projeto MyXml (sa-east-1, ref `ecauinnvvhkxavlgnwvl`). Migrations aplicadas até `0034_gestor_perfis_licencas_maquinas.sql` (aplicada em produção). `0028`/`0029_tags_pro.sql` permanecem como histórico local conforme docs/tags.
-- Commit de referência em produção (API): `d9228be` (validação de código de licença para ativar acesso, sem vínculo de máquina).
+- Front: https://myxml.myfly.store (Vercel, projeto `myfly`, branch `main`, deploy de produção READY: `dpl_UKM64hm6ChvvDnVJaDRRJL5samWn`, commit `c1941d8`).
+- Backend: Render web service `myxml-api` (srv-dc85ni68bjmc73cgotug), auto-deploy por push em `main`, deploy live atual: `dep-dcdbsot9fdbs73f68qm0` (commit `40f9cb8`, status `live`, health OK).
+- Banco: Supabase projeto MyXml (sa-east-1, ref `ecauinnvvhkxavlgnwvl`). Migrations aplicadas até `0035_action_history.sql` (0035 aplicada em produção). `0028`/`0029_tags_pro.sql` permanecem como histórico local conforme docs/tags.
+- Commits de referência: front `c1941d8` (histórico de ações); API `40f9cb8` (fix de import do histórico). Migration 0035 aplicada.
 - Dados reais (referência anterior): `document_index` com 705 documentos, todos `nfce`, 705 com XML, 0 em Resumo. NF-e recebida/emitida e NFS-e sem documentos no índice.
 
 ## Flags (produção)
@@ -32,6 +32,8 @@
 - 0025 `sefaz_throttle_state` + `company_certificates.fingerprint_sha256` + `document_sync_schedules.pause_reason`.
 - 0026 correção DT-003: revoga grants excessivos `anon/authenticated` em `sped_*`; `authenticated` só SELECT; `service_role` CRUD.
 - 0027 `system_settings` para automação autorizável pela UI.
+- 0034 perfis/licenças/máquinas (gestor/contador, código de acesso, pendente/ativo; device binding desativado por ora).
+- 0035 `action_history` (histórico de ações): ator, ação, alvo, empresa, resultado, origem, detalhes JSON, IP; RLS sem acesso direto anon/authenticated (somente service_role/API).
 - RLS ativa nas tabelas novas; API usa `service_role`; endpoints filtram por `company_id`.
 - CNPJs corrigidos via cadastro: Vila `30720420000103` (DV válido); Empório `30720420000294`; Lanchonete `07.053.106/0001-00`. Certificado A1 da Vila está na filial `0002` (divergência autorizada para teste letra B).
 
@@ -56,12 +58,13 @@
 - Login: e-mail/senha + empresa selecionada no topo. Sem login por certificado.
 - Topo: sininho de notificações e badge "Produção" removidos.
 - Dashboard: KPIs reais, status do certificado A1, contagem por tipo, última consulta completa, situação dos documentos; páginas de 50 para carregar todos os documentos.
-- Serviços: `web/src/services/{documents,documents,danfe,nfe,nfeEmitidas,sync,tags,cadastros}.service.ts`.
+- Histórico de ações (`/historico`): feed de cartões por dia, filtros (período/busca/categoria/resultado/empresa), painel de detalhes (Quem/O que/Quando/Resultado/De onde/IP com copiar), exportação CSV, deep link `?id=...`. IP visível só no detalhe e conforme papel (ADM todos; Gestor dele+contadores; Contador próprio).
+- Serviços: `web/src/services/{documents,danfe,nfe,nfeEmitidas,sync,tags,cadastros,history}.service.ts`.
 
 ## Testes e validação
-- API: 122 testes pytest (inclui CNPJ, DANFE, rejeição sem avanço de NSU, SSL, worker).
+- API: 122+ testes pytest (inclui CNPJ, DANFE, rejeição sem avanço de NSU, SSL, worker, perfis/licenças). Histórico: import/boot validado; endpoints novos.
 - Front: 19 testes Vitest; `tsc --noEmit` e `vite build` verdes.
-- Deploy comprovado por commit no Render/Vercel e texto novo no bundle (não apenas `/health`).
+- Deploy comprovado por commit no Render/Vercel e `/health` OK; último deploy API live após correção de import (`40f9cb8`).
 
 ## Perfis, permissões e código de licença (0034)
 

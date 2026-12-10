@@ -190,10 +190,19 @@ Componente unico (DocumentExplorer) configurado por tipo; nao ha barras copiadas
 =====================================================================
 11) HISTORICO DE ACOES
 =====================================================================
-- Registro de execucoes (consultas/downloads/jobs) por empresa.
-- Exibe status, periodo, quantidades e informacoes da execucao.
+- Aba "Historico de Acoes" (menu): registro claro do que aconteceu no sistema (acoes de pessoas e do Sistema).
+- Lista em feed de cartoes compactos, do mais recente ao mais antigo, agrupados por dia ("Hoje", "Ontem", data).
+- Cada cartao mostra: icone da categoria, frase em linguagem natural (quem fez + acao) e horario relativo (data/hora exata no tooltip).
+- Eventos do Sistema aparecem com selo "Sistema" e estilo diferenciado. Resultado so ganha destaque quando FALHA (vermelho suave) ou ALERTA (ambar); sucesso sem selo.
+- Detalhes sob demanda (painel lateral; no celular abaixo): Quem (nome, e-mail, perfil), O que (acao, alvo, empresa/CNPJ), Quando (data/hora exatas), Resultado (e motivo se falhou), De onde (IP, com botao copiar) e, quando existir, "Antes -> Depois" ou resumo da execucao. So mostra blocos aplicaveis.
+- Filtros discretos: periodo (Hoje, 7 dias, 30 dias, Personalizado), busca e painel de filtros (categoria, resultado, empresa). Filtros ativos viram chips removiveis + "Limpar tudo".
+- Carregamento incremental ("Carregar mais"), paginado no servidor; skeleton; mensagens claras para lista vazia/erro.
+- Exportacao CSV respeitando visibilidade e filtros (gera registro HISTORICO_EXPORTADO). IP so entra na exportacao para quem pode ve-lo.
+- Deep link: abrir por link/sininho com `?id=...` abre o registro com o painel de detalhes ja aberto.
+- Visibilidade (back-end): ADM ve todos; Gestor ve o proprio e o dos Contadores dele; Contador ve apenas as proprias acoes. O IP segue a mesma regra e nao e devolvido pela API para quem nao pode ve-lo.
+- Dados guardados por registro: data/hora, ator (usuario/e-mail/perfil), gestor responsavel, codigo/descricao/modulo da acao, alvo (tipo/id/nome), empresa/CNPJ, resultado/motivo, origem (manual/automatica), detalhes JSON enxuto (antes/depois quando aplicavel) e IP de origem (eventos do Sistema sem IP). Nao guarda maquina/dispositivo.
+- Base tecnica: tabela `action_history` (migration 0035, RLS; acesso via API/service_role), endpoints GET /history/actions, GET /history/actions/{id}, GET /history/actions/export.csv; servico `action_history_service.record_action` para instrumentacao de eventos.
 
-=====================================================================
 12) DANFE / DANFCE (NFC-e, NF-e recebida e NF-e emitida)
 =====================================================================
 - Geracao local a partir do XML autorizado armazenado (protocolo/cStat 100 ou 150, ou nProt).
