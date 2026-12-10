@@ -114,4 +114,67 @@ def test_export_xlsx_redacts_ip_and_neutralizes_formula(monkeypatch):
     assert ws["B2"].value == "'=EVIL()"
     assert ws["E2"].value == "'+SUM(A1)"
     assert ws["J2"].value == "'-bad"
+
     assert ws["L2"].value in (None, "")  # ip redacted
+
+
+def test_notifications_separation_admin_only_errors(monkeypatch):
+    # ADM receives only system error/alert
+    action = _row(origin='automatica', actor_role='sistema', result='falha', company_id='c1', gestor_responsavel_id='g1', target_type='empresa', target_id='c1')
+    monkeypatch.setattr(action_history_service, '_admin_user_ids', lambda c: ['adm1'])
+    monkeypatch.setattr(action_history_service, '_member_ids_for_company', lambda c, cid, roles: ['g1'] if roles == ['gestor'] else [])
+    monkeypatch.setattr(action_history_service, '_user_role', lambda c, uid: None)
+
+    captured = {}
+    class _T:
+        def upsert(self, rows, on_conflict=None):
+            captured['rows'] = rows
+            return self
+        def execute(self):
+            return SimpleNamespace(data=captured.get('rows'))
+    class _C:
+        def table(self, name):
+            assert name == 'action_notifications'
+            return _T()
+    action_history_service._create_notifications_for_action(_C(), action)
+    ids = {r['user_id'] for r in captured['rows']}
+    assert 'adm1' in ids
+    assert 'g1' in ids
+
+
+def test_notifications_contador_only_own_profile(monkeypatch):
+    action = _row(origin='automatica', actor_role='sistema', actor_user_id=None, result='sucesso', company_id='c1', gestor_responsavel_id='g1', target_type='perfil', target_id='u1')
+    monkeypatch.setattr(action_history_service, '_admin_user_ids', lambda c: ['adm1'])
+    monkeypatch.setattr(action_history_service, '_member_ids_for_company', lambda c, cid, roles: ['g1'] if roles == ['gestor'] else ['u2'])
+    monkeypatch.setattr(action_history_service, '_user_role', lambda c, uid: 'contador' if uid == 'u1' else 'gestor')
+
+    captured = {}
+    class _T:
+        def upsert(self, rows, on_conflict=None):
+            captured['rows'] = rows
+            return self
+        def execute(self):
+            return SimpleNamespace(data=captured.get('rows'))
+    class _C:
+        def table(self, name): return _T()
+    action_history_service._create_notifications_for_action(_C(), action)
+    ids = {r['user_id'] for r in captured['rows']}
+    assert 'u1' in ids  # contador alvo
+    assert 'g1' in ids  # gestor escopo/empresa
+    assert 'adm1' not in ids  # ADM não recebe sucesso
+    assert 'u2' not in ids  # outro contador não recebe
+
+
+def test_notifications_manual_action_does_not_notify(monkeypatch):
+    action = _row(origin='manual', actor_role='gestor', result='sucesso')
+    called = {'v': False}
+    class _T:
+        def upsert(self, *a, **k):
+            called['v'] = True
+            return self
+        def execute(self):
+            return SimpleNamespace(data=[])
+    class _C:
+        def table(self, name): return _T()
+    action_history_service._create_notifications_for_action(_C(), action)
+    assert called['v'] is False

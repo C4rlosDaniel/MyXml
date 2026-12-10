@@ -95,4 +95,7 @@ export const historyService = {
   markAllNotificationsRead(): Promise<{ ok: boolean }> {
     return apiRequest<{ ok: boolean }>(`/history/notifications/read-all`, { method: 'POST' })
   },
+  recordTermsAccepted(version = 'busca-automatica-v1', tipo = 'busca_automatica'): Promise<{ ok: boolean }> {
+    return apiRequest<{ ok: boolean }>(`/history/events/terms-accepted`, { method: 'POST', body: JSON.stringify({ version, tipo }) })
+  },
 }

@@ -14,6 +14,9 @@ log = logging.getLogger("myxml.retention")
 RETENCAO_ARQUIVOS_DIAS = int(os.getenv("RETENCAO_ARQUIVOS_DIAS", os.getenv("FECHAMENTO_RETENCAO_DIAS", "100")))
 LOTE = int(os.getenv("RETENCAO_LOTE", "200"))
 
+# Retenção do histórico de ações (auditoria) - 12 meses
+RETENCAO_HISTORICO_DIAS = int(os.getenv("RETENCAO_HISTORICO_DIAS", "365"))
+
 # (tabela, coluna_data)
 FONTES: list[tuple[str, str]] = [
     ("notes", "emitida_em"),
@@ -25,6 +28,27 @@ FONTES: list[tuple[str, str]] = [
 
 def _corte() -> datetime:
     return datetime.now(timezone.utc) - timedelta(days=RETENCAO_ARQUIVOS_DIAS)
+
+
+def _limpar_action_history(client, *, apply: bool) -> dict[str, Any]:
+    corte = datetime.now(timezone.utc) - timedelta(days=RETENCAO_HISTORICO_DIAS)
+    try:
+        q = client.from_("action_history").select("id", count="exact").lt("created_at", corte.isoformat()).limit(1)
+        res = q.execute()
+        candidatos = int(res.count or 0)
+    except Exception:
+        log.exception("retencao_historico: falha ao contar")
+        return {"candidatos": 0, "removidos": 0, "erro": "count"}
+    removidos = 0
+    if apply and candidatos > 0:
+        try:
+            # apaga em lotes por faixa de data (simples e seguro)
+            client.from_("action_history").delete().lt("created_at", corte.isoformat()).execute()
+            removidos = candidatos
+        except Exception:
+            log.exception("retencao_historico: falha ao apagar")
+            return {"candidatos": candidatos, "removidos": 0, "erro": "delete"}
+    return {"candidatos": candidatos, "removidos": removidos, "corte_utc": corte.isoformat(), "retencao_dias": RETENCAO_HISTORICO_DIAS}
 
 
 def _remover_storage(client, bucket: str, path: str, *, apply: bool) -> bool:
@@ -121,13 +145,16 @@ def executar_limpeza(*, apply: bool = False, limite: int | None = None) -> dict[
         resumo["total_removidos"] += removidos
         resumo["total_erros"] += erros
 
+    resumo["action_history"] = _limpar_action_history(client, apply=apply)
+
     log.info(
-        "retencao_xml apply=%s candidatos=%s removidos=%s erros=%s corte=%s",
+        "retencao_xml apply=%s candidatos=%s removidos=%s erros=%s corte=%s historico=%s",
         apply,
         resumo["total_candidatos"],
         resumo["total_removidos"],
         resumo["total_erros"],
         resumo["corte_utc"],
+        resumo.get("action_history"),
     )
     # histórico (automação do sistema)
     try:

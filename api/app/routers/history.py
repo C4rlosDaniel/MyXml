@@ -150,6 +150,27 @@ def register_logout(request: Request, user=Depends(get_current_user)):
     )
     return {"ok": True}
 
+@router.post("/events/terms-accepted")
+def register_terms_accepted(payload: dict, request: Request, user=Depends(get_current_user)):
+    client = get_supabase_admin()
+    version = str((payload or {}).get("version") or "busca-automatica-v1")
+    action_history_service.record_action(
+        client,
+        actor=user,
+        action_code="TERMOS_ACEITOS",
+        action_label=f"Aceitou os termos ({version})",
+        module="configuracoes",
+        result="sucesso",
+        origin="manual",
+        target_type="perfil",
+        target_id=str(user.get("id")),
+        target_name=user.get("full_name") or user.get("email"),
+        details={"version": version, "tipo": str((payload or {}).get("tipo") or "busca_automatica")},
+        request=request,
+    )
+    return {"ok": True}
+
+
 
 @router.get("/notifications")
 def list_notifications(limit: int = Query(20, ge=1, le=50), offset: int = Query(0, ge=0), user=Depends(get_current_user)):

@@ -116,6 +116,10 @@ export function SettingsPage() {
     try { localStorage.setItem(AUTOMATION_ACCEPTED_KEY, 'true') } catch { /* noop */ }
     setAutomationAccepted(true)
     setShowTermsCard(false)
+    try {
+      const mod = await import('@/services/history.service')
+      await mod.historyService.recordTermsAccepted('busca-automatica-v1', 'busca_automatica')
+    } catch { /* não bloqueia ativação */ }
     await autorizarCertificadosSelecionados()
   }
 
