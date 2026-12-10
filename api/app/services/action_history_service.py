@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import HTTPException
-from app.services.supabase_client import get_supabase_admin, maybe_single
+from app.services.supabase_client import get_supabase_admin
 
 
 def _now():
