@@ -7,10 +7,12 @@ import {
   KeyRound,
   Plus,
   RefreshCw,
+  Settings,
   ShieldOff,
   Trash2,
   Users,
 } from 'lucide-react'
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { useCallback, useEffect, useState } from 'react'
 import {
   Button,
@@ -425,7 +427,7 @@ export function ProfilesPage() {
           row.role !== 'contador' ? (
             <span className="text-txt-muted">Acesso completo</span>
           ) : row.permissions === null ? (
-            <span className="text-txt-muted">Acesso legado</span>
+            <span className="text-txt-muted">Acesso total (legado)</span>
           ) : (
             <span className="text-sm">
               {ALL_PERMISSION_KEYS.filter((key) => row.permissions?.[key]).length} de{' '}
@@ -435,50 +437,75 @@ export function ProfilesPage() {
       },
       {
         key: 'actions',
-        header: 'A??es',
+        header: 'Ações',
         render: (row) => {
-          if (row.role === 'admin') return <span className="text-txt-muted">?</span>
+          if (row.role === 'admin') return <span className="text-txt-muted">—</span>
+          const busy = codeBusy === row.id
           return (
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="secondary" onClick={() => openEdit(row)}>
-                <Edit3 className="h-3.5 w-3.5" /> Editar
-              </Button>
-              <Button
-                size="sm"
-                variant={row.licenseStatus === 'ativo' ? 'danger' : 'success'}
-                onClick={() => void toggleStatus(row)}
-              >
-                {row.licenseStatus === 'ativo' ? (
-                  <>
-                    <ShieldOff className="h-3.5 w-3.5" /> Bloquear
-                  </>
-                ) : (
-                  <>
-                    <CheckCircle2 className="h-3.5 w-3.5" /> Ativar
-                  </>
-                )}
-              </Button>
-              <Button size="sm" variant="secondary" onClick={() => setResetTarget(row)}>
-                <KeyRound className="h-3.5 w-3.5" /> Senha
-              </Button>
-              {actorRole === 'admin' && (
-                <Button size="sm" variant="secondary" onClick={() => openPassword(row)}>
-                  <Eye className="h-3.5 w-3.5" /> Ver senha
-                </Button>
-              )}
-              <Button
-                size="sm"
-                variant="secondary"
-                loading={codeBusy === row.id}
-                loadingText="Gerando..."
-                onClick={() => void generateCode(row)}
-              >
-                <RefreshCw className="h-3.5 w-3.5" /> Novo código
-              </Button>
-              <Button size="sm" variant="danger" onClick={() => setDeleteTarget(row)}>
-                <Trash2 className="h-3.5 w-3.5" /> Excluir
-              </Button>
-            </div>
+            <DropdownMenu.Root modal={false}>
+              <DropdownMenu.Trigger asChild>
+                <button
+                  type="button"
+                  aria-label="Abrir ações"
+                  aria-haspopup="menu"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-sm border border-line bg-surface text-txt-secondary transition-colors hover:bg-hover hover:text-txt-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50"
+                  title="Configurações"
+                >
+                  <Settings className="h-4 w-4" />
+                </button>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Portal>
+                <DropdownMenu.Content
+                  align="end"
+                  sideOffset={6}
+                  collisionPadding={8}
+                  className="z-50 min-w-[190px] rounded-md border border-line bg-surface p-1 shadow-lg outline-none data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95"
+                >
+                  <DropdownMenu.Item
+                    className="flex cursor-pointer select-none items-center gap-2 rounded-sm px-3 py-2 text-sm text-txt-secondary outline-none hover:bg-hover focus:bg-hover data-[disabled]:pointer-events-none data-[disabled]:opacity-50"
+                    onSelect={() => openEdit(row)}
+                  >
+                    <Edit3 className="h-4 w-4" /> Editar
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Item
+                    className="flex cursor-pointer select-none items-center gap-2 rounded-sm px-3 py-2 text-sm text-danger-fg outline-none hover:bg-danger-soft focus:bg-danger-soft"
+                    onSelect={() => void toggleStatus(row)}
+                  >
+                    {row.licenseStatus === 'ativo' ? <ShieldOff className="h-4 w-4" /> : <CheckCircle2 className="h-4 w-4" />}
+                    {row.licenseStatus === 'ativo' ? 'Bloquear' : 'Ativar'}
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Item
+                    className="flex cursor-pointer select-none items-center gap-2 rounded-sm px-3 py-2 text-sm text-txt-secondary outline-none hover:bg-hover focus:bg-hover"
+                    onSelect={() => setResetTarget(row)}
+                  >
+                    <KeyRound className="h-4 w-4" /> Senha
+                  </DropdownMenu.Item>
+                  {actorRole === 'admin' && (
+                    <DropdownMenu.Item
+                      className="flex cursor-pointer select-none items-center gap-2 rounded-sm px-3 py-2 text-sm text-txt-secondary outline-none hover:bg-hover focus:bg-hover"
+                      onSelect={() => openPassword(row)}
+                    >
+                      <Eye className="h-4 w-4" /> Ver senha
+                    </DropdownMenu.Item>
+                  )}
+                  <DropdownMenu.Item
+                    className="flex cursor-pointer select-none items-center gap-2 rounded-sm px-3 py-2 text-sm text-txt-secondary outline-none hover:bg-hover focus:bg-hover data-[disabled]:pointer-events-none data-[disabled]:opacity-50"
+                    disabled={busy}
+                    onSelect={() => { if (!busy) void generateCode(row) }}
+                  >
+                    <RefreshCw className={busy ? 'h-4 w-4 animate-spin' : 'h-4 w-4'} />
+                    {busy ? 'Gerando código...' : 'Novo código'}
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Separator className="my-1 h-px bg-line" />
+                  <DropdownMenu.Item
+                    className="flex cursor-pointer select-none items-center gap-2 rounded-sm px-3 py-2 text-sm text-danger-fg outline-none hover:bg-danger-soft focus:bg-danger-soft"
+                    onSelect={() => setDeleteTarget(row)}
+                  >
+                    <Trash2 className="h-4 w-4" /> Excluir
+                  </DropdownMenu.Item>
+                </DropdownMenu.Content>
+              </DropdownMenu.Portal>
+            </DropdownMenu.Root>
           )
         },
       },
