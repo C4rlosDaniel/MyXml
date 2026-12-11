@@ -37,6 +37,10 @@ export function NfePage() {
   const [log, setLog] = useState<string[]>([])
   const [notes, setNotes] = useState<NfeNote[]>([])
   const [selected, setSelected] = useState<NfeNote | null>(null)
+  const [manifestTipo, setManifestTipo] = useState<'210200'|'210210'|'210220'|'210240'>('210210')
+  const [manifestJust, setManifestJust] = useState('')
+  const [manifesting, setManifesting] = useState(false)
+  const [manifestMsg, setManifestMsg] = useState<string | null>(null)
   const [downloading, setDownloading] = useState<string | null>(null)
   const [throttle, setThrottle] = useState<NfeThrottleState | null>(null)
   const timer = useRef<number | null>(null)
@@ -222,6 +226,21 @@ export function NfePage() {
     }
   }
 
+  async function handleManifest() {
+    if (!selected || !companyId) return
+    setManifesting(true)
+    setManifestMsg(null)
+    try {
+      await nfeService.manifestar(companyId, selected.chave, manifestTipo, manifestJust || undefined)
+      setManifestMsg('Manifestação enviada/registrada com sucesso.')
+      setManifestJust('')
+    } catch (e: any) {
+      setManifestMsg(e?.message || 'Falha ao manifestar.')
+    } finally {
+      setManifesting(false)
+    }
+  }
+
   const columns: Column<NfeNote>[] = [
     {
       key: 'nsu',
@@ -384,7 +403,7 @@ export function NfePage() {
 
       <Modal
         open={selected !== null}
-        onOpenChange={(open) => !open && setSelected(null)}
+        onOpenChange={(open) => { if (!open) { setSelected(null); setManifestMsg(null); setManifestJust('') } }}
         title={`NF-e nº ${selected?.numero ?? ''}`}
         description="Dados extraídos do XML consultado no Ambiente Nacional."
         size="md"
@@ -412,6 +431,25 @@ export function NfePage() {
                 </dd>
               </div>
             )}
+            <div className="sm:col-span-2 border-t pt-4">
+              <dt className="text-xs text-txt-muted mb-2">Manifestacao do destinatario (manual)</dt>
+              <dd className="space-y-2">
+                <div className="flex flex-wrap gap-2">
+                  <select className="h-9 rounded-md border border-border bg-surface px-2 text-sm" value={manifestTipo} onChange={(e)=>setManifestTipo(e.target.value as any)}>
+                    <option value="210210">210210 - Ciencia da Operacao</option>
+                    <option value="210200">210200 - Confirmacao da Operacao</option>
+                    <option value="210220">210220 - Desconhecimento da Operacao</option>
+                    <option value="210240">210240 - Operacao nao Realizada</option>
+                  </select>
+                  <Button size="sm" onClick={handleManifest} disabled={manifesting || !selected?.chave || !companyId}>{manifesting ? 'Enviando...' : 'Manifestar'}</Button>
+                </div>
+                {manifestTipo === '210240' && (
+                  <input className="h-9 w-full rounded-md border border-border bg-surface px-3 text-sm" placeholder="Justificativa (obrigatoria para 210240, min. 15 caracteres)" value={manifestJust} onChange={(e)=>setManifestJust(e.target.value)} />
+                )}
+                {manifestMsg && <p className="text-xs text-txt-secondary">{manifestMsg}</p>}
+                <p className="text-[11px] text-txt-muted">210200/210220/210240 sao acoes manuais e podem ter impacto fiscal/juridico. 210210 e ciencia/registro.</p>
+              </dd>
+            </div>
           </dl>
         )}
       </Modal>

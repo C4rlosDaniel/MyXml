@@ -181,4 +181,11 @@ export const nfeService = {
   async downloadXml(noteId: string): Promise<void> {
     await apiDownload(`/nfe/notes/${noteId}/xml`, `NF-e-${noteId}.xml`)
   },
+
+  async manifestar(companyId: string, chave: string, tpEvento: string, justificativa?: string) {
+    return apiRequest('/nfe/manifestacao', {
+      method: 'POST',
+      body: JSON.stringify({ company_id: companyId, chave, tp_evento: tpEvento, justificativa: justificativa || undefined }),
+    })
+  },
 }
