@@ -1423,7 +1423,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
                     <Download className="mr-2 inline h-4 w-4" />XML (ZIP)
                   </DropdownMenu.Item>
                   <DropdownMenu.Item
-                    disabled={selectedItems.length === 0 || !selectedItems.every((i) => ['nfce', 'nfe_recebida', 'nfe_emitida'].includes(i.documentType) && i.xmlDisponivel && i.documentoNivel !== 'resumo')}
+                    disabled={selectedItems.length === 0 || !selectedItems.every((i) => ['nfce', 'nfe_recebida', 'nfe_emitida', 'nfse'].includes(i.documentType) && i.xmlDisponivel && i.documentoNivel !== 'resumo')}
                     title="DANFE dispon??vel para notas com XML autorizado (m?x. 50 por lote)"
                     onSelect={() => {
                       const itens = selectedItems.filter((i) => ['nfce', 'nfe_recebida', 'nfe_emitida'].includes(i.documentType))
@@ -1586,7 +1586,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
                 <Download className="mr-2 h-4 w-4" />Baixar XML
               </Button>
               <Button variant="secondary"
-                disabled={!detailItem.xmlDisponivel || !['nfce', 'nfe_recebida', 'nfe_emitida'].includes(detailItem.documentType) || detailItem.documentoNivel === 'resumo'}
+                disabled={!detailItem.xmlDisponivel || !['nfce', 'nfe_recebida', 'nfe_emitida', 'nfse'].includes(detailItem.documentType) || detailItem.documentoNivel === 'resumo'}
                 title={detailItem.documentoNivel === 'resumo'
                   ? 'DANFE indisponível: nota em resumo, sem XML completo'
                   : !detailItem.xmlDisponivel
