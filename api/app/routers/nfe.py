@@ -401,6 +401,27 @@ def importar_xml_nfe(payload: dict, user: dict = Depends(get_current_user)) -> d
     if len(chave) != 44:
         raise HTTPException(status_code=422, detail="XML sem chave NF-e valida.")
 
+    # Impede importar XML de terceiros na empresa errada. A empresa precisa aparecer
+    # como emitente, destinataria, transportadora ou citada no XML.
+    papel_info: dict = {}
+    try:
+        papel_info = document_papeis.classificar_papeis(xml_bytes, cnpj_empresa)
+    except Exception:
+        papel_info = {}
+    if cnpj_empresa and not papel_info.get("papeis"):
+        nfe_validation_service.registrar_quarentena(
+            client,
+            company_id=company_id,
+            chave=chave,
+            motivo="CNPJ da empresa nao encontrado no XML",
+            xml_bytes=xml_bytes,
+            origem="upload_manual",
+        )
+        raise HTTPException(
+            status_code=422,
+            detail="O XML nao pertence ao CNPJ da empresa selecionada.",
+        )
+
     dest = "".join(ch for ch in str(nota.destinatario_cnpj or "") if ch.isdigit())
     emit = "".join(ch for ch in str(nota.emitente_cnpj or "") if ch.isdigit())
     agora = datetime.now(timezone.utc).isoformat()
@@ -452,11 +473,6 @@ def importar_xml_nfe(payload: dict, user: dict = Depends(get_current_user)) -> d
 
     # indexacao best-effort (o trigger da tabela de notas ja cria a linha base)
     try:
-        papel_info: dict = {}
-        try:
-            papel_info = document_papeis.classificar_papeis(xml_bytes, cnpj_empresa)
-        except Exception:
-            papel_info = {}
         index_row = {
             "company_id": company_id,
             "document_type": doc_type,

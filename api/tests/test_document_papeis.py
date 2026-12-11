@@ -16,8 +16,8 @@ def _xml(emitente: str = "", destinatario: str = "", transp: str = "", extra: st
         '<?xml version="1.0" encoding="UTF-8"?>'
         '<nfe:infNFe xmlns:nfe="http://www.portalfiscal.inf.br/nfe">'
         f"<nfe:ide><nfe:tpEmis>1</nfe:tpEmis></nfe:ide>"
-        f"<nfe:emitente><nfe:CNPJ>{emitente}</nfe:CNPJ><nfe:xNome>REM</nfe:xNome></nfe:emitente>"
-        f"<nfe:destinatario><nfe:CNPJ>{destinatario}</nfe:CNPJ><nfe:xNome>DEST</nfe:xNome></nfe:destinatario>"
+        f"<nfe:emit><nfe:CNPJ>{emitente}</nfe:CNPJ><nfe:xNome>REM</nfe:xNome></nfe:emit>"
+        f"<nfe:dest><nfe:CNPJ>{destinatario}</nfe:CNPJ><nfe:xNome>DEST</nfe:xNome></nfe:dest>"
         f"<nfe:transp><nfe:CNPJ>{transp}</nfe:CNPJ><nfe:xNome>TRANSP</nfe:xNome></nfe:transp>"
         f"{extra}"
         "</nfe:infNFe>"
@@ -42,6 +42,7 @@ def test_nf_e_transporte_quando_empresa_eh_transportador() -> None:
     assert resultado["papeis"] == [PAPEL_TRANSPORTE]
     assert resultado["aba"] == PAPEL_TRANSPORTE
     assert resultado["extras"]["transportador_cnpj"] == EMPRESA
+    assert resultado["extras"]["transportador_nome"] == "TRANSP"
 
 
 def test_nf_e_citada_quando_cnpj_aparece_em_campo_extra() -> None:
@@ -55,13 +56,16 @@ def test_resumo_nao_classifica_transporte_ou_citada() -> None:
     resumo = (
         '<?xml version="1.0" encoding="UTF-8"?>'
         '<nfe:resNFe xmlns:nfe="http://www.portalfiscal.inf.br/nfe">'
-        "<nfe:infNFe><nfe:ide><nfe:tpEmis>2</nfe:tpEmis></nfe:ide>"
-        "<nfe:emitente><nfe:CNPJ>11222333000144</nfe:CNPJ></nfe:emitente>"
-        "</nfe:infNFe></nfe:resNFe>"
+        "<nfe:chNFe>35261112345678000190550010000000421000000019</nfe:chNFe>"
+        "<nfe:CNPJEmit>11222333000144</nfe:CNPJEmit>"
+        "<nfe:CNPJDest>11222333000144</nfe:CNPJDest>"
+        "</nfe:resNFe>"
     )
     resultado = classificar_papeis(resumo, EMPRESA)
     assert resultado["papeis"] == []
     assert resultado["aba"] is None
+    assert resultado["extras"]["emitente_cnpj"] == EMPRESA
+    assert resultado["extras"]["destinatario_cnpj"] == EMPRESA
 
 
 def test_xml_invalido_nao_classifica() -> None:

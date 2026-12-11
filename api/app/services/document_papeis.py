@@ -36,7 +36,7 @@ def _texto(elemento: etree._Element | None, nomes: tuple[str, ...] = ()) -> str:
     pilha = [elemento]
     while pilha:
         atual = pilha.pop(0)
-        if _local(atual.tag) in desejos and (atual.text or "").strip():
+        if (_local(atual.tag) or "").lower() in desejos and (atual.text or "").strip():
             return atual.text.strip()
         pilha.extend(list(atual))
     return ""
@@ -48,8 +48,8 @@ def _cnpj_de(elemento: etree._Element | None) -> str:
     pilha = [elemento]
     while pilha:
         atual = pilha.pop(0)
-        tag = _local(atual.tag)
-        if tag and tag.lower() == "cnpj" and (atual.text or "").strip():
+        tag = (_local(atual.tag) or "").lower()
+        if tag in {"cnpj", "cnpjdest", "cnpjemit"} and (atual.text or "").strip():
             return re.sub(r"\D", "", atual.text.strip())
         pilha.extend(list(atual))
     return ""
@@ -93,13 +93,17 @@ def classificar_papeis(xml: Any, cnpj_empresa: str) -> dict[str, Any]:
                 "transportador_nome": "",
                 "mod_frete": "",
                 "citado_como": "",
-                "emitente_cnpj": _cnpj_de(_sub_raiz(raiz, {"emitente"})),
-                "destinatario_cnpj": _cnpj_de(_sub_raiz(raiz, {"destinatario"})),
+                "emitente_cnpj": _cnpj_de(
+                    _sub_raiz(raiz, {"cnpjemit", "emit", "emitente"})
+                ),
+                "destinatario_cnpj": _cnpj_de(
+                    _sub_raiz(raiz, {"cnpjdest", "dest", "destinatario"})
+                ),
             },
         }
 
-    emitente = _cnpj_de(_sub_raiz(raiz, {"emitente"}))
-    destinatario = _cnpj_de(_sub_raiz(raiz, {"destinatario"}))
+    emitente = _cnpj_de(_sub_raiz(raiz, {"emit", "emitente"}))
+    destinatario = _cnpj_de(_sub_raiz(raiz, {"dest", "destinatario"}))
     transp = _cnpj_de(_sub_raiz(raiz, {"transp"}))
 
     extras = {
@@ -136,7 +140,7 @@ def _sub_raiz(raiz: etree._Element, nomes: set[str]) -> etree._Element | None:
     pilha = [raiz]
     while pilha:
         atual = pilha.pop(0)
-        if _local(atual.tag) in nomes:
+        if (_local(atual.tag) or "").lower() in nomes:
             return atual
         pilha.extend(list(atual))
     return None
