@@ -16,6 +16,7 @@ export interface ManagedProfile {
   id: string
   fullName: string
   email: string
+  cnpjResponsavel: string | null
   role: ProfileRole
   createdBy: string | null
   maxContadores: number | null
@@ -49,6 +50,7 @@ export interface CreateProfilePayload {
   full_name: string
   email: string
   password: string
+  cnpj_responsavel: string
   role: 'gestor' | 'contador'
   days: number
   max_contadores?: number | null
@@ -62,6 +64,7 @@ function mapProfile(row: Record<string, unknown>): ManagedProfile {
     id: String(row.id),
     fullName: String(row.full_name ?? ''),
     email: String(row.email ?? ''),
+    cnpjResponsavel: row.cnpj_responsavel ? String(row.cnpj_responsavel) : null,
     role: (row.role as ProfileRole) ?? 'contador',
     createdBy: row.created_by ? String(row.created_by) : null,
     maxContadores:

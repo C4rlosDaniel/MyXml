@@ -196,6 +196,9 @@ export function AppShell() {
           ...(profile?.role === 'admin' || profile?.role === 'gestor'
             ? [{ to: '/perfis', label: 'Perfis', icon: Users }]
             : []),
+          ...(profile?.role === 'admin'
+            ? [{ to: '/termos-licencas', label: 'Termos e Licen?as', icon: FileText }]
+            : []),
         ],
       },
       {

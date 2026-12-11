@@ -5,6 +5,7 @@ export interface Profile {
   id: string
   fullName: string
   email: string
+  cnpjResponsavel?: string | null
   role: UserRole
   createdAt: string
   permissions?: Record<string, boolean> | null

@@ -36,6 +36,7 @@ from app.routers import (
     tags,
 )
 from app.routers import sync
+from app.routers import terms
 from app.routers import fechamento
 from app.routers import retention
 from app.sped import router as sped_router
@@ -103,6 +104,7 @@ app.include_router(documents.router)
 app.include_router(fechamento.router)
 app.include_router(retention.router)
 app.include_router(sped_router.router)
+app.include_router(terms.router)
 
 
 @app.exception_handler(RequestValidationError)

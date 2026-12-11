@@ -37,8 +37,9 @@ function mapProfile(row: Record<string, unknown>): Profile {
       : null
   return {
     id: String(row.id),
-    fullName: String(row.full_name ?? row.email ?? 'Usuário'),
+    fullName: String(row.full_name ?? row.email ?? 'Usu?rio'),
     email: String(row.email ?? ''),
+    cnpjResponsavel: row.cnpj_responsavel ? String(row.cnpj_responsavel) : null,
     role: mapRole(row.role),
     createdAt: String(row.created_at ?? new Date().toISOString()),
     permissions,

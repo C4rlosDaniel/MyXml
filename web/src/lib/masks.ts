@@ -66,3 +66,23 @@ export function formatChaveNfe(value: string): string {
   const v = onlyDigits(value).slice(0, 44)
   return v.replace(/(\d{4})(?=\d)/g, '$1 ').trim()
 }
+
+export function isValidCnpj(value: string): boolean {
+  const cnpj = onlyDigits(value)
+  if (cnpj.length !== 14 || /^(\d)\1{13}$/.test(cnpj)) return false
+  const calc = (base: string, weights: number[]) => {
+    const total = base.split('').reduce((sum, digit, i) => sum + Number(digit) * weights[i], 0)
+    const rest = total % 11
+    return rest < 2 ? 0 : 11 - rest
+  }
+  const d1 = calc(cnpj.slice(0, 12), [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2])
+  const d2 = calc(cnpj.slice(0, 12) + String(d1), [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2])
+  return cnpj.endsWith(`${d1}${d2}`)
+}
+
+export function isValidPersonName(value: string): boolean {
+  const trimmed = value.trim()
+  if (trimmed.length < 3) return false
+  // apenas letras (incluindo acentos) e espaços
+  return /^[\p{L} ]+$/u.test(trimmed)
+}

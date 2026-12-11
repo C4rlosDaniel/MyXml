@@ -1,5 +1,5 @@
 import { Loader2 } from 'lucide-react'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
 import { Logo } from '@/components/Logo'
 import { useToast } from '@/design-system'
@@ -8,9 +8,11 @@ import { useAuth } from '@/features/auth/AuthProvider'
 import { DeviceBindingPage } from '@/features/auth/DeviceBindingPage'
 import { LicensePendingPage } from '@/features/auth/LicensePendingPage'
 import { LoginPage } from '@/features/auth/LoginPage'
+import { TermsAcceptancePage } from '@/features/auth/TermsAcceptancePage'
 import { PermissionGate, StaffGate } from '@/features/auth/PermissionGate'
 import { CompaniesPage } from '@/features/cadastros/CompaniesPage'
 import { ProfilesPage } from '@/features/cadastros/ProfilesPage'
+import { TermsLicensesPage } from '@/features/cadastros/TermsLicensesPage'
 import { DashboardPage } from '@/features/dashboard/DashboardPage'
 import { DownloadGuardProvider } from '@/features/download/DownloadGuard'
 import { DownloadPage } from '@/features/download/DownloadPage'
@@ -28,6 +30,7 @@ import { NfeDocumentsPage } from '@/features/documentos/NfeDocumentsPage'
 import { NfceDocumentsPage } from '@/features/documentos/NfceDocumentsPage'
 import { NfseDocumentsPage } from '@/features/documentos/NfseDocumentsPage'
 import { FechamentoMesPage } from '@/features/acerto-de-contas/FechamentoMesPage'
+import { termsService } from '@/services/terms.service'
 
 function Splash() {
   return (
@@ -76,6 +79,35 @@ function NoAccessPage() {
 export default function App() {
   const { profile, loading, isAuthorized, deviceReady } = useAuth()
   const { clear: clearToasts } = useToast()
+  const [termsChecked, setTermsChecked] = useState(false)
+  const [termsRequired, setTermsRequired] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    const checkTerms = async () => {
+      if (!profile || !isAuthorized) {
+        if (active) { setTermsChecked(true); setTermsRequired(false) }
+        return
+      }
+      if (profile.role === 'admin') {
+        if (active) { setTermsChecked(true); setTermsRequired(false) }
+        return
+      }
+      try {
+        const status = await termsService.status()
+        if (active) {
+          setTermsRequired(Boolean(status.required && !status.accepted))
+          setTermsChecked(true)
+        }
+      } catch {
+        // Em caso de falha na checagem, n?o bloqueia indevidamente o app.
+        if (active) { setTermsRequired(false); setTermsChecked(true) }
+      }
+    }
+    setTermsChecked(false)
+    void checkTerms()
+    return () => { active = false }
+  }, [profile?.id, isAuthorized, profile?.role])
 
   // Toda entrada no sistema começa clara; ao sair, limpa avisos da sessão.
   useEffect(() => {
@@ -91,6 +123,17 @@ export default function App() {
   if (!profile) return <LoginPage />
   if (!isAuthorized) return <LicensePendingPage />
   if (!deviceReady) return <DeviceBindingPage />
+  if (!termsChecked) return <Splash />
+  if (termsRequired) return <TermsAcceptancePage onAccepted={async () => {
+    try {
+      const status = await termsService.status()
+      setTermsRequired(Boolean(status.required && !status.accepted))
+    } catch {
+      setTermsRequired(false)
+    } finally {
+      setTermsChecked(true)
+    }
+  }} />
 
   return (
     <DownloadGuardProvider>
@@ -217,6 +260,12 @@ export default function App() {
                 <StaffGate>
                   <ProfilesPage />
                 </StaffGate>
+              }
+            />
+            <Route
+              path="termos-licencas"
+              element={
+                profile?.role === 'admin' ? <TermsLicensesPage /> : <Navigate to="/" replace />
               }
             />
             <Route path="*" element={<Navigate to="/" replace />} />

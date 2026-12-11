@@ -26,7 +26,7 @@ import {
   type Column,
 } from '@/design-system'
 import { useAuth } from '@/features/auth/AuthProvider'
-import { formatDate } from '@/lib/masks'
+import { formatDate, isValidCnpj, maskCnpj, onlyDigits } from '@/lib/masks'
 import { ALL_PERMISSION_KEYS, PERMISSION_GROUPS } from '@/lib/permissions'
 import { licenseService } from '@/services/license.service'
 import {
@@ -48,6 +48,7 @@ const emptyCreate = {
   fullName: '',
   email: '',
   password: '',
+  cnpjResponsavel: '',
   role: 'contador' as 'gestor' | 'contador',
   days: 30,
   maxContadores: 5,
@@ -180,15 +181,19 @@ export function ProfilesPage() {
 
   const submitCreate = async () => {
     if (createForm.fullName.trim().length < 2) {
-      showError('Nome obrigatório', 'Informe o nome do usuário.')
+      showError('Nome obrigat?rio', 'Informe o nome do usu?rio.')
       return
     }
     if (!createForm.email.includes('@') || !createForm.email.split('@')[1]?.includes('.')) {
-      showError('E-mail inválido', 'Confira o e-mail informado.')
+      showError('E-mail inv?lido', 'Confira o e-mail informado.')
       return
     }
     if (createForm.password.length < 6) {
       showError('Senha fraca', 'A senha deve ter pelo menos 6 caracteres.')
+      return
+    }
+    if (!isValidCnpj(createForm.cnpjResponsavel)) {
+      showError('CNPJ inv?lido', 'Informe o CNPJ v?lido da empresa que o usu?rio responde.')
       return
     }
     setCreating(true)
@@ -197,6 +202,7 @@ export function ProfilesPage() {
         full_name: createForm.fullName.trim(),
         email: createForm.email.trim().toLowerCase(),
         password: createForm.password,
+        cnpj_responsavel: onlyDigits(createForm.cnpjResponsavel),
         role: createForm.role,
         days: createForm.days,
         max_contadores: createForm.role === 'gestor' ? createForm.maxContadores : null,
@@ -666,6 +672,13 @@ export function ProfilesPage() {
             containerClassName="sm:col-span-2"
             value={createForm.email}
             onChange={(event) => setCreateForm({ ...createForm, email: event.target.value })}
+          />
+          <Input
+            label="CNPJ da empresa que responde"
+            containerClassName="sm:col-span-2"
+            placeholder="00.000.000/0000-00"
+            value={maskCnpj(createForm.cnpjResponsavel)}
+            onChange={(event) => setCreateForm({ ...createForm, cnpjResponsavel: onlyDigits(event.target.value) })}
           />
           <Input
             label="Senha inicial"

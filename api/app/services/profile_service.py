@@ -51,7 +51,7 @@ def _user_from_auth_response(response: Any) -> Any:
 def _target_or_404(client: Any, user_id: str) -> dict[str, Any]:
     row = maybe_data(
         client.from_("profiles")
-        .select("id, full_name, email, role, created_by, max_contadores, permissions, device_binding_required, created_at")
+        .select("id, full_name, email, cnpj_responsavel, role, created_by, max_contadores, permissions, device_binding_required, created_at")
         .eq("id", user_id)
         .maybe_single()
         .execute()
@@ -169,6 +169,7 @@ def _profile_out(client: Any, row: dict[str, Any]) -> dict[str, Any]:
         "id": str(row["id"]),
         "full_name": str(row.get("full_name") or ""),
         "email": str(row.get("email") or ""),
+        "cnpj_responsavel": row.get("cnpj_responsavel"),
         "role": str(row.get("role") or "contador"),
         "created_by": str(row["created_by"]) if row.get("created_by") else None,
         "max_contadores": row.get("max_contadores"),
@@ -197,7 +198,7 @@ def list_profiles(actor: dict[str, Any], client: Any | None = None) -> dict[str,
         raise HTTPException(status_code=403, detail="Acesso restrito a administradores e gestores.")
 
     query = client.from_("profiles").select(
-        "id, full_name, email, role, created_by, max_contadores, permissions, device_binding_required, created_at"
+        "id, full_name, email, cnpj_responsavel, role, created_by, max_contadores, permissions, device_binding_required, created_at"
     )
     if actor.get("role") == "gestor":
         query = query.eq("created_by", actor["id"]).eq("role", "contador")
@@ -366,7 +367,11 @@ def create_profile(
     email = str(payload.get("email") or "").strip().lower()
     password = str(payload.get("password") or "")
     if len(full_name) < 2:
-        raise HTTPException(status_code=422, detail="Informe o nome do usuário.")
+        raise HTTPException(status_code=422, detail="Informe o nome do usu?rio.")
+    from app.services import cnpj as cnpj_service
+    cnpj_responsavel = cnpj_service.normalizar(cnpj_responsavel)
+    if not cnpj_service.valido(cnpj_responsavel):
+        raise HTTPException(status_code=422, detail="Informe um CNPJ v?lido da empresa que o usu?rio responde.")
     if "@" not in email or "." not in email.split("@")[-1]:
         raise HTTPException(status_code=422, detail="E-mail inválido.")
     if len(password) < 6:
@@ -403,6 +408,7 @@ def create_profile(
     try:
         client.from_("profiles").update({
             "full_name": full_name,
+            "cnpj_responsavel": cnpj_responsavel,
             "created_by": actor["id"],
             "max_contadores": max_contadores,
             "permissions": permissions,

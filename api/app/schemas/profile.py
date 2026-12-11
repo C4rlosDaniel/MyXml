@@ -1,15 +1,18 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.services import cnpj as cnpj_service
+
 
 class ProfileCreateIn(BaseModel):
     full_name: str = Field(min_length=2, max_length=120)
     email: str = Field(min_length=5, max_length=255)
     password: str = Field(min_length=6, max_length=128)
+    cnpj_responsavel: str = Field(min_length=14, max_length=18)
     role: Literal["gestor", "contador"]
     days: int = Field(default=30, ge=0, le=3650)
     max_contadores: int | None = Field(default=None, ge=0, le=999)
@@ -25,9 +28,18 @@ class ProfileCreateIn(BaseModel):
             raise ValueError("E-mail inválido.")
         return value
 
+    @field_validator("cnpj_responsavel")
+    @classmethod
+    def validate_cnpj_responsavel(cls, value: str) -> str:
+        normalized = cnpj_service.normalizar(value)
+        if not cnpj_service.valido(normalized):
+            raise ValueError("CNPJ inválido.")
+        return normalized
+
 
 class ProfileUpdateIn(BaseModel):
     full_name: str | None = Field(default=None, min_length=2, max_length=120)
+    cnpj_responsavel: str | None = Field(default=None, min_length=14, max_length=18)
     status: Literal["pendente", "ativo", "bloqueado", "expirado"] | None = None
     max_contadores: int | None = Field(default=None, ge=0, le=999)
     max_certificados_empresas: int | None = Field(default=None, ge=0, le=999)
@@ -35,6 +47,16 @@ class ProfileUpdateIn(BaseModel):
     days: int | None = Field(default=None, ge=0, le=3650)
     certificate_company_ids: list[str] | None = None
     permissions: dict[str, bool] | None = None
+
+    @field_validator("cnpj_responsavel")
+    @classmethod
+    def validate_cnpj_responsavel(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        normalized = cnpj_service.normalizar(value)
+        if not cnpj_service.valido(normalized):
+            raise ValueError("CNPJ inválido.")
+        return normalized
 
 
 class PasswordResetIn(BaseModel):
@@ -62,6 +84,7 @@ class ProfileOut(BaseModel):
     id: str
     full_name: str
     email: str
+    cnpj_responsavel: str | None = None
     role: str
     created_by: str | None = None
     max_contadores: int | None = None
