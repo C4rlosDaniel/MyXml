@@ -972,6 +972,55 @@ def _apply_index_filters(
 
 
 
+def _fallback_sync_state(client, company_id: str, tipo: str) -> dict | None:
+    """Fallback: usa ultima execucao real quando document_sync_state nao foi preenchido."""
+    run_tables = {
+        "nfe_recebida": "nfe_download_runs",
+        "nfe_emitida": "nfe_emitidas_runs",
+        "nfse": "nfse_download_runs",
+        "nfce": "nfce_download_runs",
+    }
+    table = run_tables.get(tipo)
+    if not table:
+        return None
+    try:
+        rows = (
+            client.from_(table)
+            .select("status,finished_at,atualizado_em,started_at,mensagem")
+            .eq("company_id", company_id)
+            .order("finished_at", desc=True)
+            .limit(5)
+            .execute()
+            .data or []
+        )
+    except Exception:
+        return None
+    # pega a ultima concluida/com resultado; se nao houver, a mais recente
+    chosen = None
+    for r in rows:
+        st = str(r.get("status") or "").lower()
+        if st in {"concluido", "concluida", "sucesso", "done", "completed", "ok"}:
+            chosen = r
+            break
+    if not chosen and rows:
+        chosen = rows[0]
+    if not chosen:
+        return None
+    when = chosen.get("finished_at") or chosen.get("atualizado_em") or chosen.get("started_at")
+    if not when:
+        return None
+    status = str(chosen.get("status") or "")
+    return {
+        "company_id": company_id,
+        "document_type": tipo,
+        "last_full_sync_at": when,
+        "last_full_sync_status": status or "concluido",
+        "last_full_sync_run_id": None,
+        "last_full_sync_result": None,
+        "updated_at": when,
+    }
+
+
 @router.get("/sync-state")
 def estado_sincronizacao(
     company_id: str = Query(..., min_length=1),
@@ -990,6 +1039,14 @@ def estado_sincronizacao(
         .maybe_single()
         .execute()
     )
+    if not row or not row.get("last_full_sync_at"):
+        fallback = _fallback_sync_state(client, company_id, tipo)
+        if fallback:
+            # preserva campos existentes se houver
+            if row:
+                merged = {**row, **{k: v for k, v in fallback.items() if v is not None}}
+                return merged
+            return fallback
     if not row:
         return {"company_id": company_id, "document_type": tipo, "last_full_sync_at": None, "last_full_sync_status": "nunca"}
     return row
@@ -1037,6 +1094,13 @@ def estados_sincronizacao(
     items = []
     for t in tipos:
         row = by_type.get(t)
+        if not row or not row.get("last_full_sync_at"):
+            fallback = _fallback_sync_state(client, company_id, t)
+            if fallback:
+                if row:
+                    row = {**row, **{k: v for k, v in fallback.items() if v is not None}}
+                else:
+                    row = fallback
         if not row:
             items.append({"company_id": company_id, "document_type": t, "last_full_sync_at": None, "last_full_sync_status": "nunca"})
         else:
