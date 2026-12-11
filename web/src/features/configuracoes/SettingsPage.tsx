@@ -56,12 +56,27 @@ export function SettingsPage() {
   const [priorityOrder, setPriorityOrder] = useState<string[]>(['nfe_recebida', 'nfce', 'nfe_emitida', 'nfse'])
   const [automationStatus, setAutomationStatus] = useState<any>(null)
   const [savingOrder, setSavingOrder] = useState(false)
+  const persistPriorityOrder = async (nextOrder: string[]) => {
+    if (!selectedCompanyId) return
+    setSavingOrder(true)
+    try {
+      await syncService.updateAutomation(selectedCompanyId, nextOrder)
+      await carregarAutomationStatus(selectedCompanyId)
+    } catch (e) {
+      showError('Erro ao salvar ordem', (e as { message?: string })?.message)
+    } finally {
+      setSavingOrder(false)
+    }
+  }
+
   const movePriority = (index: number, dir: -1 | 1) => {
+    if (savingOrder) return
     setPriorityOrder((prev) => {
       const next = [...prev]
       const j = index + dir
       if (j < 0 || j >= next.length) return prev
       const tmp = next[index]; next[index] = next[j]; next[j] = tmp
+      void persistPriorityOrder(next)
       return next
     })
   }
@@ -96,7 +111,7 @@ export function SettingsPage() {
     setSavingOrder(true)
     try {
       await syncService.updateAutomation(selectedCompanyId, priorityOrder)
-      success('Ordem salva', 'A ordem de prioridade foi atualizada.')
+      success('Ordem salva', 'A ordem de prioridade foi salva.')
       await carregarAutomationStatus(selectedCompanyId)
     } catch (e) {
       showError('Erro ao salvar ordem', (e as { message?: string })?.message)
@@ -392,13 +407,14 @@ export function SettingsPage() {
                         <div key={id} className="flex items-center gap-2 rounded-sm bg-subtle px-2 py-1.5 text-sm">
                           <span className="w-5 text-xs font-semibold text-txt-muted">{idx + 1}.</span>
                           <span className="flex-1">{opt?.label ?? id}</span>
-                          <button type="button" className="rounded border border-line px-2 py-0.5 text-xs" onClick={() => movePriority(idx, -1)} disabled={idx === 0 || savingActivate}>Subir</button>
-                          <button type="button" className="rounded border border-line px-2 py-0.5 text-xs" onClick={() => movePriority(idx, 1)} disabled={idx === priorityOrder.length - 1 || savingActivate}>Descer</button>
+                          <button type="button" className="rounded border border-line px-2 py-0.5 text-xs" onClick={() => movePriority(idx, -1)} disabled={idx === 0 || savingActivate || savingOrder}>Subir</button>
+                          <button type="button" className="rounded border border-line px-2 py-0.5 text-xs" onClick={() => movePriority(idx, 1)} disabled={idx === priorityOrder.length - 1 || savingActivate || savingOrder}>Descer</button>
                         </div>
                       )
                     })}
                   </div>
-                  <div className="mt-2 flex justify-end">
+                  <div className="mt-2 flex items-center justify-between gap-2">
+                    <p className="text-xs text-txt-muted">{savingOrder ? 'Salvando ordem...' : 'Ao subir/descer, a ordem ? salva automaticamente.'}</p>
                     <Button size="sm" variant="secondary" onClick={salvarOrdemPrioridade} loading={savingOrder} disabled={savingOrder || !selectedCompanyId}>
                       <Save className="h-4 w-4" /> Salvar ordem
                     </Button>
@@ -463,7 +479,7 @@ export function SettingsPage() {
         </Card>
 
         <Card className="p-5">
-          <h2 className="text-sm font-semibold text-txt-primary">Retencao e responsabilidade</h2>
+          <h2 className="text-sm font-semibold text-txt-primary">Reten??o e responsabilidade</h2>
           <p className="mt-2 text-xs text-txt-secondary">Os arquivos XML ficam disponiveis no sistema por <strong>100 dias</strong>. Baixe e guarde suas notas antes desse prazo. Apos 100 dias, o XML pode ser removido automaticamente; o registro minimo pode ser mantido para historico.</p>
         </Card>
 
