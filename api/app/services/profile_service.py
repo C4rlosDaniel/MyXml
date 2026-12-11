@@ -510,9 +510,9 @@ def update_profile(
     before["valid_until"] = lic_before.get("valid_until")
     before["max_certificados_empresas"] = lic_before.get("max_certificados_empresas")
     if target_role == "contador":
-        before["certificate_company_ids"] = [str(r["company_id"]) for r in (maybe_data(client.from_("user_company_certificates").select("company_id").eq("user_id", user_id).execute()) or []) if r.get("company_id")]
+        before["certificate_company_ids"] = _certificate_company_ids(client, user_id)
     elif target_role == "gestor":
-        before["certificate_company_ids"] = [str(r["company_id"]) for r in (maybe_data(client.from_("company_certificates").select("company_id").eq("owner_user_id", user_id).eq("is_active", True).execute()) or []) if r.get("company_id")]
+        before["certificate_company_ids"] = _gestor_certificate_company_ids(client, user_id)
 
     changes: dict[str, Any] = {}
     if "full_name" in payload:
