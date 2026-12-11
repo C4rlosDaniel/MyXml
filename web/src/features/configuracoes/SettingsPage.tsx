@@ -414,7 +414,7 @@ export function SettingsPage() {
                     })}
                   </div>
                   <div className="mt-2 flex items-center justify-between gap-2">
-                    <p className="text-xs text-txt-muted">{savingOrder ? 'Salvando ordem...' : 'Ao subir/descer, a ordem ? salva automaticamente.'}</p>
+                    <p className="text-xs text-txt-muted">{savingOrder ? 'Salvando ordem...' : 'Ao subir/descer, a ordem é salva automaticamente.'}</p>
                     <Button size="sm" variant="secondary" onClick={salvarOrdemPrioridade} loading={savingOrder} disabled={savingOrder || !selectedCompanyId}>
                       <Save className="h-4 w-4" /> Salvar ordem
                     </Button>
