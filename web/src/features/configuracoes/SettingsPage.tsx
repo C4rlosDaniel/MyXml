@@ -1,4 +1,4 @@
-﻿import { CheckCircle2, Save, Settings2, ShieldCheck, Upload } from 'lucide-react'
+﻿import { CheckCircle2, Loader2, RefreshCw, Save, Settings2, ShieldCheck, Upload } from 'lucide-react'
 import { useEffect, useState, type ChangeEvent } from 'react'
 import { Button, Card, Input, useToast } from '@/design-system'
 import { useAuth } from '@/features/auth/AuthProvider'
@@ -29,6 +29,8 @@ export function SettingsPage() {
   const [certFile, setCertFile] = useState<File | null>(null)
   const [certPassword, setCertPassword] = useState('')
   const [certStatus, setCertStatus] = useState<CertificateStatus | null>(null)
+  const [certLoading, setCertLoading] = useState(false)
+  const [automationLoading, setAutomationLoading] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [autoSyncEnabled, setAutoSyncEnabled] = useState(false)
   // Loading separados: Ativar não desabilita Desativar e vice-versa
@@ -81,18 +83,29 @@ export function SettingsPage() {
     })
   }
 
+  const carregarCertStatus = async (companyId: string) => {
+    setCertLoading(true)
+    try {
+      const status = await cadastrosService.getCertificateStatus(companyId)
+      setCertStatus(status)
+    } catch {
+      setCertStatus(null)
+    } finally {
+      setCertLoading(false)
+    }
+  }
+
   useEffect(() => {
     if (!isApiConfigured || !selectedCompanyId) {
       setCertStatus(null)
+      setCertLoading(false)
       return
     }
-    cadastrosService
-      .getCertificateStatus(selectedCompanyId)
-      .then(setCertStatus)
-      .catch(() => setCertStatus(null))
+    void carregarCertStatus(selectedCompanyId)
   }, [selectedCompanyId])
 
   const carregarAutomationStatus = async (companyId: string) => {
+    setAutomationLoading(true)
     try {
       const r: any = await syncService.getAutomation(companyId)
       setAutomationStatus(r)
@@ -100,6 +113,8 @@ export function SettingsPage() {
       if (Array.isArray(order) && order.length > 0) setPriorityOrder(order)
     } catch {
       setAutomationStatus(null)
+    } finally {
+      setAutomationLoading(false)
     }
   }
 
@@ -280,9 +295,21 @@ export function SettingsPage() {
 
       <div className="grid gap-5 lg:grid-cols-2">
         <Card className="p-5">
-          <h2 className="flex items-center gap-2 text-sm font-semibold text-txt-primary">
-            <ShieldCheck className="h-4 w-4" /> Certificado digital A1
-          </h2>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-sm font-semibold text-txt-primary">
+              <ShieldCheck className="h-4 w-4" /> Certificado digital A1
+            </h2>
+            <button
+              type="button"
+              onClick={() => selectedCompanyId && void carregarCertStatus(selectedCompanyId)}
+              disabled={!selectedCompanyId || certLoading}
+              className="inline-flex items-center gap-1 rounded-sm border border-line bg-surface px-2 py-1 text-[11px] text-txt-secondary hover:bg-subtle disabled:opacity-50"
+              title="Recarregar informa??es do certificado"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${certLoading ? 'animate-spin' : ''}`} />
+              Atualizar
+            </button>
+          </div>
           <p className="mt-1 text-xs text-txt-secondary">
             O certificado e enviado e guardado em cofre criptografado no servidor.
           </p>
@@ -292,19 +319,24 @@ export function SettingsPage() {
             <p className="mt-0.5 truncate text-sm font-semibold text-txt-primary">
               {selectedCompany?.nomeExibicao || selectedCompany?.razaoSocial || 'Nenhuma empresa selecionada'}
             </p>
-            {certStatus?.cadastrado ? (
+            {certLoading ? (
+              <div className="mt-3 flex items-center gap-2 rounded-sm border border-line bg-subtle p-3 text-xs text-txt-secondary">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>Carregando informa??es do certificado...</span>
+              </div>
+            ) : certStatus?.cadastrado ? (
               <div className="mt-3 flex items-start gap-2 rounded-sm border border-success-border bg-success-soft p-3 text-xs text-success-fg">
                 <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
                 <div>
                   <p className="font-semibold">Certificado cadastrado no cofre</p>
-                  <p className="mt-1">Titular: {certStatus.titular || '—'}</p>
-                  <p>CNPJ: {certStatus.cnpj || '—'}</p>
-                  <p>Validade: {certStatus.validade ? formatDate(certStatus.validade) : '—'}</p>
+                  <p className="mt-1">Titular: {certStatus.titular || '-'}</p>
+                  <p>CNPJ: {certStatus.cnpj || '-'}</p>
+                  <p>Validade: {certStatus.validade ? formatDate(certStatus.validade) : '-'}</p>
                 </div>
               </div>
             ) : (
               <p className="mt-3 text-xs text-txt-muted">
-                Certificado nao cadastrado para a empresa selecionada.
+                {selectedCompanyId ? 'Certificado n?o cadastrado para a empresa selecionada.' : 'Selecione uma empresa para ver o certificado.'}
               </p>
             )}
           </div>
@@ -450,29 +482,57 @@ export function SettingsPage() {
               </Button>
             </div>
 
-            {automationStatus?.config && (
+                        {(automationLoading || automationStatus?.config || selectedCompanyId) && (
               <div className="mt-4 rounded-sm border border-line bg-subtle p-3 text-xs">
-                <p className="font-medium text-txt-primary">Status da busca automática (empresa selecionada)</p>
-                <div className="mt-2 grid gap-1 text-txt-secondary sm:grid-cols-2">
-                  <p><span className="text-txt-muted">Situação:</span> {automationStatus.config.enabled ? 'Ativa' : 'Desativada'}</p>
-                  <p><span className="text-txt-muted">Ciência automática (NF-e recebida):</span> {automationStatus.config.manifestacao_ciencia_auto ? 'Autorizada' : 'Não autorizada'}</p>
-                  <p><span className="text-txt-muted">Etapa atual:</span> {(() => {
-                    const order = Array.isArray(automationStatus.config.priority_order) ? automationStatus.config.priority_order : []
-                    const idx = Number(automationStatus.config.next_type_index || 0)
-                    const id = order[idx] || order[0]
-                    const label = DOC_TYPE_OPTIONS.find((o) => o.id === id)?.label || id || '-'
-                    return `${Math.min(idx + 1, Math.max(order.length, 1))} de ${order.length || 4} (${label})`
-                  })()}</p>
-                  <p><span className="text-txt-muted">Próxima execução:</span> {automationStatus.config.next_run_at ? new Date(automationStatus.config.next_run_at).toLocaleString('pt-BR') : '-'}</p>
-                  <p><span className="text-txt-muted">Último ciclo concluído:</span> {automationStatus.config.last_cycle_completed_at ? new Date(automationStatus.config.last_cycle_completed_at).toLocaleString('pt-BR') : '-'}</p>
-                  <p><span className="text-txt-muted">Ordem:</span> {(automationStatus.config.priority_order || []).map((id: string) => DOC_TYPE_OPTIONS.find((o) => o.id === id)?.label || id).join(' → ') || '-'}</p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-medium text-txt-primary">Status da busca autom?tica (empresa selecionada)</p>
+                  <button
+                    type="button"
+                    onClick={() => selectedCompanyId && void carregarAutomationStatus(selectedCompanyId)}
+                    disabled={!selectedCompanyId || automationLoading}
+                    className="inline-flex items-center gap-1 rounded-sm border border-line bg-surface px-2 py-1 text-[11px] text-txt-secondary hover:bg-subtle disabled:opacity-50"
+                    title="Recarregar status da busca autom?tica"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${automationLoading ? 'animate-spin' : ''}`} />
+                    Atualizar
+                  </button>
                 </div>
-                {(automationStatus.config.last_blocked_reason || automationStatus.config.last_error) && (
-                  <p className="mt-2 text-amber-700">
-                    <span className="font-medium">Último bloqueio/erro:</span> {String(automationStatus.config.last_blocked_reason || automationStatus.config.last_error)}
-                  </p>
+                {automationLoading ? (
+                  <div className="mt-2 flex items-center gap-2 text-txt-secondary">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Carregando status da busca autom?tica...</span>
+                  </div>
+                ) : automationStatus?.config ? (
+                  <>
+                    <div className="mt-2 grid gap-1 text-txt-secondary sm:grid-cols-2">
+                      <p><span className="text-txt-muted">Situa??o:</span> {automationStatus.config.enabled ? 'Ativa' : 'Desativada'}</p>
+                      <p><span className="text-txt-muted">Ci?ncia autom?tica (NF-e recebida):</span> {automationStatus.config.manifestacao_ciencia_auto ? 'Autorizada' : 'N?o autorizada'}</p>
+                      <p><span className="text-txt-muted">Etapa atual:</span> {(() => {
+                        const order = Array.isArray(automationStatus.config.priority_order) ? automationStatus.config.priority_order : []
+                        const idx2 = Number(automationStatus.config.next_type_index || 0)
+                        const id = order[idx2] || order[0]
+                        const label = DOC_TYPE_OPTIONS.find((o) => o.id === id)?.label || id || '-'
+                        return `${Math.min(idx2 + 1, Math.max(order.length, 1))} de ${order.length || 4} (${label})`
+                      })()}</p>
+                      <p><span className="text-txt-muted">Pr?xima execu??o:</span> {automationStatus.config.next_run_at ? new Date(automationStatus.config.next_run_at).toLocaleString('pt-BR') : '-'}</p>
+                      <p><span className="text-txt-muted">?ltimo ciclo conclu?do:</span> {automationStatus.config.last_cycle_completed_at ? new Date(automationStatus.config.last_cycle_completed_at).toLocaleString('pt-BR') : '-'}</p>
+                      <p><span className="text-txt-muted">Pr?ximo tipo (fila):</span> {(() => {
+                        const order = Array.isArray(automationStatus.config.priority_order) ? automationStatus.config.priority_order : []
+                        const idx2 = Number(automationStatus.config.next_type_index || 0)
+                        const id = order[idx2] || order[0]
+                        return DOC_TYPE_OPTIONS.find((o) => o.id === id)?.label || id || '-'
+                      })()}</p>
+                    </div>
+                    {automationStatus.config.last_error && (
+                      <p className="mt-2 text-amber-700">
+                        ?ltimo bloqueio/erro: {String(automationStatus.config.last_blocked_reason || automationStatus.config.last_error)}
+                      </p>
+                    )}
+                    <p className="mt-2 text-txt-muted">Regra: 1 tipo por vez, 30 min entre tipos, pausa de 12h ao fim do ciclo. Em bloqueio SEFAZ (ex.: 656), retoma pelo 1? ap?s 12h.</p>
+                  </>
+                ) : (
+                  <p className="mt-2 text-txt-secondary">Nenhum status carregado ainda. Clique em "Atualizar".</p>
                 )}
-                <p className="mt-2 text-txt-muted">Regra: 1 tipo por vez, 30 min entre tipos, pausa de 12h ao fim do ciclo. Em bloqueio SEFAZ (ex.: 656), retoma pelo 1º após 12h.</p>
               </div>
             )}
           </div>
