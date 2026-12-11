@@ -1,5 +1,5 @@
 ﻿MYXML - FUNCIONALIDADES DO SISTEMA
-Atualizado em: 10/12/2026
+Atualizado em: 11/12/2026
 Versão de referência: main (commit d9228be) — API Render live + Vercel produção READY.
 
 O que o MyXML oferece ao usuário (visão de capacidades):
@@ -9,12 +9,22 @@ O que o MyXML oferece ao usuário (visão de capacidades):
 - Automatizar buscas, filtrar, etiquetar, exportar e acompanhar histórico por empresa.
 
 =====================================================================
+
+ATUALIZAÇÕES (11/12/2026)
+- Busca automática: ao subir/descer a ordem de prioridade em Configurações, a ordem é salva automaticamente (com feedback de salvamento).
+- Títulos das abas de consulta: NF-e: Nota Fiscal Eletrônica; NFC-e: Nota Fiscal de Consumidor Eletrônica; NFS-e: Nota Fiscal de Serviço Eletrônica.
+- Consultas (tabela): colunas CNPJ/CPF emitente e CNPJ/CPF destinatário mostram o número (CNPJ/CPF) como valor principal; o nome aparece como linha secundária.
+- Retenção (100 dias): contagem a partir do primeiro registro/baixamento no sistema (created_at). O worker executa limpeza/avisos de retenção diariamente (best-effort, 1x/dia).
+- Perfis: corrigida leitura de vínculos empresa/certificado ao editar perfil (gestor/contador).
+- Etiquetas/Fechamento: correções de textos/acentuação (UTF-8) em mensagens.
+
+=====================================================================
 0) CONDICOES GERAIS (configuracao, flags e limites)
 =====================================================================
 - Arquitetura: React/Vite (front), FastAPI (API), Supabase/Postgres + Storage (dados e XMLs).
 - Producao: https://myxml.myfly.store (front via Vercel; API via Render, auto-deploy da branch main).
 - Autenticacao: Supabase Auth. Sessao e permissões verificadas no back-end; isolamento por empresa.
-- Flags em produção: DOCUMENT_INDEX_ENABLED=true (consulta unificada ativa), SEFAZ_THROTTLE_ENABLED=true, AUTO_SYNC_ENABLED=true (busca automática ativa, agendamentos por perfil ligados), MANIFESTACAO_ENABLED=false, NFE_ENABLED=true (NFE_ENV=producao), NFSE_ENABLED=true (NFSE_ADN_ENV=homologacao), SPED_ENABLED=true (SPED_CAPTURE_ENABLED=false).
+- Flags em produção: DOCUMENT_INDEX_ENABLED=true (consulta unificada ativa), SEFAZ_THROTTLE_ENABLED=true, AUTO_SYNC_ENABLED=true (busca automática ativa, agendamentos por perfil ligados), MANIFESTACAO_ENABLED=false, NFE_ENABLED=true (NFE_ENV=producao), NFSE_ENABLED=true (NFSE_ADN_ENV=homologacao), SPED_ENABLED=false (desabilitado por hora), SPED_CAPTURE_ENABLED=false.
 - system_settings (key automation): auto_sync_enabled=true, manifestacao_enabled=false, sefaz_throttle_enabled=true.
 - Consulta: /documents (legado, page_size máximo 50) e /documents/query (índice ativo; q_field, filtros e valor_total).
 - Flag MANIFESTACAO_ENABLED = DESLIGADA. Nao ha transmissao de eventos a SEFAZ nem Ciência da Operação.

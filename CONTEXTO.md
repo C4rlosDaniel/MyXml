@@ -1,6 +1,6 @@
 ﻿# CONTEXTO - MyXML (infraestrutura e estado atual)
 
-> Atualizado em 2026-12-10 (histórico de ações reestruturado; API corrigida e live). Não contém segredos/tokens/certificados.
+> Atualizado em 2026-12-11 (varredura perfis/empresas/fechamento/etiquetas/consultas; correções de UTF-8, busca automática e retenção). Não contém segredos/tokens/certificados.
 
 ## Regra de texto/UTF-8 (obrigat?ria)
 - Sempre usar acentuação correta em português (ex.: retenção, automática, disponíveis, após, mínimo, histórico).
@@ -9,6 +9,7 @@
 
 ## Retenção e responsabilidade (regra de produto)
 - Os arquivos XML ficam disponíveis no sistema por 100 dias. Baixe e guarde suas notas antes desse prazo. Após 100 dias, o XML pode ser removido automaticamente; o registro mínimo pode ser mantido para histórico.
+- Contagem da retenção: a partir do primeiro registro/baixamento no sistema (`created_at`). O worker executa limpeza/avisos de retenção em rotina diária best-effort (1x/dia).
 
 ## Produto
 - MyXML: consulta/organização de documentos fiscais (NF-e recebida DistDFe, NF-e emitida, NFC-e SEFAZ-SP, NFS-e). Sem emissão/cancelamento/transmissão SEFAZ.
@@ -44,6 +45,15 @@
 - 0035 `action_history` (histórico de ações): ator, ação, alvo, empresa, resultado, origem, detalhes JSON, IP; RLS sem acesso direto anon/authenticated (somente service_role/API).
 - RLS ativa nas tabelas novas; API usa `service_role`; endpoints filtram por `company_id`.
 - CNPJs corrigidos via cadastro: Vila `30720420000103` (DV válido); Empório `30720420000294`; Lanchonete `07.053.106/0001-00`. Certificado A1 da Vila está na filial `0002` (divergência autorizada para teste letra B).
+
+## Atualizações recentes (2026-12-11)
+- Busca automática: ordem de prioridade salva automaticamente ao subir/descer; textos/acentuação corrigidos em Configurações.
+- NF-e/NFC-e/NFS-e: títulos das abas padronizados (`NF-e: Nota Fiscal Eletrônica`, `NFC-e: Nota Fiscal de Consumidor Eletrônica`, `NFS-e: Nota Fiscal de Serviço Eletrônica`).
+- Consultas: colunas CNPJ/CPF emitente/destinatário mostram o número (CNPJ/CPF) como valor principal; nome fica como linha secundária.
+- Perfis: correção no backend ao editar perfil (leitura correta dos vínculos empresa/certificado).
+- Sync/worker: reforço para não executar `auto_cycle` sem config ativa; retenção integrada ao worker (1x/dia).
+- Etiquetas/Fechamento: correções de textos quebrados (UTF-8/acentuação) em mensagens.
+- Sem chamadas à SEFAZ produção nesta varredura.
 
 ## Backend (API)
 - Routers principais: `api/app/routers/{documents,notes,nfe,nfe_emitidas,nfse,download,sync,tags,empresas,auth,...}.py`.
