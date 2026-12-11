@@ -177,7 +177,11 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   const toast = useToast()
   const [sp, setSp] = useSearchParams()
   const cfg = documentConfig[types[0] ?? 'nfce']
-  const defaultFrom = useMemo(() => isoDaysAgo(90), [])
+  const isNfse = types[0] === 'nfse'
+  // NFS-e do ADN é um acervo histórico: abrir sem corte de 90 dias para
+  // que as notas baixadas apareçam na Consulta assim que forem indexadas.
+  const defaultFrom = useMemo(() => (isNfse ? '' : isoDaysAgo(90)), [isNfse])
+  const defaultPeriodLabel = isNfse ? 'Todo o período' : PRESET_LABEL.padrao
   const defaultDateField: DateFieldKey = 'emitida_em'
   const activeAba = tabs?.find((t) => t.key === activeTab)?.aba
     ?? (types[0] === 'nfe_recebida' ? 'recebida' : types[0] === 'nfe_emitida' ? 'emitida' : undefined)
@@ -1247,7 +1251,9 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
               <select aria-label="Período de emissão" className={`${selectCls} w-auto`}
                 value={periodPreset} onChange={(e) => applyPeriod(e.target.value as PeriodPreset)}>
                 {(Object.keys(PRESET_LABEL) as PeriodPreset[]).map((preset) => (
-                  <option key={preset} value={preset}>{PRESET_LABEL[preset]}</option>
+                  <option key={preset} value={preset}>
+                    {preset === 'padrao' ? defaultPeriodLabel : PRESET_LABEL[preset]}
+                  </option>
                 ))}
               </select>
               {periodPreset === 'personalizado' && (
