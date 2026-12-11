@@ -736,6 +736,8 @@ def _index_tipo_label(tipo: str) -> str:
 
 def _map_index_row(row: dict) -> dict:
     tipo = _norm_text(row.get("document_type"))
+    emitente_nome = _norm_text(row.get("emitente_nome")) or _norm_text(row.get("prestador_nome"))
+    destinatario_nome = _norm_text(row.get("destinatario_nome")) or _norm_text(row.get("tomador_nome"))
     return {
         "id": str(row.get("source_id") or row.get("id") or ""),
         "company_id": str(row.get("company_id") or ""),
@@ -749,8 +751,8 @@ def _map_index_row(row: dict) -> dict:
         "situacao": _norm_text(row.get("situacao")) or None,
         "emitente_cnpj": _norm_text(row.get("emitente_cnpj")),
         "destinatario_cnpj": _norm_text(row.get("destinatario_cnpj")),
-        "emitente_nome": _norm_text(row.get("emitente_nome")),
-        "destinatario_nome": _norm_text(row.get("destinatario_nome")),
+        "emitente_nome": emitente_nome,
+        "destinatario_nome": destinatario_nome,
         "storage_path": row.get("storage_path"),
         "xml_disponivel": bool(row.get("xml_disponivel")) if row.get("xml_disponivel") is not None else bool(row.get("storage_path")),
         "documento_nivel": _norm_text(row.get("documento_nivel")) or "completo",
@@ -1543,6 +1545,9 @@ def listar_documentos_query(
     # Para volume maior, migrar para join/RPC.
     tem_papeis = tem_colunas_papeis(client)
     base_select = "id,company_id,document_type,source_id,document_key,numero,serie,emitida_em,imported_at,valor,situacao,emitente_cnpj,emitente_nome,destinatario_cnpj,destinatario_nome,storage_path,xml_disponivel,documento_nivel,origem,cfops,eventos_tipos,finalidade"
+    tem_filtros = tem_colunas_filtros(client)
+    if tem_filtros:
+        base_select += ",prestador_nome,tomador_nome"
     if tem_papeis:
         base_select += ",aba,papeis"
     if aba_norm and not tem_papeis:
@@ -2494,23 +2499,28 @@ def danfe_dados(
     document_key: str = Query(..., min_length=1),
     user: dict = Depends(get_current_user),
 ) -> dict:
-    """Dados do cupom/DANFE lidos do XML armazenado, sem PDF persistido."""
+    """Dados do documento auxiliar lidos do XML armazenado, sem PDF persistido."""
     _guard()
     tipo = _normalizar_tipo(document_type)
     if tipo not in danfe_service.TIPOS_CO_XML:
-        raise HTTPException(status_code=422, detail="DANFE indisponível para este tipo.")
+        raise HTTPException(status_code=422, detail="Documento auxiliar indisponível para este tipo.")
     chave = _normalizar_chave(document_key)
     doc = _danfe_doc(company_id, tipo, chave, user)
     try:
         conteudo = danfe_service.carregar_xml(doc)
         danfe_service.validar_autorizado(conteudo)
-        dados = danfe_service.dados_cupom(conteudo) if tipo == "nfce" else {
-            "modelo": "55",
-            "chave": chave,
-            "numero": str(doc.get("numero") or ""),
-            "serie": str(doc.get("serie") or ""),
-            "emitida_em": doc.get("emitida_em"),
-        }
+        if tipo == "nfce":
+            dados = danfe_service.dados_cupom(conteudo)
+        elif tipo == "nfse":
+            dados = danfe_service.dados_nfse(conteudo)
+        else:
+            dados = {
+                "modelo": "55",
+                "chave": chave,
+                "numero": str(doc.get("numero") or ""),
+                "serie": str(doc.get("serie") or ""),
+                "emitida_em": doc.get("emitida_em"),
+            }
     except danfe_service.DanfeIndisponivel as exc:
         raise _erro_danfe(exc) from exc
     return {
@@ -2535,25 +2545,27 @@ def danfe_pdf(
     _guard()
     tipo = _normalizar_tipo(document_type)
     if tipo not in danfe_service.TIPOS_CO_XML:
-        raise HTTPException(status_code=422, detail="DANFE indisponível para este tipo.")
+        raise HTTPException(status_code=422, detail="Documento auxiliar indispon?vel para este tipo.")
     chave = _normalizar_chave(document_key)
     doc = _danfe_doc(company_id, tipo, chave, user)
+    modelo = "65" if tipo == "nfce" else ("nfse" if tipo == "nfse" else "55")
+    nome = "DANFSe" if tipo == "nfse" else "DANFE"
     try:
         conteudo = danfe_service.carregar_xml(doc)
-        pdf = danfe_service.gerar_pdf(conteudo, "65" if tipo == "nfce" else "55")
+        pdf = danfe_service.gerar_pdf(conteudo, modelo)
     except danfe_service.DanfeIndisponivel as exc:
         raise _erro_danfe(exc) from exc
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=500, detail="Não foi possível gerar o DANFE.") from exc
+        raise HTTPException(status_code=500, detail=f"N?o foi poss?vel gerar o {nome}.") from exc
     disposicao = "attachment" if download else "inline"
     try:
-        record_action(get_supabase_admin(), actor=user, action_code="DANFE_BAIXADO" if download else "DANFE_VISUALIZADO", action_label=f"{'Baixou' if download else 'Visualizou'} DANFE {chave}", module="documentos", result="sucesso", origin="manual", company_id=company_id, target_type="documento", target_id=chave, target_name=chave, request=request)
+        record_action(get_supabase_admin(), actor=user, action_code="DANFE_BAIXADO" if download else "DANFE_VISUALIZADO", action_label=f"{'Baixou' if download else 'Visualizou'} {nome} {chave}", module="documentos", result="sucesso", origin="manual", company_id=company_id, target_type="documento", target_id=chave, target_name=chave, request=request)
     except Exception:
         pass
     return Response(
         content=pdf,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'{disposicao}; filename="DANFE-{chave}.pdf"'},
+        headers={"Content-Disposition": f'{disposicao}; filename="{nome}-{chave}.pdf"'},
     )
 
 
@@ -2585,8 +2597,10 @@ def danfe_zip(payload: dict, user: dict = Depends(get_current_user)) -> Response
             doc = danfe_service.localizar_documento(company_id, tipo, chave) or {}
             try:
                 conteudo = danfe_service.carregar_xml(doc)
-                pdf = danfe_service.gerar_pdf(conteudo, "65" if tipo == "nfce" else "55")
-                zf.writestr(f"DANFE-{tipo}-{chave}.pdf", pdf)
+                modelo = "65" if tipo == "nfce" else ("nfse" if tipo == "nfse" else "55")
+                nome = "DANFSe" if tipo == "nfse" else "DANFE"
+                pdf = danfe_service.gerar_pdf(conteudo, modelo)
+                zf.writestr(f"{nome}-{tipo}-{chave}.pdf", pdf)
             except danfe_service.DanfeIndisponivel as exc:
                 faltando.append(f"{tipo}:{chave} ({exc.classe})")
         if faltando:

@@ -4,7 +4,7 @@ import { apiDownload, apiRequest } from './api.client'
 import { apiBaseUrl, isApiConfigured } from './config'
 import { supabase } from './supabase'
 
-export type DanfeTipo = 'nfce' | 'nfe_recebida' | 'nfe_emitida'
+export type DanfeTipo = 'nfce' | 'nfe_recebida' | 'nfe_emitida' | 'nfse'
 
 export interface DanfeDados {
   companyId: string
@@ -41,6 +41,14 @@ export interface DanfeDados {
   pagamentos?: Array<{ forma: string; valor: string }>
   qr_code?: string
   url_chave?: string
+  // NFS-e
+  competencia?: string | null
+  situacao?: string
+  prestador?: { nome?: string; cnpj_cpf?: string }
+  tomador?: { nome?: string; cnpj_cpf?: string }
+  intermediario?: { nome?: string; cnpj_cpf?: string } | null
+  servico?: { descricao?: string; codigo?: string; municipio?: string; uf?: string }
+  valores?: { servicos?: string; deducoes?: string; base_calculo?: string; iss?: string; iss_retido?: string; liquido?: string }
 }
 
 function params(companyId: string, documentType: DanfeTipo, documentKey: string) {
@@ -59,9 +67,10 @@ export const danfeService = {
   },
 
   async downloadPdf(companyId: string, documentType: DanfeTipo, documentKey: string): Promise<void> {
+    const prefixo = documentType === 'nfse' ? 'DANFSe' : 'DANFE'
     await apiDownload(
       `/documents/danfe/pdf?download=1&${params(companyId, documentType, documentKey)}`,
-      `DANFE-${documentKey}.pdf`,
+      `${prefixo}-${documentKey}.pdf`,
     )
   },
 

@@ -1593,7 +1593,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
                     ? 'DANFE indisponível: XML não armazenado (retenção de 100 dias)'
                     : 'Abrir DANFE (requer XML autorizado)'}
                 onClick={() => abrirDanfe(detailItem)}>
-                <FileText className="mr-2 h-4 w-4" />Visualizar DANFE
+                <FileText className="mr-2 h-4 w-4" />{detailItem.documentType === 'nfse' ? 'Visualizar DANFSe' : 'Visualizar DANFE'}
               </Button>
             </div>
           </div>

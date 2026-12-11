@@ -217,6 +217,9 @@ def enriquecer_nfse(xml: bytes, cnpj_empresa: str | None = None) -> dict[str, An
         "aliquota": _valor(_campo(raiz, {"aliquota", "paliq", "paliqaplic", "aliquotaservico"})),
         "prestador_nome": _nome_em(prestador),
         "tomador_nome": _nome_em(tomador),
+        # Compatibilidade com a coluna gen?rica usada na listagem/exporta??o.
+        "emitente_nome": _nome_em(prestador),
+        "destinatario_nome": _nome_em(tomador),
         "intermediario_cnpj": _cnpj_em(intermediario, {"cnpj", "cpf"}),
         "intermediario_nome": _nome_em(intermediario),
     }

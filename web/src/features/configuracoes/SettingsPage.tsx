@@ -41,7 +41,7 @@ export function SettingsPage() {
   // Card de aceite dos termos (uma vez só)
   const [showTermsCard, setShowTermsCard] = useState(false)
   const [termsAccepted, setTermsAccepted] = useState(false)
-  const [automationAccepted, setAutomationAccepted] = useState(() => {
+  const [, setAutomationAccepted] = useState(() => {
     try { return localStorage.getItem(AUTOMATION_ACCEPTED_KEY) === 'true' } catch { return false }
   })
   // Card granular para desativar

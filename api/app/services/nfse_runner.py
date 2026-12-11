@@ -26,6 +26,8 @@ from app.services.supabase_client import get_supabase_admin, maybe_data
 logger = logging.getLogger("myxml.nfse")
 
 TAMANHO_LOTE = 100
+# Limite de NSUs por bloco. Em busca aberta (sem NSU final), o runner segue
+# para o próximo bloco até o ADN não devolver mais documentos.
 MAX_NSU_POR_EXECUCAO = 100
 ORCAMENTO_SEGUNDOS = 9 * 60
 INTERVALO_CANCELAMENTO = 5.0
@@ -351,10 +353,6 @@ def executar(job_id: str) -> None:
             )
             return
 
-        log(f"  Buscando NSU {inicio} a {fim}...")
-        if nsu_fim_solicitado and nsu_fim_solicitado > fim:
-            log(f"  Limite de {MAX_NSU_POR_EXECUCAO} NSUs por busca; paramos no {fim}.")
-
         try:
             cliente_adn = nfse_adn.AdnClient(empresa, cnpj)
         except Exception:  # noqa: BLE001 - certificado/configuração
@@ -369,169 +367,201 @@ def executar(job_id: str) -> None:
         parou_em: int | None = None
         nsu = inicio
 
-        while nsu <= fim:
-            if _cancelado():
-                raise ExecucaoCancelada()
-
-            try:
-                resposta = _consultar(cliente_adn, nsu, _cancelado)
-            except nfse_adn.AdnError as exc:
-                erros += 1
-                log(f"[{nsu}] erro: {exc}")
-                parou_em = nsu
-                break
-
-            if resposta.vazia:
-                # Fim da fila. Não avança o último NSU: notas futuras podem
-                # receber exatamente este NSU na próxima consulta.
-                log(f"[{nsu}] sem documentos novos")
-                break
+        # A busca sem NSU final não para ao completar o bloco de 100 NSUs:
+        # segue consultando o ADN até ele não devolver mais documentos. Se o
+        # orçamento de 9 min acabar, o job fica "interrompido" e a tela retoma
+        # automaticamente de onde parou. Quando o usuário informa um NSU final,
+        # o limite de 100 NSUs por etapa continua valendo.
+        while True:
+            log(f"  Buscando NSU {nsu} a {fim}...")
+            if nsu_fim_solicitado and nsu_fim_solicitado > fim:
+                log(
+                    f"  Limite de {MAX_NSU_POR_EXECUCAO} NSUs por busca; "
+                    f"paramos no {fim}."
+                )
 
             processados = 0
-            for item in resposta.itens:
+            fila_terminou = False
+
+            while nsu <= fim:
                 if _cancelado():
                     raise ExecucaoCancelada()
 
-                item_nsu = item.nsu or nsu
-                if item_nsu < nsu:
-                    continue
-                if item_nsu > fim:
+                try:
+                    resposta = _consultar(cliente_adn, nsu, _cancelado)
+                except nfse_adn.AdnError as exc:
+                    erros += 1
+                    log(f"[{nsu}] erro: {exc}")
+                    parou_em = nsu
                     break
 
-                mensagem_log = ""
-                if item.eh_evento:
-                    if _processar_evento(client, empresa, item):
-                        mensagem_log = f"[{item_nsu}] evento registrado"
-                    else:
-                        mensagem_log = f"[{item_nsu}] evento sem nota correspondente"
-                elif not item.eh_nfse:
-                    # DPS, pedido de registro de evento, CNC etc. não são notas.
-                    # Consome o NSU para a fila não travar neles.
-                    mensagem_log = (
-                        f"[{item_nsu}] {item.tipo_documento or 'documento'} ignorado"
-                    )
-                else:
-                    try:
-                        documento = nfse_adn.interpretar_documento(item.xml, item_nsu)
-                    except nfse_adn.AdnError as exc:
-                        erros += 1
-                        log(f"[{item_nsu}] XML inválido: {exc}")
-                        parou_em = item_nsu
-                        break
+                if resposta.vazia:
+                    # Fim da fila. Não avança o último NSU: notas futuras podem
+                    # receber exatamente este NSU na próxima consulta.
+                    log(f"[{nsu}] sem documentos novos")
+                    fila_terminou = True
+                    break
 
-                    if not nfse_pertence(documento, cnpj):
-                        ignoradas_pertencimento += 1
-                        mensagem_log = (
-                            f"[{item_nsu}] documento ignorado por não pertencer ao CNPJ da empresa"
-                        )
-                        log(mensagem_log)
-                        ultimo_ok = item_nsu
-                        _salvar_estado(client, empresa, item_nsu)
-                        nsu = item_nsu + 1
-                        processados += 1
-                        atualizar_progresso(nsu, inicio, fim)
+                # O ADN pode devolver o próximo documento disponível bem depois
+                # do NSU consultado. Em busca aberta, amplia a etapa para não
+                # descartar esse lote.
+                if not nsu_fim_solicitado and resposta.itens:
+                    maior_nsu = max((item.nsu or nsu) for item in resposta.itens)
+                    if maior_nsu > fim:
+                        fim = maior_nsu
+
+                for item in resposta.itens:
+                    if _cancelado():
+                        raise ExecucaoCancelada()
+
+                    item_nsu = item.nsu or nsu
+                    if item_nsu < nsu:
                         continue
-
-                    chave = item.chave or documento.chave
-                    caminho = f"{empresa}/nfse/{item_nsu}.xml"
-                    try:
-                        client.storage.from_(settings.storage_bucket).upload(
-                            caminho,
-                            item.xml,
-                            {"upsert": "true", "content-type": "application/xml"},
-                        )
-                    except Exception as exc:  # noqa: BLE001 - Storage é infraestrutura
-                        erros += 1
-                        logger.warning(
-                            "job NFS-e %s: Storage falhou no NSU %s: %s",
-                            job_id,
-                            item_nsu,
-                            exc,
-                        )
-                        log(f"[{item_nsu}] não foi possível guardar o XML")
-                        parou_em = item_nsu
+                    if item_nsu > fim:
                         break
 
-                    linha = {
-                        "company_id": empresa,
-                        "nsu": item_nsu,
-                        "chave": chave or f"NSU-{item_nsu}",
-                        "numero": documento.numero,
-                        "serie": documento.serie,
-                        "emitida_em": documento.emitida_em or item.data_geracao,
-                        "valor": documento.valor,
-                        "situacao": "cancelada"
-                        if documento.cancelada
-                        else ("substituida" if documento.substituida else "autorizada"),
-                        "prestador_cnpj": documento.prestador_cnpj,
-                        "tomador_cnpj": documento.tomador_cnpj,
-                        "storage_path": caminho,
-                        "updated_at": _agora(),
-                    }
-                    existente = maybe_data(
-                        client.from_("nfse_notes")
-                        .select("id, situacao")
-                        .eq("company_id", empresa)
-                        .eq("nsu", item_nsu)
-                        .maybe_single()
-                        .execute()
-                    )
-                    if existente:
-                        # Um cancelamento já registrado não volta para autorizada
-                        # se a nota for consultada de novo.
-                        if existente.get("situacao") == "cancelada":
-                            linha["situacao"] = "cancelada"
-                        client.from_("nfse_notes").update(linha).eq(
-                            "id", existente["id"]
-                        ).execute()
-                        ja_existiam += 1
+                    mensagem_log = ""
+                    if item.eh_evento:
+                        if _processar_evento(client, empresa, item):
+                            mensagem_log = f"[{item_nsu}] evento registrado"
+                        else:
+                            mensagem_log = f"[{item_nsu}] evento sem nota correspondente"
+                    elif not item.eh_nfse:
+                        # DPS, pedido de registro de evento, CNC etc. não são notas.
+                        # Consome o NSU para a fila não travar neles.
+                        mensagem_log = (
+                            f"[{item_nsu}] {item.tipo_documento or 'documento'} ignorado"
+                        )
                     else:
-                        client.from_("nfse_notes").insert(linha).execute()
-                        baixadas += 1
+                        try:
+                            documento = nfse_adn.interpretar_documento(item.xml, item_nsu)
+                        except nfse_adn.AdnError as exc:
+                            erros += 1
+                            log(f"[{item_nsu}] XML inválido: {exc}")
+                            parou_em = item_nsu
+                            break
 
-                    # Enriquecimento do indice (best-effort).
-                    try:
-                        doc_key = (chave or str(item_nsu)).strip()
-                        idx_patch = {
-                            "emitente_cnpj": documento.prestador_cnpj or None,
-                            "destinatario_cnpj": documento.tomador_cnpj or None,
-                            "origem": "adn_nfse",
-                            "documento_nivel": "completo",
+                        if not nfse_pertence(documento, cnpj):
+                            ignoradas_pertencimento += 1
+                            mensagem_log = (
+                                f"[{item_nsu}] documento ignorado por não pertencer ao CNPJ da empresa"
+                            )
+                            log(mensagem_log)
+                            ultimo_ok = item_nsu
+                            _salvar_estado(client, empresa, item_nsu)
+                            nsu = item_nsu + 1
+                            processados += 1
+                            atualizar_progresso(nsu, inicio, fim)
+                            continue
+
+                        chave = item.chave or documento.chave
+                        caminho = f"{empresa}/nfse/{item_nsu}.xml"
+                        try:
+                            client.storage.from_(settings.storage_bucket).upload(
+                                caminho,
+                                item.xml,
+                                {"upsert": "true", "content-type": "application/xml"},
+                            )
+                        except Exception as exc:  # noqa: BLE001 - Storage é infraestrutura
+                            erros += 1
+                            logger.warning(
+                                "job NFS-e %s: Storage falhou no NSU %s: %s",
+                                job_id,
+                                item_nsu,
+                                exc,
+                            )
+                            log(f"[{item_nsu}] não foi possível guardar o XML")
+                            parou_em = item_nsu
+                            break
+
+                        linha = {
+                            "company_id": empresa,
+                            "nsu": item_nsu,
+                            "chave": chave or f"NSU-{item_nsu}",
+                            "numero": documento.numero,
+                            "serie": documento.serie,
+                            "emitida_em": documento.emitida_em or item.data_geracao,
+                            "valor": documento.valor,
+                            "situacao": "cancelada"
+                            if documento.cancelada
+                            else ("substituida" if documento.substituida else "autorizada"),
+                            "prestador_cnpj": documento.prestador_cnpj,
+                            "tomador_cnpj": documento.tomador_cnpj,
+                            "storage_path": caminho,
                             "updated_at": _agora(),
                         }
-                        if tem_colunas_filtros(client):
-                            enriquecido = document_enrichment.enriquecer_nfse(
-                                documento.xml, cnpj
-                            )
-                            enriquecido.pop("situacao", None)  # situação vem de nfse_notes
-                            idx_patch.update(enriquecido)
-                        idx_patch = {k: v for k, v in idx_patch.items() if v is not None}
-                        if idx_patch:
-                            client.from_("document_index").update(idx_patch).eq("company_id", empresa).eq("document_type", "nfse").eq("document_key", doc_key).execute()
-                    except Exception:
-                        pass
+                        existente = maybe_data(
+                            client.from_("nfse_notes")
+                            .select("id, situacao")
+                            .eq("company_id", empresa)
+                            .eq("nsu", item_nsu)
+                            .maybe_single()
+                            .execute()
+                        )
+                        if existente:
+                            # Um cancelamento já registrado não volta para autorizada
+                            # se a nota for consultada de novo.
+                            if existente.get("situacao") == "cancelada":
+                                linha["situacao"] = "cancelada"
+                            client.from_("nfse_notes").update(linha).eq(
+                                "id", existente["id"]
+                            ).execute()
+                            ja_existiam += 1
+                        else:
+                            client.from_("nfse_notes").insert(linha).execute()
+                            baixadas += 1
 
-                    data = formatar_data(documento.emitida_em or item.data_geracao)
-                    mensagem_log = (
-                        f"[{item_nsu}] baixada do dia {data}"
-                        if data
-                        else f"[{item_nsu}] baixada"
-                    )
+                        # Enriquecimento do indice (best-effort).
+                        try:
+                            doc_key = (chave or str(item_nsu)).strip()
+                            idx_patch = {
+                                "emitente_cnpj": documento.prestador_cnpj or None,
+                                "destinatario_cnpj": documento.tomador_cnpj or None,
+                                "origem": "adn_nfse",
+                                "documento_nivel": "completo",
+                                "updated_at": _agora(),
+                            }
+                            if tem_colunas_filtros(client):
+                                enriquecido = document_enrichment.enriquecer_nfse(
+                                    documento.xml, cnpj
+                                )
+                                enriquecido.pop("situacao", None)  # situação vem de nfse_notes
+                                idx_patch.update(enriquecido)
+                            idx_patch = {k: v for k, v in idx_patch.items() if v is not None}
+                            if idx_patch:
+                                client.from_("document_index").update(idx_patch).eq("company_id", empresa).eq("document_type", "nfse").eq("document_key", doc_key).execute()
+                        except Exception:
+                            pass
 
-                # Só avança o "último NSU" depois que o item foi aplicado.
-                # O log/cancelamento vem depois: a nota já está salva se o
-                # usuário sair exatamente neste ponto.
-                ultimo_ok = item_nsu
-                _salvar_estado(client, empresa, item_nsu)
-                nsu = item_nsu + 1
-                processados += 1
-                log(mensagem_log)
-                atualizar_progresso(nsu, inicio, fim)
+                        data = formatar_data(documento.emitida_em or item.data_geracao)
+                        mensagem_log = (
+                            f"[{item_nsu}] baixada do dia {data}"
+                            if data
+                            else f"[{item_nsu}] baixada"
+                        )
+
+                    # Só avança o "último NSU" depois que o item foi aplicado.
+                    # O log/cancelamento vem depois: a nota já está salva se o
+                    # usuário sair exatamente neste ponto.
+                    ultimo_ok = item_nsu
+                    _salvar_estado(client, empresa, item_nsu)
+                    nsu = item_nsu + 1
+                    processados += 1
+                    log(mensagem_log)
+                    atualizar_progresso(nsu, inicio, fim)
 
             if parou_em is not None:
                 break
             if processados == 0:
                 break
+            if fila_terminou:
+                break
+            if nsu_fim_solicitado:
+                break
+
+            # Próximo bloco da mesma busca, sem exigir novo clique.
+            inicio = nsu
+            fim = inicio + TAMANHO_LOTE - 1
 
         status_final = "concluido" if erros == 0 else "com_erros"
         mensagem = f"{baixadas} nota(s) nova(s) até o NSU {ultimo_ok}."

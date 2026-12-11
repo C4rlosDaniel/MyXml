@@ -465,6 +465,42 @@ def test_dps_nao_vira_nota_e_avanca_o_nsu(cenario):
     assert "DPS ignorado" in job["log"]
 
 
+def test_continuacao_automatica_ate_o_fim_da_fila(cenario):
+    """Sem NSU final, o job não para ao completar o bloco de 100 NSUs."""
+    _job(cenario, nsu_fim=0)
+    FakeAdnClient.respostas = {
+        1: _resposta(*[_item(nsu) for nsu in range(1, 101)]),
+    }
+
+    nfse_runner.executar("job-1")
+
+    # O bloco 1..100 terminou, mas a busca seguiu para o 101 e só parou no 404.
+    assert FakeAdnClient.chamadas == [1, 101]
+    assert len(cenario.tabelas["nfse_notes"]) == 100
+    assert cenario.tabelas["nfse_sync_state"][0]["ultimo_nsu"] == 100
+
+    job = cenario.tabelas["nfse_download_runs"][0]
+    assert job["status"] == "concluido"
+    assert job["baixadas"] == 100
+
+
+def test_busca_aberta_amplia_o_bloco_quando_o_adn_pula_nsus(cenario, monkeypatch):
+    """Se o primeiro documento disponível está além do bloco, ele não é perdido."""
+    _job(cenario, nsu_fim=0)
+    monkeypatch.setattr(
+        nfse_runner, "calcular_intervalo", lambda *_args, **_kwargs: (1, 2)
+    )
+    FakeAdnClient.respostas = {
+        1: _resposta(_item(1), _item(10)),
+    }
+
+    nfse_runner.executar("job-1")
+
+    assert FakeAdnClient.chamadas == [1, 11]
+    assert [nota["nsu"] for nota in cenario.tabelas["nfse_notes"]] == [1, 10]
+    assert cenario.tabelas["nfse_sync_state"][0]["ultimo_nsu"] == 10
+
+
 def test_sem_cnpj_nao_chama_o_adn(cenario):
     _job(cenario)
     cenario.tabelas["companies"] = []

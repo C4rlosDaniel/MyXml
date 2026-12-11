@@ -1,4 +1,4 @@
-"""Geração local de DANFE/DANFCE a partir do XML autorizado armazenado.
+"""Geração local de DANFE/DANFCE/DANFSe a partir do XML autorizado armazenado.
 
 Nenhuma chamada à SEFAZ. Nenhum PDF é gravado no banco nem no Storage.
 O QR Code e a URL de consulta vêm de ``infNFeSupl`` do próprio XML.
@@ -16,9 +16,12 @@ from app.config import settings
 from app.services import certificate_vault  # noqa: F401 - mantém padrão de import
 from app.services.supabase_client import get_supabase_admin, maybe_data
 
-TIPOS_CO_XML = {"nfce", "nfe_recebida", "nfe_emitida"}
+TIPOS_CO_XML = {"nfce", "nfe_recebida", "nfe_emitida", "nfse"}
 LIMITE_LOTE = 50
-NS = {"nfe": "http://www.portalfiscal.inf.br/nfe"}
+NS = {
+    "nfe": "http://www.portalfiscal.inf.br/nfe",
+    "nfse": "http://www.portalfiscal.inf.br/nfse",
+}
 
 
 class DanfeIndisponivel(Exception):
@@ -59,15 +62,27 @@ def localizar_documento(company_id: str, document_type: str, document_key: str) 
         "nfce": "notes",
         "nfe_recebida": "nfe_notes",
         "nfe_emitida": "nfe_emitidas_notes",
+        "nfse": "nfse_notes",
     }
     nome = tabelas.get(document_type)
     if not nome:
         return None
-    return maybe_data(
+    consulta = (
         client.from_(nome)
         .select("*")
         .eq("company_id", company_id)
         .eq("chave", document_key)
+        .maybe_single()
+        .execute()
+    )
+    row = maybe_data(consulta)
+    if row or document_type != "nfse" or not document_key.isdigit():
+        return row
+    return maybe_data(
+        client.from_("nfse_notes")
+        .select("*")
+        .eq("company_id", company_id)
+        .eq("nsu", int(document_key))
         .maybe_single()
         .execute()
     )
@@ -102,6 +117,18 @@ def validar_autorizado(conteudo: bytes) -> dict:
         raiz = etree.fromstring(conteudo)
     except Exception as exc:  # noqa: BLE001
         raise DanfeIndisponivel("O XML armazenado está inválido.", "xml_invalido") from exc
+
+    # NFS-e nacional: não usa protNFe/cStat da NF-e.
+    nome_raiz = etree.QName(raiz).localname.lower() if isinstance(raiz.tag, str) else ""
+    if nome_raiz in {"nfsenacional", "nfse", "compnfse", "dps"} or _local(raiz, "infNFSe"):
+        chave = _local(raiz, "chaveAcesso") or _local(raiz, "chave")
+        numero = _local(raiz, "nNFSe") or _local(raiz, "nDPS")
+        if not (chave or numero or _local(raiz, "infNFSe")):
+            raise DanfeIndisponivel(
+                "O DANFSe não pode ser gerado: XML sem dados da NFS-e.",
+                "nao_autorizado",
+            )
+        return {"cstat": "100", "protocolo": ""}
 
     prot = raiz.find(".//nfe:protNFe/nfe:infProt", namespaces=NS)
     if prot is None:
@@ -196,12 +223,151 @@ def dados_cupom(conteudo: bytes) -> dict[str, Any]:
     }
 
 
+def _nome_cnpj(valor: str, nome: str) -> str:
+    doc = re.sub(r"\D", "", valor or "")
+    if len(doc) == 14:
+        doc = f"{doc[:2]}.{doc[2:5]}.{doc[5:8]}/{doc[8:12]}-{doc[12:]}"
+    elif len(doc) == 11:
+        doc = f"{doc[:3]}.{doc[3:6]}.{doc[6:9]}-{doc[9:]}"
+    return " · ".join(part for part in [nome.strip(), doc] if part)
+
+
+def dados_nfse(conteudo: bytes) -> dict[str, Any]:
+    """Extrai campos principais da NFS-e nacional para visualização."""
+    raiz = etree.fromstring(conteudo)
+
+    def local(tag: str) -> str:
+        return _local(raiz, tag)
+
+    prest_nome = local("xNome")
+    # Em alguns layouts o primeiro xNome pode ser do prestador; tenta por blocos.
+    prest = None
+    toma = None
+    interm = None
+    for no in raiz.iter():
+        if not isinstance(no.tag, str):
+            continue
+        nome = etree.QName(no).localname.lower()
+        if nome in {"prest", "emit"} and prest is None:
+            prest = no
+        elif nome in {"toma", "tomador"} and toma is None:
+            toma = no
+        elif nome in {"interm", "intermediario"} and interm is None:
+            interm = no
+
+    prest_nome = _local(prest, "xNome") or prest_nome
+    toma_nome = _local(toma, "xNome")
+    interm_nome = _local(interm, "xNome")
+    prest_doc = _local(prest, "CNPJ") or _local(prest, "CPF")
+    toma_doc = _local(toma, "CNPJ") or _local(toma, "CPF")
+    interm_doc = _local(interm, "CNPJ") or _local(interm, "CPF")
+
+    municipio = _local(raiz, "xMun") or _local(raiz, "cMun")
+    uf = _local(raiz, "UF")
+    serv_desc = _local(raiz, "xDescServ") or _local(raiz, "xServico") or _local(raiz, "discriminacao")
+    codigo_servico = _local(raiz, "cTribNac") or _local(raiz, "cServico") or _local(raiz, "codigoServico")
+    return {
+        "modelo": "NFS-e",
+        "chave": local("chaveAcesso") or local("chave"),
+        "numero": local("nNFSe") or local("nDPS"),
+        "serie": local("serie") or local("serieDPS"),
+        "emitida_em": local("dhEmi") or local("dhEmissao") or local("dCompet"),
+        "competencia": local("dCompet") or local("competencia"),
+        "situacao": local("cStat") or "",
+        "prestador": {"nome": prest_nome, "cnpj_cpf": prest_doc},
+        "tomador": {"nome": toma_nome, "cnpj_cpf": toma_doc},
+        "intermediario": {"nome": interm_nome, "cnpj_cpf": interm_doc} if (interm_nome or interm_doc) else None,
+        "servico": {
+            "descricao": serv_desc,
+            "codigo": codigo_servico,
+            "municipio": municipio,
+            "uf": uf,
+        },
+        "valores": {
+            "servicos": local("vServ") or local("vPrest"),
+            "deducoes": local("vDed"),
+            "base_calculo": local("vBC"),
+            "iss": local("vISSQN") or local("vISS"),
+            "iss_retido": local("tpRetISSQN") or local("issRetido"),
+            "liquido": local("vLiq") or local("vServ"),
+        },
+    }
+
+
+def _gerar_pdf_nfse_simples(dados: dict[str, Any]) -> bytes:
+    """Fallback quando o XML não é compatível com o gerador DANFSe."""
+    from brazilfiscalreport.xfpdf import xFPDF
+    from fpdf.enums import XPos, YPos
+
+    pdf = xFPDF()
+    pdf.set_margins(10, 10, 10)
+    pdf.add_page()
+    pdf.set_auto_page_break(auto=True, margin=10)
+
+    def txt(valor: str) -> str:
+        # Fontes core do PDF usam latin-1; normaliza para evitar erro de renderização.
+        return str(valor).encode("latin-1", "replace").decode("latin-1")
+
+    def linha(titulo: str, valor: str = "", negrito: bool = False) -> None:
+        pdf.set_font("Helvetica", "B" if negrito else "", 9)
+        texto = f"{titulo}: {valor}".strip() if valor else titulo
+        pdf.set_x(pdf.l_margin)
+        pdf.multi_cell(w=pdf.epw, h=5, text=txt(texto), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+
+    pdf.set_font("Helvetica", "B", 13)
+    pdf.cell(0, 8, txt("DANFSe - Documento Auxiliar da NFS-e"), new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="C")
+    pdf.set_font("Helvetica", "", 9)
+    pdf.cell(0, 5, txt("Visualização gerada pelo MyXML a partir do XML armazenado."), new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="C")
+    pdf.ln(2)
+
+    linha("Número", str(dados.get("numero") or "-"), True)
+    linha("Série", str(dados.get("serie") or "-"))
+    linha("Emissão", str(dados.get("emitida_em") or "-"))
+    linha("Competência", str(dados.get("competencia") or "-"))
+    linha("Chave", str(dados.get("chave") or "-"))
+    pdf.ln(1)
+
+    prest = dados.get("prestador") or {}
+    toma = dados.get("tomador") or {}
+    linha("Prestador", _nome_cnpj(str(prest.get("cnpj_cpf") or ""), str(prest.get("nome") or "")), True)
+    linha("Tomador", _nome_cnpj(str(toma.get("cnpj_cpf") or ""), str(toma.get("nome") or "")), True)
+    interm = dados.get("intermediario") or {}
+    if interm.get("nome") or interm.get("cnpj_cpf"):
+        linha("Intermediário", _nome_cnpj(str(interm.get("cnpj_cpf") or ""), str(interm.get("nome") or "")))
+    pdf.ln(1)
+
+    serv = dados.get("servico") or {}
+    linha("Serviço", str(serv.get("descricao") or "-"), True)
+    linha("Código do serviço", str(serv.get("codigo") or "-"))
+    municipio = " / ".join(p for p in [str(serv.get("municipio") or ""), str(serv.get("uf") or "")] if p)
+    linha("Município", municipio or "-")
+    pdf.ln(1)
+
+    valores = dados.get("valores") or {}
+    linha("Valor dos serviços", str(valores.get("servicos") or "-"), True)
+    linha("Deduções", str(valores.get("deducoes") or "-"))
+    linha("Base de cálculo", str(valores.get("base_calculo") or "-"))
+    linha("ISS", str(valores.get("iss") or "-"))
+    linha("ISS retido", str(valores.get("iss_retido") or "-"))
+    linha("Valor líquido", str(valores.get("liquido") or "-"), True)
+
+    saida = pdf.output()
+    return bytes(saida) if not isinstance(saida, (bytes, bytearray)) else bytes(saida)
+
+
 def gerar_pdf(conteudo: bytes, modelo: str) -> bytes:
     validar_autorizado(conteudo)
     if modelo == "65":
         from brazilfiscalreport.danfce import Danfce, DanfceConfig
 
         return bytes(Danfce(xml=conteudo, config=DanfceConfig(paper_width=80)).output())
+    if modelo == "nfse":
+        try:
+            from brazilfiscalreport.danfse import Danfse
+
+            return bytes(Danfse(xml=conteudo).output())
+        except Exception:
+            return _gerar_pdf_nfse_simples(dados_nfse(conteudo))
     from brazilfiscalreport.danfe import Danfe
 
     return bytes(Danfe(xml=conteudo).output())
