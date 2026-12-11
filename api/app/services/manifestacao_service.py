@@ -144,6 +144,22 @@ def registrar_manifestacao(
         }
         res = client.from_("document_manifest_events").insert(row).execute()
         data = (res.data or [row])[0]
+        # Bloco 3: apos ciencia, agenda reconsulta para promover resumo->completo
+        if tp_evento == CIENCIA:
+            try:
+                client.from_("nfe_pendencias").upsert({
+                    "company_id": company_id,
+                    "chave": chave,
+                    "tipo": "xml_completo_pos_ciencia",
+                    "status": "pendente",
+                    "tentativas": 0,
+                    "proximo_retry_at": _now(),
+                    "origem": "manifestacao_ciencia",
+                    "mensagem": "Aguardando reconsulta para XML completo apos ciencia",
+                    "atualizado_em": _now(),
+                }, on_conflict="company_id,chave,tipo").execute()
+            except Exception:
+                pass
         return {"ok": True, "status": "accepted", "id": data.get("id"), "cstat": result.cstat, "protocolo": result.protocolo}
     except Exception as e:
         reason = str(e)[:500]

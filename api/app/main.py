@@ -155,6 +155,26 @@ def _start_worker_thread() -> None:
                         nfe_reconciliacao_service.processar_pendencias(limit=10)
                     except Exception:
                         logger.exception("reconciliacao NF-e falhou")
+                    try:
+                        from app.services.supabase_client import get_supabase_admin
+                        from app.services import action_history_service
+                        sb = get_supabase_admin()
+                        pend = sb.from_("nfe_pendencias").select("id", count="exact").eq("status","pendente").limit(1).execute()
+                        pend_count = int(getattr(pend, 'count', 0) or 0)
+                        if pend_count >= 10:
+                            today = __import__('datetime').datetime.now(__import__('datetime').timezone.utc).date().isoformat()
+                            ex = sb.from_("action_history").select("id").eq("action_code","NFE_PENDENCIAS_ACUMULADAS").gte("created_at", today+"T00:00:00+00:00").limit(1).execute().data or []
+                            if not ex:
+                                action_history_service.record_action(sb, actor={'role':'sistema','full_name':'Sistema'}, action_code='NFE_PENDENCIAS_ACUMULADAS', action_label=f'Pendencias NF-e acumuladas: {pend_count}', module='nfe', result='alerta', origin='automatica', details={'resumo': {'pendencias': pend_count}})
+                        # bloqueio 656 ativo
+                        blk = sb.from_("nfe_download_runs").select("id,mensagem,company_id").eq("status","bloqueado").limit(1).execute().data or []
+                        if blk:
+                            today = __import__('datetime').datetime.now(__import__('datetime').timezone.utc).date().isoformat()
+                            ex2 = sb.from_("action_history").select("id").eq("action_code","NFE_BLOQUEIO_656").gte("created_at", today+"T00:00:00+00:00").limit(1).execute().data or []
+                            if not ex2:
+                                action_history_service.record_action(sb, actor={'role':'sistema','full_name':'Sistema'}, action_code='NFE_BLOQUEIO_656', action_label='NF-e bloqueada por consumo indevido (656)', module='nfe', result='alerta', origin='automatica', details={'resumo': {'company_id_masked': '***'+str((blk[0].get('company_id') or ''))[-4:]}})
+                    except Exception:
+                        logger.exception("alerta operacional NF-e falhou")
                     _loop._last_reconcile = now
             except Exception:
                 logger.exception("worker automático falhou")
