@@ -612,39 +612,61 @@ def get_automation_config(company_id: str = Query(..., min_length=1), user: dict
 @router.put('/automation')
 def update_automation_config(payload: dict, user: dict = Depends(get_current_user)) -> dict:
     _guard()
-    client = get_supabase_admin()
     company_id = str(payload.get('company_id') or '').strip()
     if not company_id:
-        raise HTTPException(status_code=422, detail='Empresa nao informada.')
+        raise HTTPException(status_code=422, detail='company_id obrigatorio')
+    client = get_supabase_admin()
     _acesso_empresa(company_id, user, client)
-
     priority_order = sync_orchestration.normalize_priority_order(payload.get('priority_order'))
-    empresas = _empresas_mesmo_certificado(company_id, user, client)
-    owner_user_id = str(user.get('id') or '')
     atualizadas = 0
-    for emp in empresas:
-        cfg = sync_orchestration.get_config(client, owner_user_id=owner_user_id, company_id=emp)
+    aplicacao = 'imediata'
+    for cid in _empresas_mesmo_certificado(company_id, user, client):
+        cfg = (
+            client.from_('document_sync_configs').select('*').eq('company_id', cid).limit(1).execute().data or [None]
+        )[0]
         if not cfg:
             continue
-        old_order = sync_orchestration.normalize_priority_order(cfg.get('priority_order'))
         old_idx = int(cfg.get('next_type_index') or 0)
-        current_type = old_order[old_idx] if 0 <= old_idx < len(old_order) else old_order[0]
-        next_type_index = priority_order.index(current_type) if current_type in priority_order else 0
-        sync_orchestration.upsert_config(
-            client,
-            owner_user_id=owner_user_id,
-            company_id=emp,
-            payload={
-                'priority_order': priority_order,
-                'next_type_index': next_type_index,
-            },
-        )
+        mid_cycle = old_idx > 0
+        update_payload = {'updated_at': datetime.now(timezone.utc).isoformat()}
+        if mid_cycle:
+            # Mantem o ciclo atual intacto; aplica a nova ordem apenas no proximo ciclo completo.
+            update_payload['pending_priority_order'] = priority_order
+            aplicacao = 'proximo_ciclo'
+        else:
+            update_payload['priority_order'] = priority_order
+            update_payload['pending_priority_order'] = None
+            update_payload['next_type_index'] = 0
+            aplicacao = 'imediata'
+        try:
+            client.from_('document_sync_configs').update(update_payload).eq('id', cfg['id']).execute()
+        except Exception:
+            if 'pending_priority_order' in update_payload:
+                # Compatibilidade: migration 0043 pode nao estar aplicada ainda.
+                fallback = {
+                    'priority_order': priority_order,
+                    'updated_at': update_payload['updated_at'],
+                }
+                if mid_cycle:
+                    old_order = sync_orchestration.normalize_priority_order(cfg.get('priority_order'))
+                    current_type = old_order[old_idx] if 0 <= old_idx < len(old_order) else old_order[0]
+                    fallback['next_type_index'] = priority_order.index(current_type) if current_type in priority_order else 0
+                    aplicacao = 'imediata'
+                else:
+                    fallback['next_type_index'] = 0
+                client.from_('document_sync_configs').update(fallback).eq('id', cfg['id']).execute()
+            else:
+                raise
         atualizadas += 1
-    return {'ok': True, 'company_id': company_id, 'priority_order': priority_order, 'updated': atualizadas}
+    return {
+        'ok': True,
+        'company_id': company_id,
+        'priority_order': priority_order,
+        'updated': atualizadas,
+        'aplicacao': aplicacao,
+    }
 
 
-
-@router.delete('/authorize')
 def revoke_automatic_search(
     request: Request,
     company_id: str = Query(..., min_length=1),

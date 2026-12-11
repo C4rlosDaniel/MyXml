@@ -62,8 +62,11 @@ export function SettingsPage() {
     if (!selectedCompanyId) return
     setSavingOrder(true)
     try {
-      await syncService.updateAutomation(selectedCompanyId, nextOrder)
+      const r: any = await syncService.updateAutomation(selectedCompanyId, nextOrder)
       await carregarAutomationStatus(selectedCompanyId)
+      if (r?.aplicacao === 'proximo_ciclo') {
+        success('Ordem salva', 'A nova ordem será aplicada no próximo ciclo completo. O ciclo atual continua sem alterações.')
+      }
     } catch (e) {
       showError('Erro ao salvar ordem', (e as { message?: string })?.message)
     } finally {
@@ -125,8 +128,12 @@ export function SettingsPage() {
     }
     setSavingOrder(true)
     try {
-      await syncService.updateAutomation(selectedCompanyId, priorityOrder)
-      success('Ordem salva', 'A ordem de prioridade foi salva.')
+      const r: any = await syncService.updateAutomation(selectedCompanyId, priorityOrder)
+      if (r?.aplicacao === 'proximo_ciclo') {
+        success('Ordem salva', 'A nova ordem será aplicada no próximo ciclo completo. O ciclo atual continua sem alterações.')
+      } else {
+        success('Ordem salva', 'A ordem de prioridade foi salva.')
+      }
       await carregarAutomationStatus(selectedCompanyId)
     } catch (e) {
       showError('Erro ao salvar ordem', (e as { message?: string })?.message)
@@ -445,8 +452,8 @@ export function SettingsPage() {
                       )
                     })}
                   </div>
-                  <div className="mt-2 flex items-center justify-between gap-2">
-                    <p className="text-xs text-txt-muted">{savingOrder ? 'Salvando ordem...' : 'Ao subir/descer, a ordem é salva automaticamente.'}</p>
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs text-txt-muted">{savingOrder ? 'Salvando ordem...' : 'Ao subir/descer, a ordem é salva automaticamente. A alteração entra no próximo ciclo completo (o ciclo atual continua).'}</p>
                     <Button size="sm" variant="secondary" onClick={salvarOrdemPrioridade} loading={savingOrder} disabled={savingOrder || !selectedCompanyId}>
                       <Save className="h-4 w-4" /> Salvar ordem
                     </Button>
@@ -516,7 +523,7 @@ export function SettingsPage() {
                       })()}</p>
                       <p><span className="text-txt-muted">Próxima execução:</span> {automationStatus.config.next_run_at ? new Date(automationStatus.config.next_run_at).toLocaleString('pt-BR') : '-'}</p>
                       <p><span className="text-txt-muted">Último ciclo concluído:</span> {automationStatus.config.last_cycle_completed_at ? new Date(automationStatus.config.last_cycle_completed_at).toLocaleString('pt-BR') : '-'}</p>
-                      <p><span className="text-txt-muted">Pr?ximo tipo (fila):</span> {(() => {
+                      <p><span className="text-txt-muted">Próximo tipo (fila):</span> {(() => {
                         const order = Array.isArray(automationStatus.config.priority_order) ? automationStatus.config.priority_order : []
                         const idx2 = Number(automationStatus.config.next_type_index || 0)
                         const id = order[idx2] || order[0]

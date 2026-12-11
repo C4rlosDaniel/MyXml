@@ -104,13 +104,29 @@ def list_enabled_configs_due(client, *, limit: int = 50) -> list[dict]:
     )
 
 
+def _safe_upsert_config(client, *, owner_user_id: str, company_id: str, payload: dict) -> dict:
+    try:
+        return upsert_config(client, owner_user_id=owner_user_id, company_id=company_id, payload=payload)
+    except Exception:
+        # Compatibilidade: coluna pending_priority_order pode nao existir ainda.
+        if "pending_priority_order" in payload:
+            p2 = {k: v for k, v in payload.items() if k != "pending_priority_order"}
+            return upsert_config(client, owner_user_id=owner_user_id, company_id=company_id, payload=p2)
+        raise
+
+
 def mark_cycle_step_success(client, config: dict) -> dict:
     order = normalize_priority_order(config.get("priority_order"))
     idx = int(config.get("next_type_index") or 0)
     next_idx = idx + 1
     now = now_utc()
     if next_idx >= len(order):
+        # Fim do ciclo: aplica ordem pendente (se houver) apenas no proximo ciclo.
+        pending = config.get("pending_priority_order")
+        pending_order = normalize_priority_order(pending) if pending else None
         payload = {
+            "priority_order": pending_order or order,
+            "pending_priority_order": None,
             "next_type_index": 0,
             "next_run_at": next_cycle_start(now),
             "cycle_started_at": None,
@@ -127,16 +143,21 @@ def mark_cycle_step_success(client, config: dict) -> dict:
             "last_error": None,
             "last_blocked_reason": None,
         }
-    return upsert_config(client, owner_user_id=str(config["owner_user_id"]), company_id=str(config["company_id"]), payload=payload)
+    return _safe_upsert_config(client, owner_user_id=str(config["owner_user_id"]), company_id=str(config["company_id"]), payload=payload)
 
 
 def mark_cycle_blocked_or_failed(client, config: dict, *, reason: str) -> dict:
     now = now_utc()
+    order = normalize_priority_order(config.get("priority_order"))
+    pending = config.get("pending_priority_order")
+    pending_order = normalize_priority_order(pending) if pending else None
     payload = {
+        "priority_order": pending_order or order,
+        "pending_priority_order": None,
         "next_type_index": 0,
         "next_run_at": next_cycle_start(now),
         "cycle_started_at": None,
         "last_error": (reason or "")[:500],
         "last_blocked_reason": (reason or "")[:500],
     }
-    return upsert_config(client, owner_user_id=str(config["owner_user_id"]), company_id=str(config["company_id"]), payload=payload)
+    return _safe_upsert_config(client, owner_user_id=str(config["owner_user_id"]), company_id=str(config["company_id"]), payload=payload)
