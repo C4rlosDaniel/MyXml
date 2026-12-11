@@ -101,6 +101,13 @@ export const syncService = {
     return apiRequest<Record<string, unknown>>(`/sync/automation?company_id=${encodeURIComponent(companyId)}`)
   },
 
+  async updateAutomation(companyId: string, priorityOrder: string[]) {
+    return apiRequest<Record<string, unknown>>('/sync/automation', {
+      method: 'PUT',
+      body: JSON.stringify({ company_id: companyId, priority_order: priorityOrder }),
+    })
+  },
+
   async authorize(
     companyId: string,
     fingerprintsSha256?: string[] | null,

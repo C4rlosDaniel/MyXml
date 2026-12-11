@@ -609,6 +609,40 @@ def get_automation_config(company_id: str = Query(..., min_length=1), user: dict
         },
     }
 
+@router.put('/automation')
+def update_automation_config(payload: dict, user: dict = Depends(get_current_user)) -> dict:
+    _guard()
+    client = get_supabase_admin()
+    company_id = str(payload.get('company_id') or '').strip()
+    if not company_id:
+        raise HTTPException(status_code=422, detail='Empresa nao informada.')
+    _acesso_empresa(company_id, user, client)
+
+    priority_order = sync_orchestration.normalize_priority_order(payload.get('priority_order'))
+    empresas = _empresas_mesmo_certificado(company_id, user, client)
+    owner_user_id = str(user.get('id') or '')
+    atualizadas = 0
+    for emp in empresas:
+        cfg = sync_orchestration.get_config(client, owner_user_id=owner_user_id, company_id=emp)
+        if not cfg:
+            continue
+        old_order = sync_orchestration.normalize_priority_order(cfg.get('priority_order'))
+        old_idx = int(cfg.get('next_type_index') or 0)
+        current_type = old_order[old_idx] if 0 <= old_idx < len(old_order) else old_order[0]
+        next_type_index = priority_order.index(current_type) if current_type in priority_order else 0
+        sync_orchestration.upsert_config(
+            client,
+            owner_user_id=owner_user_id,
+            company_id=emp,
+            payload={
+                'priority_order': priority_order,
+                'next_type_index': next_type_index,
+            },
+        )
+        atualizadas += 1
+    return {'ok': True, 'company_id': company_id, 'priority_order': priority_order, 'updated': atualizadas}
+
+
 
 @router.delete('/authorize')
 def revoke_automatic_search(
