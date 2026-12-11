@@ -4,6 +4,7 @@ import logging
 from datetime import datetime, timezone
 
 from app.services import nfe_distribuicao, nfe_runner, certificate_vault
+from app.config import settings
 from app.services.supabase_client import get_supabase_admin
 
 log = logging.getLogger("myxml.nfe_reconciliacao")
@@ -42,7 +43,7 @@ def processar_pendencias(*, limit: int = 20) -> dict:
                 raise RuntimeError("SEFAZ nao retornou XML completo")
             dados = nfe_distribuicao.interpretar_documento(xml)
             caminho = f"{company_id}/nfe/chave/{chave}.xml"
-            get_supabase_admin().storage.from_("documentos").upload(
+            client.storage.from_(settings.storage_bucket).upload(
                 caminho, xml, {"upsert": "true", "content-type": "application/xml"}
             )
             # atualiza nota existente

@@ -546,6 +546,8 @@ def executar(job_id: str) -> None:
                     except nfe_distribuicao.DistribuicaoError as exc:
                         erros += 1
                         log(f"[{item_nsu}] XML invalido: {exc}")
+                        from app.services import nfe_validation_service
+                        nfe_validation_service.registrar_quarentena(client, company_id=empresa, xml_bytes=xml, motivo=str(exc), origem="distdfe_parse", chave=chave)
                         # Nao interrompe lote por item invalido; avanca NSU.
                         ultimo_ok = item_nsu
                         _salvar_estado(client, empresa, item_nsu)
@@ -553,6 +555,21 @@ def executar(job_id: str) -> None:
                         processados += 1
                         atualizar_progresso(nsu, inicio, fim)
                         continue
+
+                    # Bloco 2: validacao estrutural/assinatura/protocolo/XSD quando disponivel
+                    from app.services import nfe_validation_service
+                    vr = nfe_validation_service.validar_xml_nfe(xml)
+                    if not vr.ok:
+                        erros += 1
+                        log(f"[{item_nsu}] XML em quarentena: {vr.motivo}")
+                        nfe_validation_service.registrar_quarentena(client, company_id=empresa, xml_bytes=xml, motivo=vr.motivo or 'invalid', origem="distdfe", chave=vr.chave or chave)
+                        ultimo_ok = item_nsu
+                        _salvar_estado(client, empresa, item_nsu)
+                        nsu = item_nsu + 1
+                        processados += 1
+                        atualizar_progresso(nsu, inicio, fim)
+                        continue
+                    chave = vr.chave or chave
 
                     papel_info = document_papeis.classificar_papeis(xml, cnpj)
                     papeis_da_empresa = list(papel_info.get("papeis") or [])
