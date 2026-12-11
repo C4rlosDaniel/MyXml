@@ -355,3 +355,80 @@ def manifestar_nfe(payload: dict, request: Request, user: dict = Depends(get_cur
     if not res.get("ok"):
         raise HTTPException(status_code=400, detail=str(res.get("reason") or "Falha ao registrar manifestacao."))
     return {"ok": True, "result": res}
+
+
+@router.post("/import-xml")
+def importar_xml_nfe(payload: dict, user: dict = Depends(get_current_user)) -> dict:
+    """Importa XML NF-e (upload manual) com validacao basica. Bloco 6 (base)."""
+    _guard_enabled()
+    company_id = str(payload.get("company_id") or "").strip()
+    if not company_id:
+        raise HTTPException(status_code=422, detail="Empresa nao informada.")
+    xml_b64 = str(payload.get("xml_base64") or "").strip()
+    xml_text = str(payload.get("xml") or "").strip()
+    if not xml_b64 and not xml_text:
+        raise HTTPException(status_code=422, detail="XML nao informado.")
+    import base64
+    try:
+        xml_bytes = base64.b64decode(xml_b64) if xml_b64 else xml_text.encode('utf-8')
+    except Exception:
+        raise HTTPException(status_code=422, detail="XML base64 invalido.")
+    if len(xml_bytes) > 2 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="XML muito grande (max 2MB).")
+
+    client = get_supabase_admin()
+    _acesso_empresa(company_id, user, client)
+    empresa = client.from_("companies").select("id,cnpj").eq("id", company_id).limit(1).execute().data
+    if not empresa:
+        raise HTTPException(status_code=404, detail="Empresa nao encontrada.")
+    cnpj_empresa = "".join(ch for ch in str(empresa[0].get("cnpj") or "") if ch.isdigit())
+
+    from app.services import nfe_distribuicao, nfe_validation_service
+    nota = nfe_distribuicao.extrair_nfe(xml_bytes)
+    chave = str(nota.chave or "").strip()
+    if len(chave) != 44:
+        raise HTTPException(status_code=422, detail="XML sem chave NF-e valida.")
+    ok, motivo = nfe_validation_service.validar_chave(chave)
+    if not ok:
+        raise HTTPException(status_code=422, detail=f"Chave invalida: {motivo}")
+    ev = nfe_validation_service.validar_xml(xml_bytes, chave_esperada=chave)
+    if not ev.valido:
+        nfe_validation_service.registrar_quarentena(client, company_id=company_id, chave=chave, motivo=ev.motivo, xml_bytes=xml_bytes, origem="upload_manual", detalhes=ev.detalhes)
+        raise HTTPException(status_code=422, detail=f"XML em quarentena: {ev.motivo}")
+
+    # detecta destino por CNPJ
+    dest = "".join(ch for ch in str(nota.cnpj_destinatario or "") if ch.isdigit())
+    emit = "".join(ch for ch in str(nota.cnpj_emitente or "") if ch.isdigit())
+    agora = datetime.now(timezone.utc).isoformat()
+    storage_path = f"{company_id}/nfe/upload/{chave}.xml"
+    try:
+        from app.config import settings
+        client.storage.from_(settings.storage_bucket).upload(storage_path, xml_bytes, {"upsert":"true","content-type":"application/xml"})
+    except Exception:
+        pass
+
+    if cnpj_empresa and emit == cnpj_empresa:
+        row = {
+            "company_id": company_id, "chave": chave, "numero": nota.numero, "serie": nota.serie,
+            "emitida_em": nota.emitida_em, "cnpj_emitente": nota.cnpj_emitente, "cnpj_destinatario": nota.cnpj_destinatario,
+            "valor": nota.valor, "uf": nota.uf, "status": "autorizado", "origem": "upload_manual",
+            "storage_path": storage_path, "xml_hash_sha256": ev.xml_hash, "atualizado_em": agora,
+        }
+        client.from_("nfe_emitidas_notes").upsert(row, on_conflict="company_id,chave").execute()
+        tabela = "nfe_emitidas_notes"
+    else:
+        row = {
+            "company_id": company_id, "chave": chave, "numero": nota.numero, "serie": nota.serie,
+            "emitida_em": nota.emitida_em, "cnpj_emitente": nota.cnpj_emitente, "cnpj_destinatario": nota.cnpj_destinatario,
+            "valor": nota.valor, "uf": nota.uf, "status": "autorizado", "fonte": "upload_manual", "origem": "upload_manual",
+            "storage_path": storage_path, "xml_hash_sha256": ev.xml_hash, "atualizado_em": agora,
+        }
+        try:
+            client.from_("nfe_notes").upsert(row, on_conflict="company_id,chave").execute()
+        except Exception:
+            client.from_("nfe_notes").upsert(row, on_conflict="chave").execute()
+        tabela = "nfe_notes"
+
+    from app.services.nfe_runner import _indexar
+    _indexar(client, company_id, "nfe_emitida" if tabela=="nfe_emitidas_notes" else "nfe_recebida", chave, emitida_em=nota.emitida_em, storage_path=storage_path, valor=nota.valor, origem="upload_manual")
+    return {"ok": True, "tabela": tabela, "chave": chave, "storage_path": storage_path}
