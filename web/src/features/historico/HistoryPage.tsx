@@ -342,12 +342,9 @@ export function HistoryPage() {
   const filters: HistoryFilters = useMemo(() => {
     const f: HistoryFilters = { period, q: q || undefined, limit, offset: 0 }
     if (period === 'custom') {
-      if (dateFrom) f.date_from = new Date(dateFrom).toISOString()
-      if (dateTo) {
-        const d = new Date(dateTo)
-        d.setHours(23, 59, 59, 999)
-        f.date_to = d.toISOString()
-      }
+      // Usa timezone local do navegador (Brasil) para respeitar o dia selecionado.
+      if (dateFrom) f.date_from = new Date(`${dateFrom}T00:00:00`).toISOString()
+      if (dateTo) f.date_to = new Date(`${dateTo}T23:59:59.999`).toISOString()
     }
     if (resultFilter) f.result = resultFilter
     if (moduleFilter) f.module = moduleFilter
@@ -447,11 +444,17 @@ export function HistoryPage() {
     return Array.from(s)
   }, [items])
 
-  const actorOptions = useMemo(() => {
-    const map = new Map<string, string>()
-    items.forEach((i) => { if (i.actor_user_id) map.set(i.actor_user_id, i.actor_name || i.actor_email || i.actor_user_id) })
-    return Array.from(map.entries()).map(([id, name]) => ({ id, name }))
-  }, [items])
+  const [actorOptions, setActorOptions] = useState<Array<{ id: string; name: string }>>([])
+  useEffect(() => {
+    let alive = true
+    historyService.listActors()
+      .then((rows) => {
+        if (!alive) return
+        setActorOptions((rows || []).map((r) => ({ id: r.id, name: r.name || r.email || r.id })))
+      })
+      .catch(() => { /* mant?m vazio; backend j? aplica regra de acesso */ })
+    return () => { alive = false }
+  }, [])
 
   return (
     <div>

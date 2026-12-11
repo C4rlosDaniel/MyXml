@@ -293,7 +293,14 @@ def status_certificado(company_id: str, user: dict = Depends(get_current_user)) 
     _guard()
     _acesso_empresa(company_id, user, get_supabase_admin())
     dados = certificate_vault.info(company_id)
-    return {"cadastrado": dados is not None, **(dados or {})}
+    if not dados:
+        return {"cadastrado": False}
+    # normaliza nomes para o frontend (banco usa valido_ate)
+    if dados.get("valido_ate") and not dados.get("validade"):
+        dados["validade"] = dados["valido_ate"]
+    if dados.get("razao_social") and not dados.get("razaoSocial"):
+        dados["razaoSocial"] = dados["razao_social"]
+    return {"cadastrado": True, **dados}
 
 
 def _acesso_empresa(company_id: str, user: dict, client) -> None:

@@ -1,7 +1,10 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from typing import Optional
+from zoneinfo import ZoneInfo
+
+BR_TZ = ZoneInfo("America/Sao_Paulo")
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response
@@ -14,19 +17,53 @@ router = APIRouter(prefix="/history", tags=["history"])
 
 
 def _parse_period(period: Optional[str], date_from: Optional[str], date_to: Optional[str]):
-    now = datetime.now(timezone.utc)
+    now_utc = datetime.now(timezone.utc)
+    now_br = now_utc.astimezone(BR_TZ)
     df = None
     dt = None
     if period == "today":
-        df = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+        inicio = now_br.replace(hour=0, minute=0, second=0, microsecond=0)
+        fim = now_br.replace(hour=23, minute=59, second=59, microsecond=999000)
+        df = inicio.astimezone(timezone.utc).isoformat()
+        dt = fim.astimezone(timezone.utc).isoformat()
     elif period == "7d":
-        df = (now - timedelta(days=7)).isoformat()
+        df = (now_utc - timedelta(days=7)).isoformat()
     elif period == "30d":
-        df = (now - timedelta(days=30)).isoformat()
+        df = (now_utc - timedelta(days=30)).isoformat()
     elif period == "custom":
-        df = date_from
-        dt = date_to
+        df = _parse_date_bound(date_from, end=False)
+        dt = _parse_date_bound(date_to, end=True)
     return df, dt
+
+
+def _parse_date_bound(value: Optional[str], *, end: bool) -> Optional[str]:
+    """Converte data (YYYY-MM-DD ou ISO) para limite UTC respeitando o dia no fuso Brasil."""
+    if not value:
+        return None
+    v = str(value).strip()
+    if not v:
+        return None
+    # Date-only (input type=date)
+    if len(v) == 10:
+        try:
+            d = datetime.strptime(v, "%Y-%m-%d").replace(tzinfo=BR_TZ)
+        except ValueError:
+            return v
+        if end:
+            d = d.replace(hour=23, minute=59, second=59, microsecond=999000)
+        else:
+            d = d.replace(hour=0, minute=0, second=0, microsecond=0)
+        return d.astimezone(timezone.utc).isoformat()
+    # ISO datetime: se vier sem timezone, assume Brasil
+    try:
+        dtv = datetime.fromisoformat(v.replace("Z", "+00:00"))
+    except ValueError:
+        return v
+    if dtv.tzinfo is None:
+        dtv = dtv.replace(tzinfo=BR_TZ)
+    # Se vier s? data+meia-noite UTC de um input date mal interpretado, n?o mexe;
+    # o frontend j? envia ISO correto. Apenas normaliza para UTC.
+    return dtv.astimezone(timezone.utc).isoformat()
 
 
 @router.get("/actions")
@@ -101,6 +138,12 @@ def export_actions(
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": "attachment; filename=historico-acoes.xlsx"},
     )
+
+
+@router.get("/actions/actors")
+def list_actors(user=Depends(get_current_user)):
+    client = get_supabase_admin()
+    return action_history_service.list_visible_actors(client, actor=user)
 
 
 @router.get("/actions/{action_id}")

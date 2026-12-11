@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import io
 import logging
@@ -336,6 +336,38 @@ def mark_all_notifications_read(client, *, actor: dict[str, Any]) -> dict[str, A
     uid = str(actor.get("id"))
     client.table("action_notifications").update({"read_at": datetime.now(timezone.utc).isoformat()}).eq("user_id", uid).is_("read_at", "null").execute()
     return {"ok": True}
+
+
+def list_visible_actors(client, *, actor: dict[str, Any]) -> list[dict[str, Any]]:
+    """Lista usuarios visiveis no historico para o filtro, respeitando o escopo do ator."""
+    vis = _visibility_filter(actor)
+    q = client.table("action_history").select("actor_user_id,actor_name,actor_email,actor_role")
+    if vis["type"] == "actor":
+        q = q.eq("actor_user_id", vis["id"])
+    elif vis["type"] == "gestor":
+        gid = vis["id"]
+        q = q.or_(f"actor_user_id.eq.{gid},gestor_responsavel_id.eq.{gid}")
+    rows = q.order("created_at", desc=True).limit(2000).execute().data or []
+    seen: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        uid = str(r.get("actor_user_id") or "")
+        if not uid or uid in seen:
+            continue
+        seen[uid] = {
+            "id": uid,
+            "name": r.get("actor_name") or r.get("actor_email") or uid,
+            "email": r.get("actor_email"),
+            "role": r.get("actor_role"),
+        }
+    me = str(actor.get("id") or "")
+    if me and me not in seen:
+        seen[me] = {
+            "id": me,
+            "name": actor.get("full_name") or actor.get("name") or actor.get("email") or me,
+            "email": actor.get("email"),
+            "role": actor.get("role"),
+        }
+    return sorted(seen.values(), key=lambda x: (str(x.get("name") or "").lower()))
 
 
 def list_actions(client, *, actor: dict[str, Any], filters: dict[str, Any], limit: int = 30, offset: int = 0) -> dict[str, Any]:

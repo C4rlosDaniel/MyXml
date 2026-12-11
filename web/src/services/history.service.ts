@@ -77,9 +77,19 @@ export interface NotificationsResponse {
   offset: number
 }
 
+export interface HistoryActorOption {
+  id: string
+  name: string
+  email?: string | null
+  role?: string | null
+}
+
 export const historyService = {
   list(filters: HistoryFilters): Promise<ActionHistoryList> {
     return apiRequest<ActionHistoryList>(`/history/actions${qs(filters)}`)
+  },
+  listActors(): Promise<HistoryActorOption[]> {
+    return apiRequest<HistoryActorOption[]>(`/history/actions/actors`)
   },
   get(id: string): Promise<ActionHistoryItem> {
     return apiRequest<ActionHistoryItem>(`/history/actions/${encodeURIComponent(id)}`)
