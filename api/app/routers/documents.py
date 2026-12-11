@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import time
 
 from datetime import datetime, timezone
 from typing import Any
@@ -2151,6 +2152,10 @@ def _gerar_xlsx_export(*, client, company_id: str, ctx: dict, colunas: list[dict
     return tmp, total
 
 
+_DASHBOARD_CACHE: dict[tuple, tuple[float, dict]] = {}
+_DASHBOARD_CACHE_TTL = 60.0
+
+
 @router.get("/dashboard-summary")
 def dashboard_summary(
     company_id: str = Query(..., min_length=1),
@@ -2162,6 +2167,12 @@ def dashboard_summary(
     client = get_supabase_admin()
     _acesso_empresa(company_id, user, client)
     tipos = [_normalizar_tipo(t) for t in _lista_param(type)] or ["nfce", "nfe_recebida", "nfe_emitida", "nfse"]
+
+    cache_key = (company_id, tuple(sorted(tipos)))
+    agora = time.monotonic()
+    cached = _DASHBOARD_CACHE.get(cache_key)
+    if cached and (agora - cached[0]) < _DASHBOARD_CACHE_TTL:
+        return cached[1]
 
     def _norm_status(s: str) -> str:
         v = (s or "").lower()
@@ -2178,47 +2189,69 @@ def dashboard_summary(
     recent: list[dict] = []
 
     if settings.document_index_enabled:
+        # 1) Recentes: uma consulta leve (só 10 linhas).
+        recentes_res = (
+            client.from_("document_index")
+            .select("document_type,document_key,numero,serie,emitida_em,valor,situacao,emitente_nome,destinatario_nome,emitente_cnpj,destinatario_cnpj,created_at")
+            .eq("company_id", company_id)
+            .in_("document_type", tipos)
+            .order("emitida_em", desc=True)
+            .limit(10)
+            .execute()
+        )
+        for r in (recentes_res.data or []):
+            dt = str(r.get("document_type") or "")
+            recent.append({
+                "id": f"{dt}:{r.get('document_key')}",
+                "companyId": company_id,
+                "documentType": dt,
+                "tipoLabel": {"nfe_recebida":"NF-e recebida","nfe_emitida":"NF-e emitida","nfce":"NFC-e","nfse":"NFS-e"}.get(dt, dt),
+                "chave": r.get("document_key"),
+                "numero": r.get("numero"),
+                "serie": r.get("serie"),
+                "emitidaEm": r.get("emitida_em"),
+                "valor": r.get("valor"),
+                "situacao": r.get("situacao") or "",
+                "emitenteCnpj": r.get("emitente_cnpj"),
+                "destinatarioCnpj": r.get("destinatario_cnpj"),
+                "emitenteNome": r.get("emitente_nome") or "",
+                "destinatarioNome": r.get("destinatario_nome") or "",
+            })
+
+        # 2) Contagem por tipo: 1 consulta pequena por tipo (sem payload de linhas).
+        for dt in tipos:
+            cres = (
+                client.from_("document_index")
+                .select("document_key", count="exact")
+                .eq("company_id", company_id)
+                .eq("document_type", dt)
+                .limit(1)
+                .execute()
+            )
+            n = int(cres.count or 0)
+            by_type[dt] = n
+            total += n
+
+        # 3) Totais (valor/status): varredura leve só com colunas necessárias.
         offset = 0
         page = 1000
         while True:
             q = (
                 client.from_("document_index")
-                .select("document_type,document_key,numero,serie,emitida_em,valor,situacao,emitente_nome,destinatario_nome,emitente_cnpj,destinatario_cnpj,created_at", count="exact")
+                .select("document_type,situacao,valor")
                 .eq("company_id", company_id)
                 .in_("document_type", tipos)
-                .order("emitida_em", desc=True)
                 .range(offset, offset + page - 1)
             )
             res = q.execute()
             rows = res.data or []
-            if offset == 0:
-                total = int(res.count or 0)
             for r in rows:
-                dt = str(r.get("document_type") or "")
-                by_type[dt] = by_type.get(dt, 0) + 1
                 try:
                     valor_total += float(r.get("valor") or 0)
                 except Exception:
                     pass
                 st = _norm_status(str(r.get("situacao") or ""))
                 by_status[st] = by_status.get(st, 0) + 1
-                if len(recent) < 10:
-                    recent.append({
-                        "id": f"{dt}:{r.get('document_key')}",
-                        "companyId": company_id,
-                        "documentType": dt,
-                        "tipoLabel": {"nfe_recebida":"NF-e recebida","nfe_emitida":"NF-e emitida","nfce":"NFC-e","nfse":"NFS-e"}.get(dt, dt),
-                        "chave": r.get("document_key"),
-                        "numero": r.get("numero"),
-                        "serie": r.get("serie"),
-                        "emitidaEm": r.get("emitida_em"),
-                        "valor": r.get("valor"),
-                        "situacao": r.get("situacao") or "",
-                        "emitenteCnpj": r.get("emitente_cnpj"),
-                        "destinatarioCnpj": r.get("destinatario_cnpj"),
-                        "emitenteNome": r.get("emitente_nome") or "",
-                        "destinatarioNome": r.get("destinatario_nome") or "",
-                    })
             if len(rows) < page:
                 break
             offset += page
@@ -2248,7 +2281,7 @@ def dashboard_summary(
         recent.sort(key=lambda it: (it.get('emitidaEm') or ''), reverse=True)
         recent = recent[:10]
 
-    return {
+    resultado = {
         "companyId": company_id,
         "source": "local",
         "total": total,
@@ -2257,6 +2290,8 @@ def dashboard_summary(
         "byStatus": by_status,
         "recent": recent,
     }
+    _DASHBOARD_CACHE[cache_key] = (agora, resultado)
+    return resultado
 
 
 @router.post("/export")

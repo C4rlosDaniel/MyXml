@@ -8,7 +8,14 @@ import { AuthProvider } from './features/auth/AuthProvider'
 import './styles/index.css'
 
 const queryClient = new QueryClient({
-  defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } },
+  defaultOptions: {
+    queries: {
+      retry: 1,
+      refetchOnWindowFocus: false,
+      staleTime: 60_000, // dados locais: evita refetch ao trocar de aba/tela
+      gcTime: 5 * 60_000,
+    },
+  },
 })
 
 ReactDOM.createRoot(document.getElementById('root')!).render(

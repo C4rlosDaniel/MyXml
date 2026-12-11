@@ -1,6 +1,7 @@
 """Gestão de perfis: ADM cria Gestor/Contador; Gestor cria apenas Contador."""
 
 from __future__ import annotations
+import time
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
@@ -29,10 +30,25 @@ def _guard() -> None:
         raise HTTPException(status_code=501, detail="Configure o Supabase para gerenciar perfis.")
 
 
+_PROFILES_CACHE: dict[str, tuple[float, dict]] = {}
+_PROFILES_CACHE_TTL = 60.0
+
+
+def _invalidate_profiles_cache() -> None:
+    _PROFILES_CACHE.clear()
+
+
 @router.get("", response_model=ProfileListOut)
 def listar_perfis(actor: dict = Depends(gestor_or_admin)) -> dict:
     _guard()
-    return profile_service.list_profiles(actor, get_supabase_admin())
+    key = str(actor.get("id") or "")
+    agora = time.monotonic()
+    cached = _PROFILES_CACHE.get(key)
+    if cached and (agora - cached[0]) < _PROFILES_CACHE_TTL:
+        return cached[1]
+    data = profile_service.list_profiles(actor, get_supabase_admin())
+    _PROFILES_CACHE[key] = (agora, data)
+    return data
 
 
 @router.get("/certificates/available", response_model=list[CertificateOut])
@@ -73,6 +89,7 @@ def atualizar_perfil(
 @router.delete("/{user_id}", response_model=MessageOut)
 def excluir_perfil(user_id: str, actor: dict = Depends(gestor_or_admin)) -> dict:
     _guard()
+    _invalidate_profiles_cache()
     profile_service.delete_profile(actor, user_id, client=get_supabase_admin())
     return {"message": "Perfil removido do sistema."}
 
@@ -84,6 +101,7 @@ def redefinir_senha(
     actor: dict = Depends(gestor_or_admin),
 ) -> dict:
     _guard()
+    _invalidate_profiles_cache()
     profile_service.reset_password(
         actor, user_id, payload.password, client=get_supabase_admin()
     )
@@ -125,6 +143,7 @@ def revogar_maquina(
     actor: dict = Depends(gestor_or_admin),
 ) -> dict:
     _guard()
+    _invalidate_profiles_cache()
     profile_service.revoke_machine(
         actor, user_id, machine_id, client=get_supabase_admin()
     )

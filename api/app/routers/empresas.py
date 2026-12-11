@@ -1,6 +1,7 @@
 """Empresas/certificados — CRUD via Supabase."""
 
 from __future__ import annotations
+import time
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from postgrest.exceptions import APIError
@@ -55,9 +56,29 @@ def _api_error_code(exc: APIError) -> str | None:
     return None
 
 
+_EMPRESAS_CACHE: dict[str, tuple[float, list[dict]]] = {}
+_EMPRESAS_CACHE_TTL = 60.0
+
+
+def _empresas_cache_key(user: dict) -> str:
+    ids = user.get("allowedCompanyIds")
+    if isinstance(ids, list):
+        return f"{user.get('id')}:{','.join(sorted(str(i) for i in ids))}"
+    return f"{user.get('id')}:all"
+
+
+def _invalidate_empresas_cache() -> None:
+    _EMPRESAS_CACHE.clear()
+
+
 @router.get("")
 def listar_empresas(user: dict = Depends(get_current_user)) -> list[dict]:
     _guard()
+    key = _empresas_cache_key(user)
+    agora = time.monotonic()
+    cached = _EMPRESAS_CACHE.get(key)
+    if cached and (agora - cached[0]) < _EMPRESAS_CACHE_TTL:
+        return cached[1]
     client = get_supabase_admin()
     query = client.from_("companies").select("*").order("razao_social")
     ids = allowed_company_ids(user, client)
@@ -65,7 +86,9 @@ def listar_empresas(user: dict = Depends(get_current_user)) -> list[dict]:
         if not ids:
             return []
         query = query.in_("id", ids)
-    return query.execute().data or []
+    data = query.execute().data or []
+    _EMPRESAS_CACHE[key] = (agora, data)
+    return data
 
 
 @router.post("")
@@ -315,6 +338,7 @@ def atualizar_empresa(
 @router.delete("/{company_id}")
 def excluir_empresa(company_id: str, user: dict = Depends(get_current_user), request: Request = None) -> dict:
     _guard()
+    _invalidate_empresas_cache()
     _exige_gestao_certificados(user)
     client = get_supabase_admin()
     _acesso_empresa(company_id, user, client)
