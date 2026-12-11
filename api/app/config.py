@@ -1,4 +1,4 @@
-"""Configuração via variáveis de ambiente (api/.env)."""
+﻿"""ConfiguraÃ§Ã£o via variÃ¡veis de ambiente (api/.env)."""
 
 from __future__ import annotations
 
@@ -17,18 +17,18 @@ class Settings(BaseSettings):
     cert_encryption_key_file: str = ""
     mock_mode: bool = True
     alert_webhook_url: str = ""
-    # Módulo NFS-e (ADN) — ligado por padrão; requer certificado credenciado no ADN/gov.br.
+    # MÃ³dulo NFS-e (ADN) â€” ligado por padrÃ£o; requer certificado credenciado no ADN/gov.br.
     nfse_enabled: bool = True
     nfse_adn_env: str = "homologacao"  # homologacao | producao
-    # Módulo SPED Fiscal (EFD ICMS/IPI) — geração manual no PVA. Habilitado.
-    sped_enabled: bool = True
-    # Captura automática via SEFAZ permanece desligada até autorização explícita.
+    # MÃ³dulo SPED Fiscal (EFD ICMS/IPI) â€” geraÃ§Ã£o manual no PVA. Habilitado.
+    sped_enabled: bool = False
+    # Captura automÃ¡tica via SEFAZ permanece desligada atÃ© autorizaÃ§Ã£o explÃ­cita.
     sped_capture_enabled: bool = False
-    # Módulo NF-e recebida (Ambiente Nacional) — somente consulta/download. Ligado por padrao.
+    # MÃ³dulo NF-e recebida (Ambiente Nacional) â€” somente consulta/download. Ligado por padrao.
     nfe_enabled: bool = True
     nfe_env: str = "producao"  # homologacao | producao
     nfe_cuf_autor: str = "35"  # UF do autor (35 = SP)
-    # Consulta de NF-e emitida (autorizador da UF) — por chave de acesso.
+    # Consulta de NF-e emitida (autorizador da UF) â€” por chave de acesso.
     nfe_consulta_url_homologacao: str = (
         "https://homologacao.nfe.fazenda.sp.gov.br/ws/nfeconsultaprotocolo4.asmx"
     )
@@ -47,13 +47,13 @@ class Settings(BaseSettings):
     # Exportacao de documentos (relatorio). Limite conservador para Render free.
     export_max_rows: int = 1000
 
-    # Licenças com vínculo à máquina (perfis novos: gestor/contador).
+    # LicenÃ§as com vÃ­nculo Ã  mÃ¡quina (perfis novos: gestor/contador).
     license_code_pepper: str = ""
     device_cookie_name: str = "myxml_device"
-    # Em produção o cookie só pode ser enviado por HTTPS. Em dev local use false.
+    # Em produÃ§Ã£o o cookie sÃ³ pode ser enviado por HTTPS. Em dev local use false.
     device_cookie_secure: bool = True
     device_cookie_max_age: int = 60 * 60 * 24 * 365
-    # WebAuthn/Passkey: rp_id é o domínio do FRONT (sem protocolo/porta).
+    # WebAuthn/Passkey: rp_id Ã© o domÃ­nio do FRONT (sem protocolo/porta).
     webauthn_rp_id: str = "localhost"
     webauthn_rp_name: str = "MyXml"
     webauthn_origin: str = "http://localhost:5173"
