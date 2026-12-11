@@ -18,8 +18,9 @@ LOTE = int(os.getenv("RETENCAO_LOTE", "200"))
 RETENCAO_HISTORICO_DIAS = int(os.getenv("RETENCAO_HISTORICO_DIAS", "365"))
 
 # (tabela, coluna_data)
+# Regra de produto: contar a partir do primeiro abaixamento/registro no sistema.
 FONTES: list[tuple[str, str]] = [
-    ("notes", "emitida_em"),
+    ("notes", "created_at"),
     ("nfe_notes", "created_at"),
     ("nfe_emitidas_notes", "created_at"),
     ("nfse_notes", "created_at"),

@@ -360,6 +360,12 @@ def _executar_nfse(job: dict, client) -> dict:
 def _executar_job(job: dict, client=None) -> dict:
     client = client or get_supabase_admin()
     tipo = str(job.get("document_type") or "")
+    # Segurança extra: jobs automáticos só rodam para empresa/config ativa.
+    if str(job.get("reason") or "").startswith("auto_cycle"):
+        owner_user_id = str(job.get("requested_by") or job.get("owner_user_id") or "")
+        company_id = str(job.get("company_id") or "")
+        if not _tem_orquestracao_ativa(client, owner_user_id, company_id):
+            return {"status": "cancelled", "error_message": "Busca automática desativada para esta empresa."}
     if tipo == "nfe_recebida":
         return _executar_nfe_recebida(job, client)
     if tipo == "nfce":
@@ -596,6 +602,28 @@ def _avancar_orquestracao_apos_job(client, job: dict, desfecho: dict) -> None:
         logger.exception("falha ao avancar orquestracao %s", company_id)
 
 
+_ULTIMA_RETENCAO_EM: datetime | None = None
+
+
+def _rodar_rotinas_diarias(client) -> None:
+    """Rotinas best-effort (retenção/avisos) no máximo 1x por dia."""
+    global _ULTIMA_RETENCAO_EM
+    agora = datetime.now(timezone.utc)
+    if _ULTIMA_RETENCAO_EM and (agora - _ULTIMA_RETENCAO_EM).total_seconds() < 24 * 3600:
+        return
+    _ULTIMA_RETENCAO_EM = agora
+    try:
+        from app.services import retention_service
+        retention_service.executar_limpeza(apply=True)
+    except Exception:
+        logger.exception("falha na rotina de retencao de XML")
+    try:
+        from app.services import retention_service
+        retention_service.avisos_expurgo()
+    except Exception:
+        logger.exception("falha na rotina de avisos de retencao")
+
+
 def executar_lote(max_jobs: int = MAX_JOBS_POR_CICLO, client=None, *, incluir_agendamentos: bool = False) -> int:
     """Executa ate ``max_jobs`` jobs; retorna quantos foram processados."""
     client = client or get_supabase_admin()
@@ -611,6 +639,10 @@ def executar_lote(max_jobs: int = MAX_JOBS_POR_CICLO, client=None, *, incluir_ag
             _enqueue_due_schedules(client)
         except Exception:
             logger.exception("falha ao avaliar agendamentos de 12h")
+        try:
+            _rodar_rotinas_diarias(client)
+        except Exception:
+            logger.exception("falha nas rotinas diarias do worker")
 
     processados = 0
     for _ in range(max_jobs):
@@ -634,7 +666,7 @@ def executar_lote(max_jobs: int = MAX_JOBS_POR_CICLO, client=None, *, incluir_ag
         try:
             from app.services import action_history_service
             status = str(desfecho.get("status") or "")
-            tipo = str(job.get("job_type") or "")
+            tipo = str(job.get("document_type") or job.get("job_type") or "")
             company_id = job.get("company_id")
             company_name = None
             if company_id:
