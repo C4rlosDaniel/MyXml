@@ -47,28 +47,73 @@ def _dv_mod11(numero: str) -> str:
     return "0" if dv in (0, 1) else str(dv)
 
 
-def chave_coerente(chave: str, ide: etree._Element | None) -> bool:
+def _localname(tag: str) -> str:
+    return tag.split("}", 1)[-1].lower() if isinstance(tag, str) else ""
+
+
+def _texto_local(node: etree._Element | None, nome: str) -> str | None:
+    if node is None:
+        return None
+    for el in node.iter():
+        if _localname(getattr(el, "tag", "")) == nome.lower() and el.text and el.text.strip():
+            return el.text.strip()
+    return None
+
+
+def chave_coerente(chave: str, ide: etree._Element | None, inf_nfe: etree._Element | None = None) -> bool:
+    """Valida DV e, quando houver dados suficientes, coerencia com ide/emit."""
     if not CHAVE_RE.match(chave or ""):
         return False
     if _dv_mod11(chave[:43]) != chave[43]:
         return False
     if ide is None:
         return True
-    campos = [
-        (_t(ide, "nfe:cUF") or "").zfill(2),
-        (_t(ide, "nfe:dhEmi") or "").replace("-", "")[2:6],  # AAMM
-        re.sub(r"\D", "", _t(ide, "nfe:emit/nfe:CNPJ") or _t(ide, "nfe:CNPJ") or "").zfill(14),
-        (_t(ide, "nfe:mod") or "").zfill(2),
-        (_t(ide, "nfe:serie") or "").zfill(3),
-        (_t(ide, "nfe:nNF") or "").zfill(9),
-        (_t(ide, "nfe:tpEmis") or "1"),
-        (_t(ide, "nfe:cNF") or "").zfill(8),
-    ]
-    # dhEmi pode não estar no formato esperado
-    if len(campos[1]) != 4 or not campos[1].isdigit():
+
+    emit = None
+    parent = ide.getparent()
+    if parent is not None:
+        for child in parent:
+            if _localname(getattr(child, "tag", "")) == "emit":
+                emit = child
+                break
+    if emit is None and inf_nfe is not None:
+        for child in inf_nfe:
+            if _localname(getattr(child, "tag", "")) == "emit":
+                emit = child
+                break
+
+    cuf = _texto_local(ide, "cUF") or ""
+    dhemi = _texto_local(ide, "dhEmi") or ""
+    aamm = re.sub(r"\D", "", dhemi)
+    # dhEmi pode ser AAAA-MM... ou AA-MM...
+    if len(aamm) >= 6:
+        aamm = aamm[2:6]
+    else:
+        aamm = ""
+    cnpj = re.sub(r"\D", "", _texto_local(emit, "CNPJ") or "")
+    mod = _texto_local(ide, "mod") or ""
+    serie = _texto_local(ide, "serie") or ""
+    nnf = _texto_local(ide, "nNF") or ""
+    tpemis = _texto_local(ide, "tpEmis") or "1"
+    cnf = _texto_local(ide, "cNF") or ""
+
+    # So compara composicao quando todos os campos essenciais existem.
+    if not (len(cuf) in (1, 2) and len(aamm) == 4 and len(cnpj) == 14 and mod and serie and nnf and cnf):
         return True
-    base = "".join(campos)
-    return len(base) == 43 and base == chave[:43] and _dv_mod11(base) == chave[43]
+
+    base = (
+        cuf.zfill(2)
+        + aamm
+        + cnpj.zfill(14)
+        + mod.zfill(2)
+        + serie.zfill(3)
+        + nnf.zfill(9)
+        + str(tpemis).strip()[:1]
+        + cnf.zfill(8)
+    )
+    if len(base) != 43 or not base.isdigit():
+        return True
+    return base == chave[:43]
 
 
 def _extrair_contexto(xml_bytes: bytes) -> dict[str, Any]:
@@ -84,7 +129,7 @@ def _extrair_contexto(xml_bytes: bytes) -> dict[str, Any]:
         chave = _t(prot, 'nfe:chNFe')
     cstat = _t(prot, 'nfe:cStat')
     nprot = _t(prot, 'nfe:nProt')
-    return {"root": root, "ide": ide, "prot": prot, "chave": chave, "cstat": cstat, "nprot": nprot}
+    return {"root": root, "ide": ide, "inf_nfe": inf_nfe, "prot": prot, "chave": chave, "cstat": cstat, "nprot": nprot}
 
 
 def validar_xml_nfe(xml_bytes: bytes, *, esperado_cnpj: str | None = None) -> ValidationResult:
@@ -101,13 +146,13 @@ def validar_xml_nfe(xml_bytes: bytes, *, esperado_cnpj: str | None = None) -> Va
 
     if chave and not CHAVE_RE.match(chave):
         return ValidationResult(False, "Chave NF-e inválida.", chave=chave, cstat=cstat, nprot=nprot)
-    if chave and not chave_coerente(chave, ide):
+    if chave and not chave_coerente(chave, ide, ctx.get('inf_nfe')):
         return ValidationResult(False, "Chave NF-e incoerente com o XML.", chave=chave, cstat=cstat, nprot=nprot)
 
     # procNFe autorizado deve ter protocolo e cStat de autorização
     root = ctx["root"]
     if root.tag.endswith('nfeProc') or root.find('.//nfe:protNFe', namespaces=NS) is not None:
-        if not prot:
+        if prot is None:
             return ValidationResult(False, "procNFe sem protocolo (infProt).", chave=chave, cstat=cstat, nprot=nprot)
         if cstat not in {None, '100', '150', '110', '301', '302'}:
             # outros cStat podem existir; não bloquear cegamente, mas registrar se claramente inválido

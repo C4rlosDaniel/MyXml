@@ -3,8 +3,8 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 
-from app.services import nfe_distribuicao, nfe_runner, certificate_vault
 from app.config import settings
+from app.services import cnpj as cnpj_service, nfe_distribuicao
 from app.services.supabase_client import get_supabase_admin
 
 log = logging.getLogger("myxml.nfe_reconciliacao")
@@ -15,7 +15,7 @@ def _agora() -> str:
 
 
 def processar_pendencias(*, limit: int = 20) -> dict:
-    """Tenta resolver pendências de NF-e recebida sem XML completo (best-effort)."""
+    """Tenta resolver pendencias de NF-e recebida sem XML completo (best-effort)."""
     client = get_supabase_admin()
     rows = (
         client.from_("nfe_pendencias")
@@ -36,8 +36,20 @@ def processar_pendencias(*, limit: int = 20) -> dict:
         if not company_id or len(chave) != 44:
             continue
         try:
-            pfx_bytes, senha = certificate_vault.load(company_id)
-            cliente = nfe_distribuicao.DistribuicaoClient(pfx_bytes, senha)
+            empresa = (
+                client.from_("companies")
+                .select("cnpj")
+                .eq("id", company_id)
+                .maybe_single()
+                .execute()
+                .data
+                or {}
+            )
+            cnpj = cnpj_service.normalizar(empresa.get("cnpj"))
+            if not cnpj_service.valido(cnpj):
+                raise RuntimeError("CNPJ da empresa invalido para consulta por chave")
+
+            cliente = nfe_distribuicao.DistribuicaoClient(company_id, cnpj)
             xml = cliente.consultar_chave(chave)
             if not xml:
                 raise RuntimeError("SEFAZ nao retornou XML completo")
@@ -46,7 +58,6 @@ def processar_pendencias(*, limit: int = 20) -> dict:
             client.storage.from_(settings.storage_bucket).upload(
                 caminho, xml, {"upsert": "true", "content-type": "application/xml"}
             )
-            # atualiza nota existente
             nota = (
                 client.from_("nfe_notes")
                 .select("id")
@@ -61,11 +72,28 @@ def processar_pendencias(*, limit: int = 20) -> dict:
                 "storage_path": caminho,
                 "documento_nivel": "completo",
                 "situacao": dados.situacao,
+                "valor": dados.valor,
+                "numero": dados.numero,
+                "serie": dados.serie,
+                "emitida_em": dados.emitida_em,
+                "emitente_cnpj": dados.emitente_cnpj,
+                "destinatario_cnpj": dados.destinatario_cnpj,
                 "updated_at": _agora(),
             }
             if nota:
                 client.from_("nfe_notes").update(payload).eq("id", nota[0]["id"]).execute()
-            client.from_("nfe_pendencias").update({"resolvido_at": _agora(), "updated_at": _agora(), "ultimo_erro": None}).eq("id", row["id"]).execute()
+            else:
+                payload.update({
+                    "company_id": company_id,
+                    "chave": chave,
+                    "nsu": 0,
+                    "origem": "reconciliacao_chave",
+                    "created_at": _agora(),
+                })
+                client.from_("nfe_notes").insert(payload).execute()
+            client.from_("nfe_pendencias").update(
+                {"resolvido_at": _agora(), "updated_at": _agora(), "ultimo_erro": None}
+            ).eq("id", row["id"]).execute()
             resolvidas += 1
         except Exception as e:
             erros += 1

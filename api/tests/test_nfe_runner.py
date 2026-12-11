@@ -14,7 +14,7 @@ from app.config import settings
 from app.services import nfe_distribuicao as dist
 from app.services import nfe_runner
 
-CHAVE = "35261130720420000294550010000000011000000019"
+CHAVE = "35261112345678000190550010000000421000000019"
 
 RESUMO = f"""<resNFe xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.01">
 <chNFe>{CHAVE}</chNFe><dhEmi>2026-11-18T14:32:00-03:00</dhEmi><vNF>258.90</vNF>
@@ -23,12 +23,12 @@ RESUMO = f"""<resNFe xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.01">
 
 NFE_COMPLETA = f"""<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">
 <NFe><infNFe Id="NFe{CHAVE}" versao="4.00">
-<ide><cUF>35</cUF><nNF>42</nNF><serie>1</serie><dhEmi>2026-11-18T14:32:00-03:00</dhEmi></ide>
-<total><ICMSTot><vNF>258.90</vNF></ICMSTot></total>
+<ide><cUF>35</cUF><cNF>00000001</cNF><natOp>VENDA</natOp><mod>55</mod><serie>1</serie><nNF>42</nNF><dhEmi>2026-11-18T14:32:00-03:00</dhEmi><tpEmis>1</tpEmis></ide>
 <emit><CNPJ>12345678000190</CNPJ></emit>
 <dest><CNPJ>30720420000294</CNPJ></dest>
+<total><ICMSTot><vNF>258.90</vNF></ICMSTot></total>
 </infNFe></NFe>
-<protNFe><infProt><chNFe>{CHAVE}</chNFe><cStat>100</cStat></infProt></protNFe>
+<protNFe versao="4.00"><infProt><chNFe>{CHAVE}</chNFe><cStat>100</cStat><nProt>135260000000001</nProt></infProt></protNFe>
 </nfeProc>""".encode("utf-8")
 
 EVENTO = f"""<procEventoNFe xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.00">

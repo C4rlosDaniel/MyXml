@@ -149,15 +149,16 @@ def registrar_manifestacao(
             try:
                 client.from_("nfe_pendencias").upsert({
                     "company_id": company_id,
+                    "document_type": "nfe_recebida",
                     "chave": chave,
-                    "tipo": "xml_completo_pos_ciencia",
-                    "status": "pendente",
-                    "tentativas": 0,
-                    "proximo_retry_at": _now(),
                     "origem": "manifestacao_ciencia",
-                    "mensagem": "Aguardando reconsulta para XML completo apos ciencia",
-                    "atualizado_em": _now(),
-                }, on_conflict="company_id,chave,tipo").execute()
+                    "motivo": "Aguardando reconsulta para XML completo apos ciencia",
+                    "tentativas": 0,
+                    "next_retry_at": _now(),
+                    "resolvido_at": None,
+                    "ultimo_erro": None,
+                    "updated_at": _now(),
+                }, on_conflict="company_id,document_type,chave").execute()
             except Exception:
                 pass
         return {"ok": True, "status": "accepted", "id": data.get("id"), "cstat": result.cstat, "protocolo": result.protocolo}

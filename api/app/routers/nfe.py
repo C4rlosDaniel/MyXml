@@ -325,7 +325,7 @@ def cancelar_busca(job_id: str, user: dict = Depends(get_current_user)) -> dict:
 @router.post("/manifestacao")
 def manifestar_nfe(payload: dict, request: Request, user: dict = Depends(get_current_user)) -> dict:
     """Manifestacao do destinatario (acao manual explicita do usuario)."""
-    _guard_enabled()
+    _guard_download()
     company_id = str(payload.get("company_id") or "").strip()
     if not company_id:
         raise HTTPException(status_code=422, detail="Empresa nao informada.")
@@ -334,7 +334,7 @@ def manifestar_nfe(payload: dict, request: Request, user: dict = Depends(get_cur
     justificativa = str(payload.get("justificativa") or "").strip() or None
 
     client = get_supabase_admin()
-    _acesso_empresa(company_id, user, client)
+    _acesso(company_id, user, client)
 
     # 210210 pode ser automatico por config/consentimento; demais apenas acao manual explicita.
     if tp_evento not in {"210200", "210210", "210220", "210240"}:
@@ -360,7 +360,7 @@ def manifestar_nfe(payload: dict, request: Request, user: dict = Depends(get_cur
 @router.post("/import-xml")
 def importar_xml_nfe(payload: dict, user: dict = Depends(get_current_user)) -> dict:
     """Importa XML NF-e (upload manual) com validacao basica. Bloco 6 (base)."""
-    _guard_enabled()
+    _guard_download()
     company_id = str(payload.get("company_id") or "").strip()
     if not company_id:
         raise HTTPException(status_code=422, detail="Empresa nao informada.")
@@ -377,7 +377,7 @@ def importar_xml_nfe(payload: dict, user: dict = Depends(get_current_user)) -> d
         raise HTTPException(status_code=413, detail="XML muito grande (max 2MB).")
 
     client = get_supabase_admin()
-    _acesso_empresa(company_id, user, client)
+    _acesso(company_id, user, client)
     empresa = client.from_("companies").select("id,cnpj").eq("id", company_id).limit(1).execute().data
     if not empresa:
         raise HTTPException(status_code=404, detail="Empresa nao encontrada.")
@@ -385,52 +385,84 @@ def importar_xml_nfe(payload: dict, user: dict = Depends(get_current_user)) -> d
 
     from app.services import nfe_distribuicao, nfe_validation_service
     import hashlib
-    nota = nfe_distribuicao.extrair_nfe(xml_bytes)
-    chave = str(nota.chave or "").strip()
-    if len(chave) != 44:
-        raise HTTPException(status_code=422, detail="XML sem chave NF-e valida.")
+
     ev = nfe_validation_service.validar_xml_nfe(xml_bytes, esperado_cnpj=cnpj_empresa or None)
     if not ev.ok:
-        nfe_validation_service.registrar_quarentena(client, company_id=company_id, chave=chave or ev.chave, motivo=ev.motivo or "invalido", xml_bytes=xml_bytes, origem="upload_manual")
+        nfe_validation_service.registrar_quarentena(client, company_id=company_id, chave=ev.chave, motivo=ev.motivo or "invalido", xml_bytes=xml_bytes, origem="upload_manual")
         raise HTTPException(status_code=422, detail=f"XML em quarentena: {ev.motivo}")
-    if ev.chave and ev.chave != chave:
-        nfe_validation_service.registrar_quarentena(client, company_id=company_id, chave=chave, motivo="Chave divergente do XML", xml_bytes=xml_bytes, origem="upload_manual")
-        raise HTTPException(status_code=422, detail="Chave divergente do XML.")
 
-    # detecta destino por CNPJ
-    dest = "".join(ch for ch in str(nota.cnpj_destinatario or "") if ch.isdigit())
-    emit = "".join(ch for ch in str(nota.cnpj_emitente or "") if ch.isdigit())
+    try:
+        nota = nfe_distribuicao.interpretar_documento(xml_bytes)
+    except Exception as exc:
+        nfe_validation_service.registrar_quarentena(client, company_id=company_id, chave=ev.chave, motivo=f"parse: {exc}", xml_bytes=xml_bytes, origem="upload_manual")
+        raise HTTPException(status_code=422, detail="XML NF-e invalido para importacao.")
+
+    chave = str(ev.chave or nota.chave or "").strip()
+    if len(chave) != 44:
+        raise HTTPException(status_code=422, detail="XML sem chave NF-e valida.")
+
+    dest = "".join(ch for ch in str(nota.destinatario_cnpj or "") if ch.isdigit())
+    emit = "".join(ch for ch in str(nota.emitente_cnpj or "") if ch.isdigit())
     agora = datetime.now(timezone.utc).isoformat()
     storage_path = f"{company_id}/nfe/upload/{chave}.xml"
     xml_hash = hashlib.sha256(xml_bytes).hexdigest()
     try:
-        from app.config import settings
         client.storage.from_(settings.storage_bucket).upload(storage_path, xml_bytes, {"upsert":"true","content-type":"application/xml"})
     except Exception:
         pass
 
+    base = {
+        "company_id": company_id,
+        "chave": chave,
+        "numero": nota.numero,
+        "serie": nota.serie,
+        "emitida_em": nota.emitida_em,
+        "valor": nota.valor,
+        "situacao": nota.situacao or "autorizada",
+        "emitente_cnpj": nota.emitente_cnpj,
+        "destinatario_cnpj": nota.destinatario_cnpj,
+        "storage_path": storage_path,
+        "xml_hash": xml_hash,
+        "origem": "upload_manual",
+        "documento_nivel": "completo",
+        "updated_at": agora,
+    }
     if cnpj_empresa and emit == cnpj_empresa:
-        row = {
-            "company_id": company_id, "chave": chave, "numero": nota.numero, "serie": nota.serie,
-            "emitida_em": nota.emitida_em, "cnpj_emitente": nota.cnpj_emitente, "cnpj_destinatario": nota.cnpj_destinatario,
-            "valor": nota.valor, "uf": nota.uf, "status": "autorizado", "origem": "upload_manual",
-            "storage_path": storage_path, "xml_hash_sha256": xml_hash, "atualizado_em": agora,
-        }
-        client.from_("nfe_emitidas_notes").upsert(row, on_conflict="company_id,chave").execute()
+        row = dict(base)
+        existente = (client.from_("nfe_emitidas_notes").select("id").eq("company_id", company_id).eq("chave", chave).limit(1).execute().data or [])
+        if existente:
+            client.from_("nfe_emitidas_notes").update(row).eq("id", existente[0]["id"]).execute()
+        else:
+            row["created_at"] = agora
+            client.from_("nfe_emitidas_notes").insert(row).execute()
         tabela = "nfe_emitidas_notes"
+        doc_type = "nfe_emitida"
     else:
-        row = {
-            "company_id": company_id, "chave": chave, "numero": nota.numero, "serie": nota.serie,
-            "emitida_em": nota.emitida_em, "cnpj_emitente": nota.cnpj_emitente, "cnpj_destinatario": nota.cnpj_destinatario,
-            "valor": nota.valor, "uf": nota.uf, "status": "autorizado", "fonte": "upload_manual", "origem": "upload_manual",
-            "storage_path": storage_path, "xml_hash_sha256": xml_hash, "atualizado_em": agora,
-        }
-        try:
-            client.from_("nfe_notes").upsert(row, on_conflict="company_id,chave").execute()
-        except Exception:
-            client.from_("nfe_notes").upsert(row, on_conflict="chave").execute()
+        row = dict(base)
+        row["nsu"] = 0
+        existente = (client.from_("nfe_notes").select("id").eq("company_id", company_id).eq("chave", chave).limit(1).execute().data or [])
+        if existente:
+            row.pop("nsu", None)
+            client.from_("nfe_notes").update(row).eq("id", existente[0]["id"]).execute()
+        else:
+            row["created_at"] = agora
+            client.from_("nfe_notes").insert(row).execute()
         tabela = "nfe_notes"
+        doc_type = "nfe_recebida"
 
-    from app.services.nfe_runner import _indexar
-    _indexar(client, company_id, "nfe_emitida" if tabela=="nfe_emitidas_notes" else "nfe_recebida", chave, emitida_em=nota.emitida_em, storage_path=storage_path, valor=nota.valor, origem="upload_manual")
+    # indexacao best-effort
+    try:
+        client.from_("document_index").upsert({
+            "company_id": company_id,
+            "document_type": doc_type,
+            "document_key": chave,
+            "storage_path": storage_path,
+            "valor": nota.valor,
+            "origem": "upload_manual",
+            "documento_nivel": "completo",
+            "updated_at": agora,
+        }, on_conflict="company_id,document_type,document_key").execute()
+    except Exception:
+        pass
+
     return {"ok": True, "tabela": tabela, "chave": chave, "storage_path": storage_path}

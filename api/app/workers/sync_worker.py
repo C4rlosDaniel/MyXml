@@ -181,12 +181,18 @@ def _executar_nfe_recebida(job: dict, client) -> dict:
         "status": "executando",
         "nsu_ini": 0,
         "nsu_fim": 0,
-        "log": "Execu��ǜo automǭtica (worker/agendamento).",
+        "log": "Execucao automatica (worker/agendamento).",
     }).execute().data
     if not run:
-        return {"status": "failed", "error_message": "Nǜo foi poss��vel criar a execu��ǜo NF-e."}
+        return {"status": "failed", "error_message": "Nao foi possivel criar a execucao NF-e."}
     nfe_runner.executar(str(run[0]["id"]))
-    return {"status": "completed", "result": {"run_id": str(run[0]["id"]), "kind": "nfe_recebida"}}
+    reconc = None
+    try:
+        from app.services import nfe_reconciliacao_service
+        reconc = nfe_reconciliacao_service.processar_pendencias(limit=20)
+    except Exception:
+        reconc = {"error": "reconciliacao_falhou"}
+    return {"status": "completed", "result": {"run_id": str(run[0]["id"]), "kind": "nfe_recebida", "reconciliacao": reconc}}
 
 
 def _executar_nfce(job: dict, client) -> dict:

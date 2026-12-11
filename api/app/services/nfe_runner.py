@@ -626,14 +626,10 @@ def executar(job_id: str) -> None:
                             item_nsu,
                             exc,
                         )
-                        log(f"[{item_nsu}] nao foi possivel guardar o XML")
-                        # Nao interrompe lote: registra e segue.
-                        ultimo_ok = item_nsu
-                        _salvar_estado(client, empresa, item_nsu)
-                        nsu = item_nsu + 1
-                        processados += 1
-                        atualizar_progresso(nsu, inicio, fim)
-                        continue
+                        log(f"[{item_nsu}] nao foi possivel guardar o XML; NSU nao avancado para retomar com seguranca")
+                        classificacao_erro = "transitorio"
+                        parou_em = item_nsu
+                        break
 
                     import hashlib
                     xml_hash = hashlib.sha256(xml).hexdigest()
