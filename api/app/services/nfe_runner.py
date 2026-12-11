@@ -511,7 +511,41 @@ def executar(job_id: str) -> None:
                 break
 
             if resposta.vazia:
+                if str(resposta.cstat) == "138":
+                    # 138 sem docZip e anomalia: repetir o mesmo NSU gera 656 (consumo indevido).
+                    erros += 1
+                    nsu_ajustado = int(resposta.ultimo_nsu or 0)
+                    if nsu_ajustado <= nsu:
+                        log(
+                            f"[{nsu}] resposta 138 sem documentos interpretaveis e sem ultNSU; "
+                            "interrompendo para nao repetir a consulta"
+                        )
+                        parou_em = nsu
+                        break
+                    log(
+                        f"[{nsu}] resposta 138 sem documentos interpretaveis; "
+                        f"avancando para o NSU {nsu_ajustado} para nao repetir a consulta"
+                    )
+                    if nsu_ajustado > ultimo_ok:
+                        ultimo_ok = nsu_ajustado
+                        _salvar_estado(
+                            client,
+                            empresa,
+                            ultimo_ok,
+                            max_nsu=resposta.max_nsu,
+                            ultimo_cstat=resposta.cstat,
+                        )
+                    nsu = nsu_ajustado + 1
+                    continue
                 log(f"[{nsu}] sem documentos novos")
+                # Persiste o ultNSU informado para a proxima execucao partir do ponto certo.
+                _salvar_estado(
+                    client,
+                    empresa,
+                    max(ultimo_ok, int(resposta.ultimo_nsu or 0)),
+                    max_nsu=resposta.max_nsu,
+                    ultimo_cstat=resposta.cstat,
+                )
                 break
 
             processados = 0
@@ -519,11 +553,17 @@ def executar(job_id: str) -> None:
                 if _cancelado():
                     raise ExecucaoCancelada()
 
-                item_nsu = int(doc.nsu or nsu)
-                if item_nsu < nsu:
-                    continue
-                if item_nsu > fim:
+                item_nsu = int(doc.nsu or 0)
+                if item_nsu <= 0:
+                    erros += 1
+                    log(f"[{nsu}] documento sem NSU valido; interrompendo para nao perder dados")
+                    parou_em = nsu
                     break
+                if item_nsu < nsu:
+                    log(f"[{item_nsu}] NSU ja processado; ignorando")
+                    continue
+                # Nao descartar por "fim": o NSU do CNPJ pode ser muito maior que o teto local
+                # (ex.: empresa com historico longo). O lote da SEFAZ e que manda no intervalo.
 
                 mensagem_log = ""
 
@@ -812,7 +852,12 @@ def executar(job_id: str) -> None:
 
             if parou_em is not None:
                 break
-            if processados == 0:
+            proximo_nsu = max(ultimo_ok, int(resposta.ultimo_nsu or 0))
+            if proximo_nsu >= nsu:
+                nsu = proximo_nsu + 1
+            elif processados == 0:
+                erros += 1
+                log(f"[{nsu}] resposta sem itens processados; encerrando para evitar repeticao")
                 break
 
         status_final = "concluido" if erros == 0 else "com_erros"

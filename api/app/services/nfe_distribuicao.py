@@ -361,12 +361,25 @@ class DistribuicaoClient:
     def _documentos(self, ret: etree._Element) -> list[DocZip]:
         itens: list[DocZip] = []
         for no in ret.iter():
-            if not isinstance(no.tag, str) or etree.QName(no).localname != "docZip":
+            if not isinstance(no.tag, str) or etree.QName(no).localname.lower() != "doczip":
                 continue
+            schema = str(no.get("schema") or "")
+            # O atributo oficial e "NSU", mas alguns autores usam caixa diferente.
+            nsu_raw = ""
+            for nome, valor in no.attrib.items():
+                if etree.QName(nome).localname.lower() == "nsu":
+                    nsu_raw = str(valor or "")
+                    break
+            nsu = int(re.sub(r"\D", "", nsu_raw) or 0)
+            if nsu <= 0:
+                # Nunca ignorar em silencio: um NSU 0 faria o runner repetir a consulta.
+                raise DistribuicaoError(
+                    f"A SEFAZ devolveu um docZip sem NSU valido (schema {schema or '?'})."
+                )
             itens.append(
                 DocZip(
-                    nsu=int(re.sub(r"\D", "", no.get("NSU") or "") or 0),
-                    schema=str(no.get("schema") or ""),
+                    nsu=nsu,
+                    schema=schema,
                     xml=_descompactar("".join(no.itertext())),
                 )
             )

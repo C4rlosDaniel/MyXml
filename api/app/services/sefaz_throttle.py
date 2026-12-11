@@ -182,9 +182,8 @@ def registrar_resposta(
     else:
         consecutivos = 0
     liberado = proxima_liberacao(cstat, consecutivos, agora, jitter_segundos)
-    pausado = bool(anterior.get("paused")) or (
-        cstat == "656" and consecutivos >= REPETICOES_656_PARA_PAUSAR
-    )
+    # Um retorno bem-sucedido (137/138/200) tira o CNPJ da pausa automaticamente.
+    pausado = cstat == "656" and consecutivos >= REPETICOES_656_PARA_PAUSAR
     motivo = (
         "SEFAZ bloqueou o CNPJ várias vezes consecutivas (656); agendamento pausado."
         if pausado

@@ -404,6 +404,28 @@ def test_rejeicao_cadastro_preserva_nsu_e_nao_pede_para_recomeçar(cenario):
     assert cenario.tabelas["nfe_sync_state"][0]["ultimo_nsu"] == 4
 
 
+def test_lote_com_nsu_acima_do_teto_local_processa_e_avanca(cenario):
+    """Empresas antigas tem NSU alto; o teto local (100) nao pode descartar o lote."""
+    _job(cenario, nsu_ini=0, nsu_fim=0)
+    cenario.tabelas["nfe_sync_state"] = [
+        {"company_id": "empresa-1", "ultimo_nsu": 0, "ambiente": "producao", "updated_at": _agora()}
+    ]
+    FakeDistribuicaoClient.respostas = {
+        1: _resposta(_doc(1234567, "resNFe_v1.01.xsd", RESUMO)),
+    }
+
+    nfe_runner.executar("job-1")
+
+    assert FakeDistribuicaoClient.chamadas == [1]
+    notas = cenario.tabelas["nfe_notes"]
+    assert len(notas) == 1
+    assert notas[0]["nsu"] == 1234567
+    assert cenario.tabelas["nfe_sync_state"][0]["ultimo_nsu"] == 1234567
+    job = cenario.tabelas["nfe_download_runs"][0]
+    assert job["status"] == "concluido"
+    assert job["baixadas"] == 1
+
+
 def test_intervalo_respeita_o_maximo_por_execucao():
     assert nfe_runner.calcular_intervalo(0, 0, 0) == (1, 100)
     assert nfe_runner.calcular_intervalo(10, 0, 0) == (11, 110)

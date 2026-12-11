@@ -185,14 +185,33 @@ def _executar_nfe_recebida(job: dict, client) -> dict:
     }).execute().data
     if not run:
         return {"status": "failed", "error_message": "Nao foi possivel criar a execucao NF-e."}
-    nfe_runner.executar(str(run[0]["id"]))
+    run_id = str(run[0]["id"])
+    nfe_runner.executar(run_id)
     reconc = None
     try:
         from app.services import nfe_reconciliacao_service
         reconc = nfe_reconciliacao_service.processar_pendencias(limit=20)
     except Exception:
         reconc = {"error": "reconciliacao_falhou"}
-    return {"status": "completed", "result": {"run_id": str(run[0]["id"]), "kind": "nfe_recebida", "reconciliacao": reconc}}
+    resultado = {"run_id": run_id, "kind": "nfe_recebida", "reconciliacao": reconc}
+    try:
+        final = client.from_("nfe_download_runs").select("status,mensagem").eq("id", run_id).maybe_single().execute().data or {}
+    except Exception:
+        final = {}
+    if isinstance(final, list):
+        final = final[0] if final else {}
+    status_final = str((final or {}).get("status") or "").lower()
+    mensagem_final = str((final or {}).get("mensagem") or "")
+    texto = mensagem_final.lower()
+    if status_final in {"falhou", "com_erros"} and (
+        "656" in texto or "consumo indevido" in texto or "limite da sefaz" in texto
+    ):
+        return {
+            "status": "failed",
+            "error_message": mensagem_final or "SEFAZ bloqueou a consulta (656).",
+            "result": resultado,
+        }
+    return {"status": "completed", "result": resultado}
 
 
 def _executar_nfce(job: dict, client) -> dict:
@@ -560,16 +579,21 @@ def _resultado_bloqueado_ou_falha(client, job: dict, desfecho: dict) -> tuple[bo
     if not table:
         return False, ""
     try:
-        row = client.from_(table).select("status,mensagem,cstat").eq("id", run_id).maybe_single().execute().data or {}
+        # select("*") porque nfe_download_runs nao tem coluna "cstat"; pedir a coluna
+        # inexistente derrubava a consulta e o bloqueio passava como sucesso.
+        row = client.from_(table).select("*").eq("id", run_id).maybe_single().execute().data or {}
     except Exception:
         row = {}
+    if isinstance(row, list):
+        row = row[0] if row else {}
     run_status = str(row.get("status") or "").lower()
-    msg = str(row.get("mensagem") or row.get("cstat") or "")
+    msg = str(row.get("mensagem") or row.get("error_message") or row.get("log") or "")
     cstat = str(row.get("cstat") or "")
-    if run_status in {"erro", "failed", "cancelado"}:
+    if run_status in {"erro", "failed", "falhou", "cancelado"}:
         return True, msg or run_status
     # 656 = consumo indevido / bloqueio temporario SEFAZ
-    if cstat == "656" or "656" in msg:
+    texto = f"{msg} {cstat}".lower()
+    if cstat == "656" or "656" in texto or "consumo indevido" in texto or "limite da sefaz" in texto:
         return True, msg or "SEFAZ 656"
     return False, ""
 

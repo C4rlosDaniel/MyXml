@@ -165,6 +165,35 @@ def test_tipo_nao_suportado_e_marcado_como_falha(client, monkeypatch):
     assert "nao executa" in job["error_message"]
 
 
+def test_detecta_bloqueio_656_pela_mensagem_da_execucao(client):
+    client.linhas["nfe_download_runs"] = [{
+        "id": "run-1",
+        "status": "com_erros",
+        "mensagem": "0 nota(s) nova(s) ate o NSU 0. A busca parou no NSU 1 por limite da SEFAZ; aguarde a liberacao.",
+    }]
+    job = {"document_type": "nfe_recebida"}
+    desfecho = {"status": "completed", "result": {"run_id": "run-1"}}
+
+    bloqueado, motivo = sync_worker._resultado_bloqueado_ou_falha(client, job, desfecho)
+
+    assert bloqueado is True
+    assert "limite" in motivo.lower()
+
+
+def test_com_erros_sem_bloqueio_nao_pausa_o_ciclo(client):
+    client.linhas["nfe_download_runs"] = [{
+        "id": "run-2",
+        "status": "com_erros",
+        "mensagem": "1 nota(s) nova(s) ate o NSU 10. XML invalido no NSU 11.",
+    }]
+    job = {"document_type": "nfe_recebida"}
+    desfecho = {"status": "completed", "result": {"run_id": "run-2"}}
+
+    bloqueado, _motivo = sync_worker._resultado_bloqueado_ou_falha(client, job, desfecho)
+
+    assert bloqueado is False
+
+
 def test_estado_do_throttle_sobrevive_a_nova_instancia_do_worker(client, monkeypatch):
     monkeypatch.setattr(settings, "sefaz_throttle_enabled", True)
     sefaz_throttle.registrar_resposta(
