@@ -35,3 +35,7 @@ Thumbs.db
 token acess.txt
 *.pfx
 *.p12
+
+# Local docs (não versionar)
+CONTEXTO.md
+FUNCIONALIDADES_SISTEMA.txt
