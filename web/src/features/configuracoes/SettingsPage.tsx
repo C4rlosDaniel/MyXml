@@ -54,6 +54,7 @@ export function SettingsPage() {
     { id: 'nfse', label: 'NFS-e' },
   ] as const
   const [priorityOrder, setPriorityOrder] = useState<string[]>(['nfe_recebida', 'nfce', 'nfe_emitida', 'nfse'])
+  const [automationStatus, setAutomationStatus] = useState<any>(null)
   const movePriority = (index: number, dir: -1 | 1) => {
     setPriorityOrder((prev) => {
       const next = [...prev]
@@ -74,6 +75,22 @@ export function SettingsPage() {
       .then(setCertStatus)
       .catch(() => setCertStatus(null))
   }, [selectedCompanyId])
+
+  const carregarAutomationStatus = async (companyId: string) => {
+    try {
+      const r: any = await syncService.getAutomation(companyId)
+      setAutomationStatus(r)
+      const order = r?.config?.priority_order
+      if (Array.isArray(order) && order.length > 0) setPriorityOrder(order)
+    } catch {
+      setAutomationStatus(null)
+    }
+  }
+
+  useEffect(() => {
+    if (!selectedCompanyId) { setAutomationStatus(null); return }
+    void carregarAutomationStatus(selectedCompanyId)
+  }, [selectedCompanyId, savingActivate, savingDeactivate, showTermsCard])
 
   useEffect(() => {
     // Carrega certificados das empresas acessíveis ao perfil (cadastrados em Cadastros > Empresas)
@@ -393,6 +410,32 @@ export function SettingsPage() {
                 Desativar busca automatica
               </Button>
             </div>
+
+            {automationStatus?.config && (
+              <div className="mt-4 rounded-sm border border-line bg-subtle p-3 text-xs">
+                <p className="font-medium text-txt-primary">Status da busca automática (empresa selecionada)</p>
+                <div className="mt-2 grid gap-1 text-txt-secondary sm:grid-cols-2">
+                  <p><span className="text-txt-muted">Situação:</span> {automationStatus.config.enabled ? 'Ativa' : 'Desativada'}</p>
+                  <p><span className="text-txt-muted">Ciência automática (NF-e recebida):</span> {automationStatus.config.manifestacao_ciencia_auto ? 'Autorizada' : 'Não autorizada'}</p>
+                  <p><span className="text-txt-muted">Etapa atual:</span> {(() => {
+                    const order = Array.isArray(automationStatus.config.priority_order) ? automationStatus.config.priority_order : []
+                    const idx = Number(automationStatus.config.next_type_index || 0)
+                    const id = order[idx] || order[0]
+                    const label = DOC_TYPE_OPTIONS.find((o) => o.id === id)?.label || id || '-'
+                    return `${Math.min(idx + 1, Math.max(order.length, 1))} de ${order.length || 4} (${label})`
+                  })()}</p>
+                  <p><span className="text-txt-muted">Próxima execução:</span> {automationStatus.config.next_run_at ? new Date(automationStatus.config.next_run_at).toLocaleString('pt-BR') : '-'}</p>
+                  <p><span className="text-txt-muted">Último ciclo concluído:</span> {automationStatus.config.last_cycle_completed_at ? new Date(automationStatus.config.last_cycle_completed_at).toLocaleString('pt-BR') : '-'}</p>
+                  <p><span className="text-txt-muted">Ordem:</span> {(automationStatus.config.priority_order || []).map((id: string) => DOC_TYPE_OPTIONS.find((o) => o.id === id)?.label || id).join(' → ') || '-'}</p>
+                </div>
+                {(automationStatus.config.last_blocked_reason || automationStatus.config.last_error) && (
+                  <p className="mt-2 text-amber-700">
+                    <span className="font-medium">Último bloqueio/erro:</span> {String(automationStatus.config.last_blocked_reason || automationStatus.config.last_error)}
+                  </p>
+                )}
+                <p className="mt-2 text-txt-muted">Regra: 1 tipo por vez, 30 min entre tipos, pausa de 12h ao fim do ciclo. Em bloqueio SEFAZ (ex.: 656), retoma pelo 1º após 12h.</p>
+              </div>
+            )}
           </div>
         </Card>
 
