@@ -292,6 +292,32 @@ def _processar_evento(client, empresa: str, doc: nfe_distribuicao.DocZip) -> boo
         logger.warning("evento NSU %s não foi guardado no Storage: %s", doc.nsu, exc)
 
     client.from_("nfe_notes").update(campos).eq("id", nota["id"]).execute()
+    # Bloco 4: registra evento em nfe_eventos (idempotente)
+    try:
+        import re as _re
+        xmlt = doc.xml.decode("utf-8", errors="ignore")
+        tp = (_re.search(r"<tpEvento>(\d+)</tpEvento>", xmlt) or [None, ""])[1]
+        seq = (_re.search(r"<nSeqEvento>(\d+)</nSeqEvento>", xmlt) or [None, "1"])[1]
+        cstat = (_re.search(r"<cStat>(\d+)</cStat>", xmlt) or [None, None])[1]
+        nprot = (_re.search(r"<nProt>(\d+)</nProt>", xmlt) or [None, None])[1]
+        dhev = (_re.search(r"<dhEvento>([^<]+)</dhEvento>", xmlt) or [None, None])[1]
+        xmot = (_re.search(r"<xMotivo>([^<]+)</xMotivo>", xmlt) or [None, None])[1]
+        row = {
+            "company_id": empresa,
+            "chave": chave,
+            "tp_evento": str(tp or "desconhecido"),
+            "n_seq_evento": int(seq or 1),
+            "dh_evento": dhev,
+            "protocolo": nprot,
+            "cstat": cstat,
+            "xmotivo": xmot,
+            "origem": "sefaz_distdfe",
+            "xml_storage_path": caminho,
+            "updated_at": _agora(),
+        }
+        client.from_("nfe_eventos").upsert(row, on_conflict="company_id,chave,tp_evento,n_seq_evento").execute()
+    except Exception:
+        pass
     return True
 
 

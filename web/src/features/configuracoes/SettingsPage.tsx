@@ -463,6 +463,11 @@ export function SettingsPage() {
         </Card>
 
         <Card className="p-5">
+          <h2 className="text-sm font-semibold text-txt-primary">Retencao e responsabilidade</h2>
+          <p className="mt-2 text-xs text-txt-secondary">Os arquivos XML ficam disponiveis no sistema por <strong>100 dias</strong>. Baixe e guarde suas notas antes desse prazo. Apos 100 dias, o XML pode ser removido automaticamente; o registro minimo pode ser mantido para historico.</p>
+        </Card>
+
+        <Card className="p-5">
           <h2 className="text-sm font-semibold text-txt-primary">Sobre</h2>
           <dl className="mt-4 space-y-3 text-sm">
             <div className="flex justify-between"><dt className="text-txt-muted">Sistema</dt><dd className="font-medium text-txt-primary">MyXml Web 0.1.0</dd></div>
