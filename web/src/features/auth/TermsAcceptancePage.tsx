@@ -57,7 +57,7 @@ export function TermsAcceptancePage({ onAccepted }: Props) {
       success('Termo aceito com sucesso.')
       await onAccepted()
     } catch (err) {
-      showError('Não foi possível registrar o aceite', err instanceof Error ? err.message : undefined)
+      showError('N?o foi poss?vel registrar o aceite', err instanceof Error ? err.message : undefined)
     } finally {
       setBusy(false)
     }

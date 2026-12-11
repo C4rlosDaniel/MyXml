@@ -57,9 +57,9 @@ export function TermsLicensesPage() {
       <div>
         <div className="flex items-center gap-2">
           <Shield className="h-5 w-5 text-primary-fg" />
-          <h1 className="text-2xl font-extrabold text-txt-primary">Termos e Licen?as</h1>
+          <h1 className="text-2xl font-extrabold text-txt-primary">Termos e Licenças</h1>
         </div>
-        <p className="mt-2 text-sm text-txt-secondary">Registros de aceite dos termos. Somente o ADM pode visualizar esta ?rea.</p>
+        <p className="mt-2 text-sm text-txt-secondary">Registros de aceite dos termos. Somente o ADM pode visualizar esta área.</p>
       </div>
 
       <Card className="p-4 sm:p-5">

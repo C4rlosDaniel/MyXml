@@ -366,6 +366,7 @@ def create_profile(
     full_name = str(payload.get("full_name") or "").strip()
     email = str(payload.get("email") or "").strip().lower()
     password = str(payload.get("password") or "")
+    cnpj_responsavel = str(payload.get("cnpj_responsavel") or "").strip()
     if len(full_name) < 2:
         raise HTTPException(status_code=422, detail="Informe o nome do usu?rio.")
     from app.services import cnpj as cnpj_service
