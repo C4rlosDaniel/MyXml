@@ -1078,9 +1078,8 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
       key: 'emitente', header: 'CNPJ/CPF emitente',
       render: (r) => (
         <div className="min-w-[170px] whitespace-nowrap">
-          {r.emitenteNome
-            ? <div className="truncate text-xs text-[var(--ink-primary)]" title={r.emitenteNome}>{r.emitenteNome}</div>
-            : <div className="text-xs">{formatCnpjCpf(r.emitenteCnpj) || '—'}</div>}
+          <div className="text-xs text-[var(--ink-primary)]">{formatCnpjCpf(r.emitenteCnpj) || '?'}</div>
+          {r.emitenteNome && <div className="truncate text-[11px] text-[var(--ink-muted)]" title={r.emitenteNome}>{r.emitenteNome}</div>}
         </div>
       ),
     })
@@ -1088,9 +1087,8 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
       key: 'destinatario', header: 'CNPJ/CPF destinatário',
       render: (r) => (
         <div className="min-w-[170px] whitespace-nowrap">
-          {r.destinatarioNome
-            ? <div className="truncate text-xs text-[var(--ink-primary)]" title={r.destinatarioNome}>{r.destinatarioNome}</div>
-            : <div className="text-xs">{formatCnpjCpf(r.destinatarioCnpj) || '—'}</div>}
+          <div className="text-xs text-[var(--ink-primary)]">{formatCnpjCpf(r.destinatarioCnpj) || '?'}</div>
+          {r.destinatarioNome && <div className="truncate text-[11px] text-[var(--ink-muted)]" title={r.destinatarioNome}>{r.destinatarioNome}</div>}
         </div>
       ),
     })
