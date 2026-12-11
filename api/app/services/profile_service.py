@@ -165,11 +165,21 @@ def _profile_out(client: Any, row: dict[str, Any]) -> dict[str, Any]:
     row = dict(row)
     row["permissions"] = _parse_permissions(row.get("permissions"))
     lic = _license_row(client, str(row["id"])) or {}
+    terms_accepted = True
+    role = str(row.get("role") or "")
+    if role != "admin":
+        try:
+            from app.services.terms_service import TERM_VERSION, TERM_HASH
+            ta = client.from_("terms_acceptances").select("id").eq("user_id", str(row["id"])).eq("term_version", TERM_VERSION).eq("term_hash", TERM_HASH).limit(1).execute()
+            terms_accepted = bool(ta.data)
+        except Exception:
+            terms_accepted = False
     return {
         "id": str(row["id"]),
         "full_name": str(row.get("full_name") or ""),
         "email": str(row.get("email") or ""),
         "cnpj_responsavel": row.get("cnpj_responsavel"),
+        "terms_accepted": terms_accepted,
         "role": str(row.get("role") or "contador"),
         "created_by": str(row["created_by"]) if row.get("created_by") else None,
         "max_contadores": row.get("max_contadores"),

@@ -401,7 +401,12 @@ export function ProfilesPage() {
       {
         key: 'status',
         header: 'Situação',
-        render: (row) => <StatusBadge status={(row.licenseStatus as LicenseStatus) ?? 'pendente'} />,
+        render: (row) => {
+          if (row.role !== 'admin' && row.licenseStatus === 'ativo' && row.termsAccepted === false) {
+            return <span className="inline-flex items-center rounded-full border border-warning-border bg-warning-soft px-2.5 py-1 text-xs font-semibold text-warning-fg">Termo pendente</span>
+          }
+          return <StatusBadge status={(row.licenseStatus as LicenseStatus) ?? 'pendente'} />
+        },
       },
       {
         key: 'validade',

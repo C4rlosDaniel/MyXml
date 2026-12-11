@@ -29,6 +29,7 @@ export interface ManagedProfile {
   maxCertificadosEmpresas: number | null
   certificateCompanyIds: string[]
   machines: ProfileMachine[]
+  termsAccepted?: boolean
 }
 
 export interface ProfileList {
@@ -66,6 +67,7 @@ function mapProfile(row: Record<string, unknown>): ManagedProfile {
     email: String(row.email ?? ''),
     cnpjResponsavel: row.cnpj_responsavel ? String(row.cnpj_responsavel) : null,
     role: (row.role as ProfileRole) ?? 'contador',
+    termsAccepted: Boolean(row.terms_accepted),
     createdBy: row.created_by ? String(row.created_by) : null,
     maxContadores:
       row.max_contadores === null || row.max_contadores === undefined

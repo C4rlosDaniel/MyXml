@@ -88,8 +88,25 @@ export function TermsAcceptancePage({ onAccepted }: Props) {
             <FileText className="h-4 w-4 text-primary-fg" />
             Documento para leitura
           </div>
-          <div className="max-h-[42vh] overflow-y-auto rounded-sm border border-line bg-surface p-4 text-sm leading-relaxed text-txt-secondary whitespace-pre-wrap">
-            {TERM_TEXT}
+          <div className="max-h-[42vh] overflow-y-auto rounded-sm border border-line bg-surface p-4 text-sm leading-relaxed text-txt-secondary">
+            {TERM_TEXT.split('\n').map((line, idx) => {
+              const trimmed = line.trim()
+              if (!trimmed) return <div key={idx} className="h-3" />
+              const isPart = /^PARTE\s+\d+/i.test(trimmed)
+              const isSection = /^\d+(\.\d+)*\.\s+/.test(trimmed)
+              const isVersion = /^Vers[ãa]o\s+/i.test(trimmed)
+              const isTitle = idx === 0
+              if (isTitle || isPart) {
+                return <p key={idx} className="mb-2 mt-2 text-sm font-extrabold text-txt-primary">{trimmed}</p>
+              }
+              if (isVersion) {
+                return <p key={idx} className="mb-3 text-xs font-semibold text-txt-muted">{trimmed}</p>
+              }
+              if (isSection) {
+                return <p key={idx} className="mb-2 mt-3 font-semibold text-txt-primary">{trimmed}</p>
+              }
+              return <p key={idx} className="mb-2 whitespace-pre-wrap">{trimmed}</p>
+            })}
           </div>
         </div>
 
