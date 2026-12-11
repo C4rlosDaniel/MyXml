@@ -3,12 +3,12 @@
 > Atualizado em 2026-12-10 (histórico de ações reestruturado; API corrigida e live). Não contém segredos/tokens/certificados.
 
 ## Regra de texto/UTF-8 (obrigat?ria)
-- Sempre usar acentua??o correta em portugu?s (ex.: reten??o, autom?tica, dispon?veis, ap?s, m?nimo, hist?rico).
-- Garantir que os textos fiquem limpos, sem erros de UTF-8 e sem s?mbolos quebrados no meio da frase (ex.: caracteres corrompidos).
-- Antes de concluir altera??es de interface/texto, revisar ortografia e acentua??o dos textos alterados.
+- Sempre usar acentuação correta em português (ex.: retenção, automática, disponíveis, após, mínimo, histórico).
+- Garantir que os textos fiquem limpos, sem erros de UTF-8 e sem símbolos quebrados no meio da frase (ex.: caracteres corrompidos).
+- Antes de concluir alterações de interface/texto, revisar ortografia e acentuação dos textos alterados.
 
-## Reten??o e responsabilidade (regra de produto)
-- Os arquivos XML ficam dispon?veis no sistema por 100 dias. Baixe e guarde suas notas antes desse prazo. Ap?s 100 dias, o XML pode ser removido automaticamente; o registro m?nimo pode ser mantido para hist?rico.
+## Retenção e responsabilidade (regra de produto)
+- Os arquivos XML ficam disponíveis no sistema por 100 dias. Baixe e guarde suas notas antes desse prazo. Após 100 dias, o XML pode ser removido automaticamente; o registro mínimo pode ser mantido para histórico.
 
 ## Produto
 - MyXML: consulta/organização de documentos fiscais (NF-e recebida DistDFe, NF-e emitida, NFC-e SEFAZ-SP, NFS-e). Sem emissão/cancelamento/transmissão SEFAZ.

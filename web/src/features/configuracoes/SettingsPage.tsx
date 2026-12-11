@@ -479,8 +479,8 @@ export function SettingsPage() {
         </Card>
 
         <Card className="p-5">
-          <h2 className="text-sm font-semibold text-txt-primary">Reten??o e responsabilidade</h2>
-          <p className="mt-2 text-xs text-txt-secondary">Os arquivos XML ficam disponiveis no sistema por <strong>100 dias</strong>. Baixe e guarde suas notas antes desse prazo. Apos 100 dias, o XML pode ser removido automaticamente; o registro minimo pode ser mantido para historico.</p>
+          <h2 className="text-sm font-semibold text-txt-primary">Retenção e responsabilidade</h2>
+          <p className="mt-2 text-xs text-txt-secondary">Os arquivos XML ficam disponíveis no sistema por <strong>100 dias</strong>. Baixe e guarde suas notas antes desse prazo. Após 100 dias, o XML pode ser removido automaticamente; o registro mínimo pode ser mantido para histórico.</p>
         </Card>
 
         <Card className="p-5">

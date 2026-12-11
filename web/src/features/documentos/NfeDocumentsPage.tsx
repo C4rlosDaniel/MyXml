@@ -19,7 +19,7 @@ export function NfeDocumentsPage() {
 
   return (
     <DocumentExplorer
-      title="NF-e - Nota Fiscal Eletr?nica"
+      title="NF-e - Nota Fiscal Eletrônica"
       types={current.types as DocumentType[]}
       tabs={tabs}
       activeTab={active}
