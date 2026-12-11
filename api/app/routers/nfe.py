@@ -384,23 +384,25 @@ def importar_xml_nfe(payload: dict, user: dict = Depends(get_current_user)) -> d
     cnpj_empresa = "".join(ch for ch in str(empresa[0].get("cnpj") or "") if ch.isdigit())
 
     from app.services import nfe_distribuicao, nfe_validation_service
+    import hashlib
     nota = nfe_distribuicao.extrair_nfe(xml_bytes)
     chave = str(nota.chave or "").strip()
     if len(chave) != 44:
         raise HTTPException(status_code=422, detail="XML sem chave NF-e valida.")
-    ok, motivo = nfe_validation_service.validar_chave(chave)
-    if not ok:
-        raise HTTPException(status_code=422, detail=f"Chave invalida: {motivo}")
-    ev = nfe_validation_service.validar_xml(xml_bytes, chave_esperada=chave)
-    if not ev.valido:
-        nfe_validation_service.registrar_quarentena(client, company_id=company_id, chave=chave, motivo=ev.motivo, xml_bytes=xml_bytes, origem="upload_manual", detalhes=ev.detalhes)
+    ev = nfe_validation_service.validar_xml_nfe(xml_bytes, esperado_cnpj=cnpj_empresa or None)
+    if not ev.ok:
+        nfe_validation_service.registrar_quarentena(client, company_id=company_id, chave=chave or ev.chave, motivo=ev.motivo or "invalido", xml_bytes=xml_bytes, origem="upload_manual")
         raise HTTPException(status_code=422, detail=f"XML em quarentena: {ev.motivo}")
+    if ev.chave and ev.chave != chave:
+        nfe_validation_service.registrar_quarentena(client, company_id=company_id, chave=chave, motivo="Chave divergente do XML", xml_bytes=xml_bytes, origem="upload_manual")
+        raise HTTPException(status_code=422, detail="Chave divergente do XML.")
 
     # detecta destino por CNPJ
     dest = "".join(ch for ch in str(nota.cnpj_destinatario or "") if ch.isdigit())
     emit = "".join(ch for ch in str(nota.cnpj_emitente or "") if ch.isdigit())
     agora = datetime.now(timezone.utc).isoformat()
     storage_path = f"{company_id}/nfe/upload/{chave}.xml"
+    xml_hash = hashlib.sha256(xml_bytes).hexdigest()
     try:
         from app.config import settings
         client.storage.from_(settings.storage_bucket).upload(storage_path, xml_bytes, {"upsert":"true","content-type":"application/xml"})
@@ -412,7 +414,7 @@ def importar_xml_nfe(payload: dict, user: dict = Depends(get_current_user)) -> d
             "company_id": company_id, "chave": chave, "numero": nota.numero, "serie": nota.serie,
             "emitida_em": nota.emitida_em, "cnpj_emitente": nota.cnpj_emitente, "cnpj_destinatario": nota.cnpj_destinatario,
             "valor": nota.valor, "uf": nota.uf, "status": "autorizado", "origem": "upload_manual",
-            "storage_path": storage_path, "xml_hash_sha256": ev.xml_hash, "atualizado_em": agora,
+            "storage_path": storage_path, "xml_hash_sha256": xml_hash, "atualizado_em": agora,
         }
         client.from_("nfe_emitidas_notes").upsert(row, on_conflict="company_id,chave").execute()
         tabela = "nfe_emitidas_notes"
@@ -421,7 +423,7 @@ def importar_xml_nfe(payload: dict, user: dict = Depends(get_current_user)) -> d
             "company_id": company_id, "chave": chave, "numero": nota.numero, "serie": nota.serie,
             "emitida_em": nota.emitida_em, "cnpj_emitente": nota.cnpj_emitente, "cnpj_destinatario": nota.cnpj_destinatario,
             "valor": nota.valor, "uf": nota.uf, "status": "autorizado", "fonte": "upload_manual", "origem": "upload_manual",
-            "storage_path": storage_path, "xml_hash_sha256": ev.xml_hash, "atualizado_em": agora,
+            "storage_path": storage_path, "xml_hash_sha256": xml_hash, "atualizado_em": agora,
         }
         try:
             client.from_("nfe_notes").upsert(row, on_conflict="company_id,chave").execute()
