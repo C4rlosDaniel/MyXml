@@ -27,7 +27,7 @@ services:
       - key: NFSE_ENABLED
         value: "true"
       - key: NFSE_ADN_ENV
-        value: homologacao
+        value: producao
       - key: NFE_ENABLED
         value: "true"
       - key: NFE_ENV
