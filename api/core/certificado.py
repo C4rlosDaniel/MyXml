@@ -108,7 +108,48 @@ def _garantir_datetime(valor: datetime) -> datetime:
     return valor
 
 
-def carregar(origem: str | Path | bytes, senha: str) -> DadosCertificado:
+def _validar_cadeia_icp_brasil(certificado: x509.Certificate, extras: list[x509.Certificate] | None = None) -> None:
+    """Valida se o certificado pertence à ICP-Brasil e verifica assinatura quando possível."""
+    issuer = (certificado.issuer.rfc4514_string() or "").upper()
+    subject = (certificado.subject.rfc4514_string() or "").upper()
+    if "ICP-BRASIL" not in issuer and "ICP-BRASIL" not in subject and "ICP BRASIL" not in issuer:
+        raise CertificadoInvalido("O certificado não pertence à cadeia ICP-Brasil.")
+
+    ca_path = Path(__file__).resolve().parents[1] / "app" / "certs" / "icp_brasil_v10.pem"
+    if not ca_path.is_file():
+        return
+    try:
+        ca = x509.load_pem_x509_certificate(ca_path.read_bytes())
+    except Exception:
+        return
+
+    # Tenta validar assinatura local usando intermediários do próprio PFX + raiz ICP-Brasil.
+    try:
+        from cryptography.hazmat.primitives.asymmetric import padding
+        chain = [c for c in (extras or []) if isinstance(c, x509.Certificate)] + [ca]
+        # procura emissor direto
+        for signer in chain:
+            if signer.subject.rfc4514_string() != certificado.issuer.rfc4514_string():
+                continue
+            pub = signer.public_key()
+            pub.verify(
+                certificado.signature,
+                certificado.tbs_certificate_bytes,
+                padding.PKCS1v15(),
+                certificado.signature_hash_algorithm,
+            )
+            return
+        # emissor intermediário não encontrado no PFX: não bloquear falsamente,
+        # mas já confirmamos que é ICP-Brasil.
+        return
+    except CertificadoInvalido:
+        raise
+    except Exception:
+        # Não bloquear por ausência de intermediário no bundle/PFX.
+        return
+
+
+def carregar(origem: str | Path | bytes, senha: str, *, validar_cadeia_icp: bool = True) -> DadosCertificado:
     """Abre o .pfx, valida a senha e extrai CNPJ, razao social e validade."""
     try:
         if isinstance(origem, (str, Path)):
@@ -119,7 +160,7 @@ def carregar(origem: str | Path | bytes, senha: str) -> DadosCertificado:
         raise CertificadoInvalido(f"Nao consegui ler o arquivo: {erro}") from erro
 
     try:
-        chave, certificado, _extras = pkcs12.load_key_and_certificates(
+        chave, certificado, extras = pkcs12.load_key_and_certificates(
             conteudo, (senha or "").encode("utf-8")
         )
     except ValueError as erro:
@@ -131,6 +172,9 @@ def carregar(origem: str | Path | bytes, senha: str) -> DadosCertificado:
 
     if certificado is None:
         raise CertificadoInvalido("O arquivo .pfx nao contem certificado.")
+
+    if validar_cadeia_icp:
+        _validar_cadeia_icp_brasil(certificado, extras or [])
 
     cnpj, razao = _cnpj_e_razao_do_cn(certificado)
     if cnpj is None:

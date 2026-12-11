@@ -43,6 +43,33 @@ def _agora() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _registrar_pendencia(client, *, company_id: str, chave: str, document_type: str = "nfe_recebida", origem: str | None = None, motivo: str | None = None) -> None:
+    if not chave:
+        return
+    row = {
+        "company_id": company_id,
+        "document_type": document_type,
+        "chave": chave,
+        "origem": origem,
+        "motivo": (motivo or "")[:500] or None,
+        "ultimo_erro": (motivo or "")[:500] or None,
+        "updated_at": _agora(),
+    }
+    try:
+        client.from_("nfe_pendencias").upsert(row, on_conflict="company_id,document_type,chave").execute()
+    except Exception:
+        pass
+
+
+def _resolver_pendencia(client, *, company_id: str, chave: str, document_type: str = "nfe_recebida") -> None:
+    if not chave:
+        return
+    try:
+        client.from_("nfe_pendencias").update({"resolvido_at": _agora(), "updated_at": _agora()}).eq("company_id", company_id).eq("document_type", document_type).eq("chave", chave).execute()
+    except Exception:
+        pass
+
+
 def _atualizar(job_id: str, **campos: object) -> None:
     campos.setdefault("atualizado_em", _agora())
     get_supabase_admin().from_("nfe_download_runs").update(campos).eq("id", job_id).execute()
@@ -113,11 +140,29 @@ def formatar_data(valor: str | None) -> str:
         return str(valor)[:10]
 
 
-def _salvar_estado(client, empresa: str, nsu: int) -> None:
-    client.from_("nfe_sync_state").upsert(
-        {"company_id": empresa, "ultimo_nsu": nsu, "updated_at": _agora()},
-        on_conflict="company_id",
-    ).execute()
+def _salvar_estado(client, empresa: str, nsu: int, *, ambiente: str | None = None, max_nsu: int | None = None, ultimo_cstat: str | None = None, ultimo_erro: str | None = None) -> None:
+    ambiente = (ambiente or settings.nfe_env or "producao").strip().lower()
+    payload = {
+        "company_id": empresa,
+        "ultimo_nsu": nsu,
+        "ambiente": ambiente,
+        "updated_at": _agora(),
+        "ultima_execucao_at": _agora(),
+    }
+    if max_nsu is not None:
+        payload["max_nsu"] = int(max_nsu)
+    if ultimo_cstat is not None:
+        payload["ultimo_cstat"] = str(ultimo_cstat)
+    if ultimo_erro is not None:
+        payload["ultimo_erro"] = str(ultimo_erro)[:500]
+    try:
+        client.from_("nfe_sync_state").upsert(payload, on_conflict="company_id,ambiente").execute()
+    except Exception:
+        try:
+            client.from_("nfe_sync_state").upsert(payload, on_conflict="company_id").execute()
+        except Exception:
+            payload.pop("ambiente", None); payload.pop("max_nsu", None); payload.pop("ultima_execucao_at", None); payload.pop("ultimo_cstat", None); payload.pop("ultimo_erro", None)
+            client.from_("nfe_sync_state").upsert(payload, on_conflict="company_id").execute()
 
 
 def _dormir(segundos: float, cancelado) -> None:
@@ -491,6 +536,8 @@ def executar(job_id: str) -> None:
                             log(f"[{item_nsu}] XML completo indisponivel ({exc}); resumo salvo para complementar depois.")
                             xml = doc.xml
                             documento_nivel = "resumo"
+
+                            _registrar_pendencia(client, company_id=empresa, chave=chave, document_type="nfe_recebida", origem="distdfe_resumo", motivo=str(exc))
                     else:
                         documento_nivel = "completo"
 
@@ -545,6 +592,8 @@ def executar(job_id: str) -> None:
                         atualizar_progresso(nsu, inicio, fim)
                         continue
 
+                    import hashlib
+                    xml_hash = hashlib.sha256(xml).hexdigest()
                     linha = {
                         "company_id": empresa,
                         "nsu": item_nsu,
@@ -558,6 +607,8 @@ def executar(job_id: str) -> None:
                         "destinatario_cnpj": dados.destinatario_cnpj,
                         "storage_path": caminho,
                         "documento_nivel": documento_nivel,
+                        "origem": origem,
+                        "xml_hash": xml_hash,
                         "updated_at": _agora(),
                     }
                     por_nsu = maybe_data(
@@ -588,7 +639,8 @@ def executar(job_id: str) -> None:
                                 client.from_("nfe_notes").insert(payload).execute()
                         except Exception:
                             payload2 = dict(payload)
-                            payload2.pop("documento_nivel", None)
+                            for _k in ("documento_nivel", "origem", "xml_hash"):
+                                payload2.pop(_k, None)
                             if not payload2:
                                 raise
                             if existente_row:
@@ -701,6 +753,9 @@ def executar(job_id: str) -> None:
                             ).execute()
                     except Exception as exc:  # noqa: BLE001 - enriquecimento best-effort
                         logger.warning("job NF-e %s: falha ao enriquecer indice NSU %s: %s", job_id, item_nsu, exc)
+
+                    if documento_nivel == "completo":
+                        _resolver_pendencia(client, company_id=empresa, chave=chave, document_type="nfe_recebida")
 
                     data = formatar_data(dados.emitida_em)
                     sufixo = " (resumo)" if documento_nivel == "resumo" else ""

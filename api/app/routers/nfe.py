@@ -320,3 +320,38 @@ def cancelar_busca(job_id: str, user: dict = Depends(get_current_user)) -> dict:
         "atualizado_em": datetime.now(timezone.utc).isoformat(),
     }).eq("id", job_id).execute()
     return {"message": "Busca encerrada."}
+
+
+@router.post("/manifestacao")
+def manifestar_nfe(payload: dict, request: Request, user: dict = Depends(get_current_user)) -> dict:
+    """Manifestacao do destinatario (acao manual explicita do usuario)."""
+    _guard_enabled()
+    company_id = str(payload.get("company_id") or "").strip()
+    if not company_id:
+        raise HTTPException(status_code=422, detail="Empresa nao informada.")
+    chave = str(payload.get("chave") or payload.get("document_key") or "").strip()
+    tp_evento = str(payload.get("tp_evento") or "").strip()
+    justificativa = str(payload.get("justificativa") or "").strip() or None
+
+    client = get_supabase_admin()
+    _acesso_empresa(company_id, user, client)
+
+    # 210210 pode ser automatico por config/consentimento; demais apenas acao manual explicita.
+    if tp_evento not in {"210200", "210210", "210220", "210240"}:
+        raise HTTPException(status_code=422, detail="Tipo de manifestacao invalido.")
+    if tp_evento == "210240" and not justificativa:
+        raise HTTPException(status_code=422, detail="Justificativa e obrigatoria para Operacao nao Realizada.")
+
+    from app.services import manifestacao_service
+    res = manifestacao_service.registrar_manifestacao(
+        company_id=company_id,
+        document_key=chave,
+        tp_evento=tp_evento,
+        justificativa=justificativa,
+        requested_by=str(user.get("id") or "") or None,
+        client=client,
+        automatico=False,
+    )
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=str(res.get("reason") or "Falha ao registrar manifestacao."))
+    return {"ok": True, "result": res}

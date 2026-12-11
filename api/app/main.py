@@ -116,6 +116,8 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
 
 import threading
 
+_last_cert_alert = 0.0
+
 
 @app.on_event("startup")
 def _start_worker_thread() -> None:
@@ -130,6 +132,16 @@ def _start_worker_thread() -> None:
                 sync_worker.executar_lote(incluir_agendamentos=True)
                 from app.workers import tag_job_worker
                 tag_job_worker.executar_lote()
+                # alerta de vencimento de certificado (60/30/7 dias) - best effort
+                global _last_cert_alert
+                now = _time.time()
+                if now - _last_cert_alert > 12 * 3600:
+                    try:
+                        from app.services import certificate_alert_service
+                        certificate_alert_service.verificar_vencimentos()
+                    except Exception:
+                        logger.exception("alerta de vencimento de certificado falhou")
+                    _last_cert_alert = now
             except Exception:
                 logger.exception("worker automático falhou")
             _time.sleep(int(os.getenv("WORKER_POLL_SECONDS", "120")))

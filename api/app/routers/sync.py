@@ -728,6 +728,29 @@ def cancel_schedule_bulk(
     return {'ok': True, 'companies_count': len(empresas)}
 
 
+@router.get('/status')
+def sync_status(company_id: str = Query(..., min_length=1), user: dict = Depends(get_current_user)) -> dict:
+    _guard()
+    client = get_supabase_admin()
+    _acesso_empresa(company_id, user, client)
+    cfg = sync_orchestration.get_config(client, owner_user_id=str(user.get('id') or ''), company_id=company_id)
+    jobs = (
+        client.from_('document_sync_jobs').select('id,document_type,status,reason,error_message,created_at,finished_at')
+        .eq('company_id', company_id).order('created_at', desc=True).limit(10).execute().data or []
+    )
+    pendencias = 0
+    try:
+        pendencias = int((client.from_('nfe_pendencias').select('id', count='exact').eq('company_id', company_id).is_('resolvido_at', 'null').limit(1).execute().count or 0))
+    except Exception:
+        pendencias = 0
+    return {
+        'company_id': company_id,
+        'config': cfg,
+        'last_jobs': jobs,
+        'pending_nfe': pendencias,
+    }
+
+
 @router.get('/config')
 def sync_config() -> dict:
     cfg = system_settings.get_automation()
