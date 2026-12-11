@@ -46,7 +46,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [pendingPasskeySetup, setPendingPasskeySetup] = useState(false)
 
   const loadDevice = useCallback(async (current: Profile | null) => {
-    // V?nculo de m?quina/cookie desativado por ora: acesso por login + licen?a.
+    // Vínculo de máquina/cookie desativado por ora: acesso por login + licença.
     if (!current) {
       setDevice(null)
       setDeviceError(null)

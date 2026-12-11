@@ -323,7 +323,7 @@ export function DashboardPage() {
       render: (row) => <span className="tabular text-right font-medium">{formatCurrency(row.valor)}</span>,
       headerClassName: 'text-right', cellClassName: 'text-right',
     },
-    { key: 'status', header: 'Situacao', render: (row) => <StatusBadge status={normalizeStatus(row.situacao) as any} /> },
+    { key: 'status', header: 'Situação', render: (row) => <StatusBadge status={normalizeStatus(row.situacao) as any} /> },
     { key: 'emissao', header: 'Emissão', render: (row) => <span className="tabular">{row.emitidaEm ? formatDate(row.emitidaEm, true) : '—'}</span> },
   ]
 
@@ -454,7 +454,7 @@ export function DashboardPage() {
           <h2 className="text-sm font-semibold text-txt-primary">Empresa do certificado</h2>
           <p className="mt-0.5 text-xs text-txt-muted">Dados reais vinculados ao certificado A1.</p>
           <dl className="mt-4 space-y-2 text-sm text-txt-secondary">
-            <div className="flex justify-between gap-2"><dt>Nome de exibicao</dt><dd className="truncate pl-2 font-medium text-txt-primary">{selectedCompany.nomeExibicao || '—'}</dd></div>
+            <div className="flex justify-between gap-2"><dt>Nome de exibição</dt><dd className="truncate pl-2 font-medium text-txt-primary">{selectedCompany.nomeExibicao || '—'}</dd></div>
             <div className="flex justify-between gap-2"><dt>Razão social</dt><dd className="truncate pl-2 font-medium text-txt-primary">{certInfo?.razaoSocial || selectedCompany.razaoSocial || '—'}</dd></div>
             <div className="flex justify-between gap-2"><dt>CNPJ</dt><dd className="font-medium text-txt-primary">{certInfo?.cnpj || selectedCompany.cnpj || '—'}</dd></div>
             <div className="flex justify-between gap-2"><dt>Titular</dt><dd className="truncate pl-2 font-medium text-txt-primary">{certInfo?.titular || '—'}</dd></div>
