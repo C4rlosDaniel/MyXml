@@ -383,7 +383,7 @@ def importar_xml_nfe(payload: dict, user: dict = Depends(get_current_user)) -> d
         raise HTTPException(status_code=404, detail="Empresa nao encontrada.")
     cnpj_empresa = "".join(ch for ch in str(empresa[0].get("cnpj") or "") if ch.isdigit())
 
-    from app.services import nfe_distribuicao, nfe_validation_service
+    from app.services import document_papeis, nfe_distribuicao, nfe_validation_service
     import hashlib
 
     ev = nfe_validation_service.validar_xml_nfe(xml_bytes, esperado_cnpj=cnpj_empresa or None)
@@ -450,9 +450,14 @@ def importar_xml_nfe(payload: dict, user: dict = Depends(get_current_user)) -> d
         tabela = "nfe_notes"
         doc_type = "nfe_recebida"
 
-    # indexacao best-effort
+    # indexacao best-effort (o trigger da tabela de notas ja cria a linha base)
     try:
-        client.from_("document_index").upsert({
+        papel_info: dict = {}
+        try:
+            papel_info = document_papeis.classificar_papeis(xml_bytes, cnpj_empresa)
+        except Exception:
+            papel_info = {}
+        index_row = {
             "company_id": company_id,
             "document_type": doc_type,
             "document_key": chave,
@@ -461,8 +466,21 @@ def importar_xml_nfe(payload: dict, user: dict = Depends(get_current_user)) -> d
             "origem": "upload_manual",
             "documento_nivel": "completo",
             "updated_at": agora,
-        }, on_conflict="company_id,document_type,document_key").execute()
+        }
+        if papel_info.get("papeis"):
+            index_row["papeis"] = list(papel_info.get("papeis") or [])
+        if papel_info.get("aba"):
+            index_row["aba"] = str(papel_info.get("aba"))
+        client.from_("document_index").upsert(
+            index_row, on_conflict="company_id,document_type,document_key"
+        ).execute()
     except Exception:
         pass
 
-    return {"ok": True, "tabela": tabela, "chave": chave, "storage_path": storage_path}
+    return {
+        "ok": True,
+        "tabela": tabela,
+        "chave": chave,
+        "storage_path": storage_path,
+        "avisos": list(ev.avisos or []),
+    }

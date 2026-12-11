@@ -13,6 +13,7 @@ import {
 } from '@/design-system'
 import { useDownloadGuard } from '@/features/download/DownloadGuard'
 import { useCompany } from '@/features/empresas/CompanyProvider'
+import { ImportXmlButton } from './ImportXmlButton'
 import { formatCurrency, maskCnpj } from '@/lib/masks'
 import {
   formatarChaveNfe,
@@ -334,6 +335,23 @@ export function NfePage() {
             <div className="grid grid-cols-2 gap-3">
               <Input label="NSU inicial" inputMode="numeric" value={nsuIni} onChange={(event) => setNsuIni(event.target.value)} />
               <Input label="NSU final" inputMode="numeric" value={nsuFim} onChange={(event) => setNsuFim(event.target.value)} />
+            </div>
+            <div className="rounded-sm border border-line bg-subtle p-3">
+              <p className="text-xs font-medium text-txt-secondary">
+                Importar XML (NF-e recebida ou emitida)
+              </p>
+              <div className="mt-2">
+                <ImportXmlButton
+                  companyId={companyId}
+                  disabled={running}
+                  onImported={carregarNotas}
+                  fullWidth
+                />
+              </div>
+              <p className="mt-2 text-[11px] text-txt-muted">
+                Útil para XMLs do ERP. A nota é classificada pelo emitente e aparece na aba de
+                consulta correspondente.
+              </p>
             </div>
             <p className="text-xs text-txt-muted">
               NF-e recebida é consultada por <strong>NSU</strong> (não por mês). Deixe em branco para continuar do último NSU consultado. Transporte/Citadas aparecem quando vierem nesses documentos.</p>

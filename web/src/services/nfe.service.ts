@@ -33,6 +33,14 @@ export interface NfeJob {
   nsuFim: number
 }
 
+export interface NfeImportResult {
+  ok: boolean
+  tabela: string
+  chave: string
+  storage_path: string
+  avisos?: string[]
+}
+
 export interface NfeThrottleState {
   liberadoEm: string | null
   liberadoAs: string | null
@@ -180,6 +188,13 @@ export const nfeService = {
 
   async downloadXml(noteId: string): Promise<void> {
     await apiDownload(`/nfe/notes/${noteId}/xml`, `NF-e-${noteId}.xml`)
+  },
+
+  async importXml(companyId: string, xml: string): Promise<NfeImportResult> {
+    return apiRequest<NfeImportResult>('/nfe/import-xml', {
+      method: 'POST',
+      body: JSON.stringify({ company_id: companyId, xml }),
+    })
   },
 
   async manifestar(companyId: string, chave: string, tpEvento: string, justificativa?: string) {

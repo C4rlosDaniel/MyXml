@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +23,7 @@ class ValidationResult:
     chave: str | None = None
     cstat: str | None = None
     nprot: str | None = None
+    avisos: list[str] = field(default_factory=list)
 
 
 def _t(node, xpath: str) -> str | None:
@@ -162,21 +163,39 @@ def validar_xml_nfe(xml_bytes: bytes, *, esperado_cnpj: str | None = None) -> Va
             return ValidationResult(False, "Protocolo sem número (nProt).", chave=chave, cstat=cstat, nprot=nprot)
 
     # assinatura (quando existir)
+    avisos: list[str] = []
     sig = root.find('.//{http://www.w3.org/2000/09/xmldsig#}Signature')
     if sig is not None:
         try:
             from signxml import XMLVerifier
-            # Verifica assinatura XML estruturalmente; cadeia ICP-Brasil completa depende de ambiente/cert.
-            XMLVerifier().verify(root)
-        except Exception as e:
-            return ValidationResult(False, f"Assinatura XML inválida: {str(e)[:200]}", chave=chave, cstat=cstat, nprot=nprot)
+            from signxml.exceptions import InvalidSignature
+        except ImportError:
+            avisos.append("Assinatura XML não verificada: biblioteca signxml indisponível.")
+        else:
+            try:
+                # A cadeia ICP-Brasil pode não estar no trust store do servidor. Nesse caso,
+                # a importação manual segue com aviso; assinatura criptograficamente inválida
+                # (InvalidSignature) continua sendo rejeitada.
+                XMLVerifier().verify(root)
+            except InvalidSignature as e:
+                return ValidationResult(
+                    False,
+                    f"Assinatura XML inválida: {str(e)[:200]}",
+                    chave=chave,
+                    cstat=cstat,
+                    nprot=nprot,
+                )
+            except Exception as e:
+                avisos.append(
+                    f"Assinatura não validada pela cadeia de certificados: {str(e)[:180]}"
+                )
 
     # XSD (se disponível)
     xsd_err = _validar_xsd(root)
     if xsd_err:
         return ValidationResult(False, xsd_err, chave=chave, cstat=cstat, nprot=nprot)
 
-    return ValidationResult(True, None, chave=chave, cstat=cstat, nprot=nprot)
+    return ValidationResult(True, None, chave=chave, cstat=cstat, nprot=nprot, avisos=avisos)
 
 
 def _validar_xsd(root: etree._Element) -> str | None:

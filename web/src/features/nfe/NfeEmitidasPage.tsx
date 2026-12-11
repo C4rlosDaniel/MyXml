@@ -13,6 +13,7 @@ import {
 import { useAuth } from '@/features/auth/AuthProvider'
 import { useDownloadGuard } from '@/features/download/DownloadGuard'
 import { useCompany } from '@/features/empresas/CompanyProvider'
+import { ImportXmlButton } from './ImportXmlButton'
 import { formatCurrency, maskCnpj } from '@/lib/masks'
 import { nfeService } from '@/services/nfe.service'
 import {
@@ -469,6 +470,22 @@ export function NfeEmitidasPage() {
                 className="w-full text-xs text-txt-secondary file:mr-2 file:rounded-sm file:border-0 file:bg-line file:px-3 file:py-2 file:text-xs file:font-medium file:text-txt-primary"
                 onChange={importarArquivo}
               />
+            </div>
+
+            <div className="rounded-sm border border-line bg-subtle p-3">
+              <p className="text-xs font-medium text-txt-secondary">Importar XML da NF-e</p>
+              <div className="mt-2">
+                <ImportXmlButton
+                  companyId={companyId}
+                  disabled={running}
+                  onImported={carregarNotas}
+                  fullWidth
+                />
+              </div>
+              <p className="mt-2 text-[11px] text-txt-muted">
+                XMLs do ERP entram na aba de consulta automaticamente. NF-e recebidas também
+                podem ser importadas aqui e são classificadas pelo emitente.
+              </p>
             </div>
 
             <Button
