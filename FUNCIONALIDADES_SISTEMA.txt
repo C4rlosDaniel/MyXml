@@ -308,3 +308,17 @@ Componente unico (DocumentExplorer) configurado por tipo; nao ha barras copiadas
 - Eventos_tipos completos, Excel server-side generico completo; DANFE; tags B1/B2 validar E2E; documentos legados `/documents`, `/notas`; `DOCUMENT_INDEX_ENABLED`; advanced filters; `q_field`; `valor_total`; ordenacao.
 - Emissao, cancelamento e transmissao de documentos — fora do escopo; sem nova chamada SEFAZ/ADN; sem production writes; sem secrets.
 
+
+=====================================================================
+ATUALIZAÇÃO 11/12/2026 - NF-e BLOCOS 1-8 (BASE)
+=====================================================================
+
+- Integridade NF-e: UNIQUE (company_id,chave) em nfe_notes; NSU por ambiente em nfe_sync_state (migration 0041 aplicada). Duplicatas atuais: 0.
+- Validação/quarentena: validação chave/DV/coerência, protocolo/cStat, assinatura XML; XSD quando schemas oficiais locais existirem (api/app/schemas_nfe/). XML inválido vai para nfe_xml_quarentena (0042).
+- Manifestação: endpoint POST /nfe/manifestacao e UI manual no detalhe da NF-e recebida (210210/210200/210220/210240; 210240 exige justificativa). Ciência 210210 agenda pendência para reconsulta (resumo->completo).
+- Eventos: nfe_eventos populado no processamento de eventos (idempotente).
+- Retenção 100 dias: aviso na UI (Configurações) + alertas 80/90/95 dias no worker (action_history) + expurgo XML 100 dias.
+- Observabilidade base: GET /sync/status, alertas de certificado 60/30/7, alerta pendências acumuladas e bloqueio 656.
+- Importação manual: POST /nfe/import-xml (XML base64/texto, validação + quarentena + dedupe).
+- Checklist liberação: docs/CHECKLIST_LIBERACAO_NFE.md.
+- Pendente: XSDs oficiais no diretório, alertas/painel completos, ZIP/e-mail/ERP/SFTP, divergência ERPxSEFAZ, suíte/E2E homologação. Não commitar web/src/features/sped/SpedPage.tsx.

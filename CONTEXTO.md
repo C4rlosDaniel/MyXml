@@ -82,3 +82,16 @@
 - Política de retenção: não guardar XML/PDF com mais de 100 dias; PDF nunca persistido.
 - Backfill de fingerprint é necessary apenas se houver certificado sem o campo; não expor segredos.
 - Conferir na interface: DANFE de NF-e recebida com XML de terceiros e lote ZIP até 50.
+
+## Atualização 2026-12-11 (NF-e blocos 1-8 base)
+
+- **Bloco 1 (integridade):** migration 0041 aplicada (UNIQUE `(company_id,chave)` em `nfe_notes`; PK `nfe_sync_state` por `(company_id,ambiente)`). Relatório DB: 0 duplicatas. NSU por ambiente no runner.
+- **Bloco 2 (validação):** `nfe_validation_service.py` (chave/DV/coerência, protocolo/cStat, assinatura; XSD quando houver schema local). Quarentena `nfe_xml_quarentena` (0042 aplicada) sem derrubar lote. Pasta `api/app/schemas_nfe/` para XSDs oficiais (pendente colocar arquivos).
+- **Bloco 3 (manifestação/pendências):** `POST /nfe/manifestacao` (210200/210/220/240; 210240 exige justificativa). Ciência 210210 agenda pendência `xml_completo_pos_ciencia` para reconsulta; `nfe_reconciliacao_service` roda no worker (~30min).
+- **Bloco 4 (eventos):** `_processar_evento` popula `nfe_eventos` (upsert idempotente por company+chave+tpEvento+nSeqEvento).
+- **Bloco R (100 dias):** aviso UI de retenção 100 dias em Configurações; `retention_service.avisos_expurgo()` registra avisos 80/90/95 no `action_history`; expurgo XML 100 dias já existente.
+- **Bloco 5/6 base:** `GET /sync/status`; alertas worker (certificado vencimento, retenção, pendências acumuladas, bloqueio 656). `POST /nfe/import-xml` (upload manual XML com validação/quarentena).
+- **Bloco 8:** `docs/CHECKLIST_LIBERACAO_NFE.md` criado.
+- **Validação:** `py_compile` OK nos módulos alterados. `pytest -q` não rodou no ambiente local (deps não instaladas).
+- **SEFAZ real (autorizado):** tentativa de enfileirar job manual nfe_recebida para MF REPRES (***0101) via `document_sync_jobs` falhou por constraint `document_sync_jobs_mode_check` (não enfileirado). Jobs anteriores ainda registrados no contexto: recebida `69284eb2...`, emitida `285fbdee...` (status não reconsultado nesta rodada).
+- **Pendências:** XSD oficial local; UI/painel de alertas completo; promoção resumo→completo pós-ciência ponta-a-ponta; ZIP/e-mail/ERP/SFTP; divergência ERPxSEFAZ; suíte/E2E homologação; não commitar `SpedPage.tsx`.
