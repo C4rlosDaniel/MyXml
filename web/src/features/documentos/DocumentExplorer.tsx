@@ -517,7 +517,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   }
 
   function abrirDanfe(item: DocumentItem) {
-    if (!['nfce', 'nfe_recebida', 'nfe_emitida'].includes(item.documentType)) return
+    if (!['nfce', 'nfe_recebida', 'nfe_emitida', 'nfse'].includes(item.documentType)) return
     setDetailItem(null)
     setDanfeViewer({ documentType: item.documentType as DanfeTipo, documentKey: item.chave })
   }
@@ -1426,7 +1426,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
                     disabled={selectedItems.length === 0 || !selectedItems.every((i) => ['nfce', 'nfe_recebida', 'nfe_emitida', 'nfse'].includes(i.documentType) && i.xmlDisponivel && i.documentoNivel !== 'resumo')}
                     title="DANFE dispon??vel para notas com XML autorizado (m?x. 50 por lote)"
                     onSelect={() => {
-                      const itens = selectedItems.filter((i) => ['nfce', 'nfe_recebida', 'nfe_emitida'].includes(i.documentType))
+                      const itens = selectedItems.filter((i) => ['nfce', 'nfe_recebida', 'nfe_emitida', 'nfse'].includes(i.documentType))
                       if (!selectedCompanyId || itens.length === 0) return
                       void danfeService.downloadZip(selectedCompanyId, itens.map((i) => ({
                         documentType: i.documentType as DanfeTipo,
