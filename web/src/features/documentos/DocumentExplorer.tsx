@@ -481,7 +481,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
       setSelectionTagCounts(null)
       return
     }
-    // Contagem de tags usa apenas notas selecionadas na p?gina carregada.
+    // Contagem de tags usa apenas notas selecionadas na página carregada.
     let alive = true
     tagsService.selectionState(selectedCompanyId, selectedItems.map(refOf))
       .then((res) => {
