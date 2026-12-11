@@ -582,6 +582,7 @@ def executar(job_id: str) -> None:
                     documento_nivel = "completo"
                     origem = "sefaz_distdfe"
 
+                    pendencia_motivo = None
                     if doc.eh_resumo:
                         if not chave:
                             erros += 1
@@ -597,13 +598,11 @@ def executar(job_id: str) -> None:
                             xml = _buscar_xml(cliente, chave, _cancelado, empresa)
                             documento_nivel = "completo"
                         except nfe_distribuicao.DistribuicaoError as exc:
-                            # Falha de consChNFe nao interrompe o lote: salva resumo e segue.
-                            erros += 1
-                            log(f"[{item_nsu}] XML completo indisponivel ({exc}); resumo salvo para complementar depois.")
+                            # Falha de consChNFe: segue com resumo, mas so registra pendencia/log
+                            # depois de confirmar que o documento pertence a empresa.
                             xml = doc.xml
                             documento_nivel = "resumo"
-
-                            _registrar_pendencia(client, company_id=empresa, chave=chave, document_type="nfe_recebida", origem="distdfe_resumo", motivo=str(exc))
+                            pendencia_motivo = str(exc)
                     else:
                         documento_nivel = "completo"
 
@@ -651,6 +650,11 @@ def executar(job_id: str) -> None:
                         continue
 
                     chave = dados.chave or chave or f"NSU-{item_nsu}"
+
+                    if pendencia_motivo:
+                        erros += 1
+                        log(f"[{item_nsu}] XML completo indisponivel ({pendencia_motivo}); resumo salvo para complementar depois.")
+                        _registrar_pendencia(client, company_id=empresa, chave=chave, document_type="nfe_recebida", origem="distdfe_resumo", motivo=pendencia_motivo)
                     caminho = f"{empresa}/nfe/{item_nsu}.xml"
                     try:
                         client.storage.from_(settings.storage_bucket).upload(
@@ -865,7 +869,7 @@ def executar(job_id: str) -> None:
         if ignoradas_pertencimento:
             mensagem += f" {ignoradas_pertencimento} documento(s) ignorado(s) por não pertencer(em) ao CNPJ."
         if erros > 0 and parou_em is None:
-            mensagem += f" A busca parou no NSU {ultimo_ok}; inicie novamente para continuar."
+            mensagem += f" Houve erro(s) em item(ns), mas o NSU avan?ou at? {ultimo_ok}; a pr?xima busca continua do pr?ximo NSU."
         if parou_em is not None:
             if classificacao_erro == "rejeicao_cadastro":
                 mensagem += (

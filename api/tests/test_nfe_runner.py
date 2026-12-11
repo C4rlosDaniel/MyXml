@@ -297,7 +297,7 @@ def test_falha_no_xml_completo_para_no_nsu_e_preserva_o_salvo(cenario):
         1: _resposta(_doc(1, "resNFe_v1.01.xsd", RESUMO)),
     }
     FakeDistribuicaoClient.xmls = {
-        CHAVE: dist.DistribuicaoError("641: NF-e indisponível para o emitente", "641")
+        CHAVE: dist.DistribuicaoError("641: NF-e indispon?vel para o emitente", "641")
     }
 
     nfe_runner.executar("job-1")
@@ -307,7 +307,44 @@ def test_falha_no_xml_completo_para_no_nsu_e_preserva_o_salvo(cenario):
     assert cenario.tabelas["nfe_sync_state"][0]["ultimo_nsu"] == 1  # resumo confirmado
     job = cenario.tabelas["nfe_download_runs"][0]
     assert job["status"] == "com_erros"
-    assert "parou no NSU 1" in job["mensagem"]
+    assert "NSU avan?ou at? 1" in job["mensagem"]
+    assert "resumo salvo para complementar depois" in job["log"]
+    # pendencia registrada so porque o resumo pertence a empresa
+    pend = cenario.tabelas.get("nfe_pendencias", [])
+    assert len(pend) == 1
+    assert pend[0]["chave"] == CHAVE
+
+
+RESUMO_OUTRO_CNPJ = f"""<resNFe xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.01">
+<chNFe>{CHAVE}</chNFe><dhEmi>2026-11-18T14:32:00-03:00</dhEmi><vNF>258.90</vNF>
+<CNPJ>48594805000137</CNPJ><CNPJDest>48594805000137</CNPJDest>
+</resNFe>""".encode("utf-8")
+
+
+def test_resumo_sem_xml_completo_de_outro_cnpj_nao_gera_pendencia_nem_erro(cenario):
+    """Caso NSU 272 (MF REPRES): resumo indisponivel no consChNFe e documento de outro CNPJ."""
+    _job(cenario)
+    FakeDistribuicaoClient.respostas = {
+        1: _resposta(_doc(272, "resNFe_v1.01.xsd", RESUMO_OUTRO_CNPJ)),
+    }
+    FakeDistribuicaoClient.xmls = {
+        CHAVE: dist.DistribuicaoError("A SEFAZ n?o devolveu o XML completo da NF-e.", "217")
+    }
+
+    nfe_runner.executar("job-1")
+
+    # Nao deve gravar nota/index nem criar pendencia para documento de terceiro.
+    assert cenario.tabelas.get("nfe_notes", []) == []
+    assert cenario.tabelas.get("nfe_pendencias", []) == []
+    assert cenario.tabelas["nfe_sync_state"][0]["ultimo_nsu"] == 272
+    job = cenario.tabelas["nfe_download_runs"][0]
+    assert job["status"] == "concluido"
+    assert job["erros"] == 0
+    assert "ignorado por" in job["log"].lower() and "pertencer" in job["log"].lower()
+    assert "resumo salvo para complementar depois" not in job["log"]
+    assert job["mensagem"].startswith("0 nota(s) nova(s)")
+    assert "1 documento(s) ignorado(s)" in job["mensagem"]
+    assert "pertencer(em) ao CNPJ" in job["mensagem"]
 
 
 def test_evento_de_cancelamento_atualiza_nota_local(cenario):
