@@ -179,3 +179,62 @@ def executar_limpeza(*, apply: bool = False, limite: int | None = None) -> dict[
     except Exception:
         pass
     return resumo
+
+
+def avisos_expurgo(*, janelas=(80, 90, 95)) -> dict[str, Any]:
+    """Registra avisos antes do expurgo de XML (100 dias)."""
+    client = get_supabase_admin()
+    now = datetime.now(timezone.utc)
+    criados = 0
+    detalhes = []
+    for dias in janelas:
+        inicio = now - timedelta(days=dias + 1)
+        fim = now - timedelta(days=dias)
+        for tabela, coluna_data in FONTES:
+            try:
+                res = (
+                    client.from_(tabela)
+                    .select('id', count='exact')
+                    .gte(coluna_data, inicio.isoformat())
+                    .lt(coluna_data, fim.isoformat())
+                    .not_.is_('storage_path', 'null')
+                    .limit(1)
+                    .execute()
+                )
+                qtd = int(res.count or 0)
+            except Exception:
+                qtd = 0
+            if qtd <= 0:
+                continue
+            code = 'RETENCAO_XML_AVISO'
+            label = f'XMLs perto do expurgo ({dias} dias): {qtd} em {tabela}'
+            try:
+                today = now.date().isoformat()
+                existing = (
+                    client.from_('action_history')
+                    .select('id')
+                    .eq('action_code', code)
+                    .gte('created_at', today + 'T00:00:00+00:00')
+                    .like('action_label', f'%{dias} dias%{tabela}%')
+                    .limit(1)
+                    .execute()
+                    .data or []
+                )
+                if existing:
+                    continue
+                from app.services import action_history_service
+                action_history_service.record_action(
+                    client,
+                    actor={'role': 'sistema', 'full_name': 'Sistema'},
+                    action_code=code,
+                    action_label=label,
+                    module='retencao',
+                    result='alerta',
+                    origin='automatica',
+                    details={'resumo': {'dias': dias, 'tabela': tabela, 'quantidade': qtd, 'retencao_dias': RETENCAO_ARQUIVOS_DIAS}},
+                )
+                criados += 1
+                detalhes.append({'dias': dias, 'tabela': tabela, 'quantidade': qtd})
+            except Exception:
+                pass
+    return {'alerts_created': criados, 'details': detalhes, 'retencao_dias': RETENCAO_ARQUIVOS_DIAS}

@@ -141,7 +141,21 @@ def _start_worker_thread() -> None:
                         certificate_alert_service.verificar_vencimentos()
                     except Exception:
                         logger.exception("alerta de vencimento de certificado falhou")
+                    try:
+                        from app.services import retention_service
+                        retention_service.avisos_expurgo()
+                    except Exception:
+                        logger.exception("aviso de retencao falhou")
                     _last_cert_alert = now
+                # reconciliacao NF-e pendencias (best effort)
+                global _last_reconcile
+                if now - getattr(_loop, '_last_reconcile', 0) > 30 * 60:
+                    try:
+                        from app.services import nfe_reconciliacao_service
+                        nfe_reconciliacao_service.processar_pendencias(limit=10)
+                    except Exception:
+                        logger.exception("reconciliacao NF-e falhou")
+                    _loop._last_reconcile = now
             except Exception:
                 logger.exception("worker automático falhou")
             _time.sleep(int(os.getenv("WORKER_POLL_SECONDS", "120")))
