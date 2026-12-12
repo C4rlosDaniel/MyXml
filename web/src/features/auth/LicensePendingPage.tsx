@@ -52,6 +52,11 @@ export function LicensePendingPage() {
     try {
       await bindDevice(code.trim())
       await refreshLicense()
+      try {
+        sessionStorage.removeItem('myxml-welcome-pending')
+      } catch {
+        // Sem sessionStorage: ignora.
+      }
       success('Código validado! Acesso liberado.')
     } catch (err) {
       showError('Código inválido', err instanceof Error ? err.message : undefined)

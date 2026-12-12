@@ -55,6 +55,11 @@ export function TermsAcceptancePage({ onAccepted }: Props) {
         term_version: TERM_VERSION,
         term_hash: TERM_HASH,
       })
+      try {
+        sessionStorage.removeItem('myxml-welcome-pending')
+      } catch {
+        // Sem sessionStorage: ignora.
+      }
       success('Termo aceito com sucesso.')
       await onAccepted()
     } catch (err) {
