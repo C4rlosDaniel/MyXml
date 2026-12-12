@@ -627,9 +627,9 @@ export function NfeEmitidasPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-txt-primary">NF-e emitida</h1>
           <p className="mt-1 text-sm text-txt-secondary">
-            Busque por período as notas já importadas e atualize na SEFAZ as chaves
-            conhecidas. Para trazer notas novas, importe um lote ou use a integração.
-            A consulta por chave continua disponível para notas específicas.
+            A SEFAZ não disponibiliza lista automática de NF-e emitidas pelo próprio CNPJ.
+            O MyXml atualiza automaticamente as chaves já conhecidas e permite consultar
+            chaves específicas ou importar notas novas.
           </p>
         </div>
         <div className="flex gap-2">
@@ -717,9 +717,9 @@ export function NfeEmitidasPage() {
             </p>
 
             <div className="border-t border-line pt-4">
-              <p className="text-xs font-semibold text-txt-secondary">Consulta por chave (opcional)</p>
+              <p className="text-xs font-semibold text-txt-secondary">Consultar chaves específicas</p>
               <p className="mt-1 text-[11px] text-txt-muted">
-                Use quando quiser consultar ou atualizar notas específicas pela chave de acesso.
+                Cole as chaves (uma por linha) ou importe um arquivo .txt/.csv para consultar/atualizar na SEFAZ.
               </p>
 
               <div className="mt-3">
@@ -740,7 +740,7 @@ export function NfeEmitidasPage() {
 
               <div className="mt-3">
                 <label className="mb-1.5 block text-xs font-medium text-txt-secondary" htmlFor="importar-chaves">
-                  Importar de arquivo (.txt ou .csv)
+                  Carregar chaves de arquivo (.txt ou .csv)
                 </label>
                 <input
                   id="importar-chaves"
@@ -759,13 +759,17 @@ export function NfeEmitidasPage() {
                 disabled={!habilitado || chaves.length === 0}
                 onClick={consultar}
               >
-                <Play className="h-4 w-4" /> Consultar emitidas
+                <Play className="h-4 w-4" /> Consultar chaves na SEFAZ
               </Button>
             </div>
 
             <div className="rounded-sm border border-line bg-subtle p-3">
-              <p className="text-xs font-medium text-txt-secondary">Importar XML da NF-e</p>
-              <div className="mt-2">
+              <p className="text-xs font-medium text-txt-secondary">Trazer notas para o sistema</p>
+              <p className="mt-1 text-[11px] text-txt-muted">
+                Para notas novas, importe o XML do ERP ou envie um lote (ZIP/XML/TXT/CSV).
+                O MyXml extrai as chaves, valida o CNPJ emitente e consulta na SEFAZ.
+              </p>
+              <div className="mt-3">
                 <ImportXmlButton
                   companyId={companyId}
                   disabled={running}
@@ -773,18 +777,6 @@ export function NfeEmitidasPage() {
                   fullWidth
                 />
               </div>
-              <p className="mt-2 text-[11px] text-txt-muted">
-                XMLs do ERP entram na aba de consulta automaticamente. NF-e recebidas também
-                podem ser importadas aqui e são classificadas pelo emitente.
-              </p>
-            </div>
-
-            <div className="rounded-sm border border-line bg-subtle p-3">
-              <p className="text-xs font-medium text-txt-secondary">Importar lote</p>
-              <p className="mt-1 text-[11px] text-txt-muted">
-                Envie vários XMLs em um ZIP ou uma lista de chaves em TXT/CSV. O MyXml
-                extrai as chaves, valida o CNPJ emitente e consulta cada uma na SEFAZ.
-              </p>
               <input
                 ref={loteRef}
                 type="file"
@@ -801,7 +793,7 @@ export function NfeEmitidasPage() {
                 disabled={running || !companyId}
                 onClick={() => loteRef.current?.click()}
               >
-                <Upload className="h-4 w-4" /> Importar lote
+                <Upload className="h-4 w-4" /> Importar lote (ZIP/XML/TXT/CSV)
               </Button>
             </div>
           </div>
