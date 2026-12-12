@@ -23,6 +23,7 @@ import {
   type NfeEmitidaIntegracao,
   type NfeEmitidaNote,
 } from '@/services/nfeEmitidas.service'
+import { apiBaseUrl } from '@/services/config'
 import { tagsService, type Tag } from '@/services/tags.service'
 
 const MAX_CHAVES = 100
@@ -102,6 +103,7 @@ export function NfeEmitidasPage() {
 
   const chaves = extrairChaves(chavesTexto)
   const periodoValido = Boolean(dataInicial && dataFinal && dataInicial <= dataFinal)
+  const endpointIngestao = `${apiBaseUrl.replace(/\/$/, '')}${integracao?.endpoint ?? '/nfe/emitidas/ingest'}`
 
   useEffect(() => {
     if (selectedCompanyId) setCompanyId(selectedCompanyId)
@@ -445,6 +447,31 @@ export function NfeEmitidasPage() {
       success('Token copiado!', 'Guarde em local seguro e use no seu coletor.')
     } catch {
       info('Copie manualmente', 'Selecione o token exibido e copie com Ctrl+C.')
+    }
+  }
+
+  const copiarEndpoint = async () => {
+    try {
+      await navigator.clipboard.writeText(endpointIngestao)
+      success('Endereço copiado!', 'Cole esse endereço na configuração da integração do ERP.')
+    } catch {
+      info('Copie manualmente', 'Selecione o endereço e copie com Ctrl+C.')
+    }
+  }
+
+  const copiarDetalhesIntegracao = async () => {
+    const detalhes = [
+      `URL (POST): ${endpointIngestao}`,
+      'Header: X-Integration-Token: SEU_TOKEN',
+      'Content-Type: application/json',
+      'Body: {"chaves":["CHAVE_44_DIGITOS"]}',
+      'Disparo: ao emitir/autorizar NF-e (modelo 55).',
+    ].join('\n')
+    try {
+      await navigator.clipboard.writeText(detalhes)
+      success('Detalhes copiados!', 'Envie ao responsável pelo ERP e substitua SEU_TOKEN pelo token gerado.')
+    } catch {
+      info('Copie manualmente', 'Não foi possível copiar automaticamente.')
     }
   }
 
@@ -1017,11 +1044,10 @@ export function NfeEmitidasPage() {
           <div className="rounded-sm border border-line bg-subtle p-4">
             <p className="font-medium text-txt-primary">Como funciona</p>
             <p className="mt-1 text-xs leading-relaxed text-txt-secondary">
-              A SEFAZ não lista as NF-e emitidas pelo próprio CNPJ. O token abaixo libera
-              um canal para a fonte que conhece as chaves (ERP, exportação ou contador)
-              enviar até 500 chaves por vez. O MyXml valida CNPJ, modelo 55 e dígito
-              verificador e consulta cada chave no autorizador. Nenhuma nota é emitida,
-              cancelada ou transmitida.
+              Quando seu ERP/sistema emite uma NF-e, ele pode avisar o MyXml automaticamente.
+              Para isso, o ERP precisa de duas informações: o <strong>Endereço</strong> (para onde enviar)
+              e o <strong>Token</strong> (a senha da sua empresa). Ao receber a chave da nota, o MyXml
+              consulta a SEFAZ pelo certificado e baixa o XML. Nada é emitido nem cancelado pelo MyXml.
             </p>
           </div>
 
@@ -1031,6 +1057,29 @@ export function NfeEmitidasPage() {
 
           {!integracaoLoading && integracao && (
             <>
+              <div>
+                <p className="text-xs font-medium text-txt-muted">Endereço (endpoint)</p>
+                <p className="mt-1 text-[11px] text-txt-muted">
+                  Endereço para o ERP/sistema enviar as chaves da sua empresa.
+                </p>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <code className="min-w-0 flex-1 break-all rounded-sm border border-line bg-subtle px-3 py-2 font-mono text-[11px] text-txt-secondary">
+                    {endpointIngestao}
+                  </code>
+                  <Button size="sm" variant="secondary" onClick={() => void copiarEndpoint()}>
+                    <Copy className="h-4 w-4" /> Copiar
+                  </Button>
+                </div>
+                <div className="mt-2">
+                  <Button size="sm" variant="ghost" onClick={() => void copiarDetalhesIntegracao()}>
+                    <Copy className="h-4 w-4" /> Copiar detalhes para o ERP
+                  </Button>
+                  <p className="mt-1 text-[11px] text-txt-muted">
+                    Inclui URL, header, formato e exemplo (substitua SEU_TOKEN pelo token gerado).
+                  </p>
+                </div>
+              </div>
+
               <div>
                 <p className="text-xs font-medium text-txt-muted">Token ativo</p>
                 {integracao.token ? (
