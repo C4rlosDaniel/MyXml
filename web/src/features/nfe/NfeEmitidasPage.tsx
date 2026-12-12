@@ -1,4 +1,4 @@
-import { Download, FileText, Play, RefreshCw, Tag as TagIcon, Trash2 } from 'lucide-react'
+import { Download, FileText, Play, RefreshCw, Search, Tag as TagIcon, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -31,6 +31,23 @@ function extrairChaves(texto: string): string[] {
   return [...new Set(encontradas)]
 }
 
+function dataHoje(): string {
+  const agora = new Date()
+  const local = new Date(agora.getTime() - agora.getTimezoneOffset() * 60000)
+  return local.toISOString().slice(0, 10)
+}
+
+function inicioDoMes(): string {
+  return `${dataHoje().slice(0, 7)}-01`
+}
+
+function formatarPeriodo(valor: string): string {
+  if (!valor) return ''
+  const [ano, mes, dia] = valor.split('-')
+  if (!ano || !mes || !dia) return valor
+  return `${dia}/${mes}/${ano}`
+}
+
 export function NfeEmitidasPage() {
   const navigate = useNavigate()
   const { success, error: showError, info } = useToast()
@@ -39,6 +56,8 @@ export function NfeEmitidasPage() {
   const { beginDownload, endDownload } = useDownloadGuard()
   const canManageTags = profile?.role === 'admin' || profile?.role === 'gestor'
   const [companyId, setCompanyId] = useState(selectedCompanyId ?? '')
+  const [dataInicial, setDataInicial] = useState(inicioDoMes)
+  const [dataFinal, setDataFinal] = useState(dataHoje)
   const [chavesTexto, setChavesTexto] = useState('')
   // Otimista: libera o botão imediatamente; o config só desabilita se o recurso estiver desligado.
   const [habilitado, setHabilitado] = useState(true)
@@ -65,8 +84,10 @@ export function NfeEmitidasPage() {
   const jobIdRef = useRef<string | null>(null)
   const resumingRef = useRef(false)
   const resumeCountRef = useRef(0)
+  const companyIdRef = useRef(companyId)
 
   const chaves = extrairChaves(chavesTexto)
+  const periodoValido = Boolean(dataInicial && dataFinal && dataInicial <= dataFinal)
 
   useEffect(() => {
     if (selectedCompanyId) setCompanyId(selectedCompanyId)
@@ -77,12 +98,18 @@ export function NfeEmitidasPage() {
   }, [])
 
   const carregarNotas = () => {
-    nfeEmitidasService.list(companyId || undefined).then(setNotes).catch(() => undefined)
+    nfeEmitidasService
+      .list(companyId || undefined, { dataInicial, dataFinal })
+      .then(setNotes)
+      .catch(() => undefined)
   }
 
   useEffect(() => {
-    nfeEmitidasService.list(companyId || undefined).then(setNotes).catch(() => undefined)
-  }, [companyId])
+    nfeEmitidasService
+      .list(companyId || undefined, { dataInicial, dataFinal })
+      .then(setNotes)
+      .catch(() => undefined)
+  }, [companyId, dataInicial, dataFinal])
 
   const carregarTags = () => {
     if (!companyId) {
@@ -139,6 +166,25 @@ export function NfeEmitidasPage() {
     startRef.current = false
     endDownload()
   }, [endDownload])
+
+  useEffect(() => {
+    if (companyIdRef.current === companyId) return
+    companyIdRef.current = companyId
+    runIdRef.current += 1
+    pararTimers()
+    startRef.current = false
+    pollingRef.current = false
+    resumingRef.current = false
+    resumeCountRef.current = 0
+    jobIdRef.current = null
+    setRunning(false)
+    setProgress(0)
+    setLog([])
+    setNotes([])
+    setSelected(null)
+    setCheckResult(null)
+    endDownload()
+  }, [companyId, endDownload])
 
   const criarTag = async () => {
     if (!companyId || !newTagName.trim()) return
@@ -200,46 +246,8 @@ export function NfeEmitidasPage() {
     leitor.readAsText(arquivo)
   }
 
-  const consultar = async () => {
-    if (startRef.current || running) return
-    if (!companyId) {
-      info('Selecione uma empresa.')
-      return
-    }
-    if (chaves.length === 0) {
-      info('Informe ao menos uma chave de 44 dígitos.')
-      return
-    }
-    if (chaves.length > MAX_CHAVES) {
-      showError('Muitas chaves', `O limite é de ${MAX_CHAVES} chaves por consulta.`)
-      return
-    }
-
-    startRef.current = true
-    finishedRef.current = false
-    resumingRef.current = false
-    resumeCountRef.current = 0
-    pararTimers()
-    const runId = ++runIdRef.current
-    setRunning(true)
-    setProgress(0)
-    setLog([`[${new Date().toLocaleTimeString('pt-BR')}] Consultando a SEFAZ (NF-e emitida)...`])
-    beginDownload(cancelar)
-
-    let jobId: string
-    try {
-      const job = await nfeEmitidasService.start(companyId, chaves)
-      jobId = job.id
-    } catch (err) {
-      startRef.current = false
-      setRunning(false)
-      endDownload()
-      showError('Não foi possível iniciar a consulta', err instanceof Error ? err.message : undefined)
-      return
-    }
-    if (runId !== runIdRef.current) return
-    jobIdRef.current = jobId
-
+  const iniciarAcompanhamento = (jobId: string) => {
+    const runId = runIdRef.current
     timer.current = window.setInterval(async () => {
       if (pollingRef.current || runId !== runIdRef.current) return
       pollingRef.current = true
@@ -260,7 +268,7 @@ export function NfeEmitidasPage() {
             finishedRef.current = true
             showError(
               'Consulta pausada',
-              'Não foi possível retomar automaticamente. Use "Consultar" novamente.',
+              'Não foi possível retomar automaticamente. Use a busca novamente.',
             )
             return
           }
@@ -283,12 +291,13 @@ export function NfeEmitidasPage() {
           endDownload()
           if (!finishedRef.current) {
             finishedRef.current = true
+            const processadas = job.consultadas + job.ja_existiam
             if (job.status === 'concluido') {
-              success('Consulta concluída!', `${job.consultadas} NF-e consultada(s).`)
-            } else if (job.status === 'com_erros' && job.consultadas > 0) {
+              success('Consulta concluída!', `${processadas} NF-e processada(s).`)
+            } else if (job.status === 'com_erros' && processadas > 0) {
               info(
                 'Consulta parcial',
-                `${job.consultadas} NF-e consultada(s). ${job.mensagem ?? ''}`.trim(),
+                `${processadas} NF-e processada(s). ${job.mensagem ?? ''}`.trim(),
               )
             } else {
               showError('Consulta não concluída', job.mensagem ?? 'Tente novamente.')
@@ -309,6 +318,91 @@ export function NfeEmitidasPage() {
         pollingRef.current = false
       }
     }, 1200)
+  }
+
+  const consultar = async () => {
+    if (startRef.current || running) return
+    if (!companyId) {
+      info('Selecione uma empresa.')
+      return
+    }
+    if (chaves.length === 0) {
+      info('Informe ao menos uma chave de 44 dígitos.')
+      return
+    }
+    if (chaves.length > MAX_CHAVES) {
+      showError('Muitas chaves', `O limite é de ${MAX_CHAVES} chaves por consulta.`)
+      return
+    }
+
+    startRef.current = true
+    finishedRef.current = false
+    resumingRef.current = false
+    resumeCountRef.current = 0
+    pararTimers()
+    runIdRef.current += 1
+    setRunning(true)
+    setProgress(0)
+    setLog([`[${new Date().toLocaleTimeString('pt-BR')}] Consultando a SEFAZ (NF-e emitida)...`])
+    beginDownload(cancelar)
+
+    try {
+      const job = await nfeEmitidasService.start(companyId, chaves)
+      jobIdRef.current = job.id
+      iniciarAcompanhamento(job.id)
+    } catch (err) {
+      startRef.current = false
+      setRunning(false)
+      endDownload()
+      showError('Não foi possível iniciar a consulta', err instanceof Error ? err.message : undefined)
+    }
+  }
+
+  const buscarPeriodo = async () => {
+    if (startRef.current || running) return
+    if (!companyId) {
+      info('Selecione uma empresa.')
+      return
+    }
+    if (!periodoValido) {
+      info('Informe um período válido. A data inicial deve ser menor ou igual à data final.')
+      return
+    }
+
+    startRef.current = true
+    finishedRef.current = false
+    resumingRef.current = false
+    resumeCountRef.current = 0
+    pararTimers()
+    runIdRef.current += 1
+    setRunning(true)
+    setProgress(0)
+    setLog([
+      `[${new Date().toLocaleTimeString('pt-BR')}] Buscando NF-e emitidas de ${formatarPeriodo(dataInicial)} a ${formatarPeriodo(dataFinal)}...`,
+    ])
+    beginDownload(cancelar)
+
+    try {
+      const resultado = await nfeEmitidasService.startByPeriod(companyId, dataInicial, dataFinal)
+      if (!resultado.iniciada || !resultado.job) {
+        startRef.current = false
+        setRunning(false)
+        endDownload()
+        info(
+          'Nenhuma nota no período',
+          resultado.mensagem ?? 'Importe as chaves ou o XML do ERP para este período.',
+        )
+        carregarNotas()
+        return
+      }
+      jobIdRef.current = resultado.job.id
+      iniciarAcompanhamento(resultado.job.id)
+    } catch (err) {
+      startRef.current = false
+      setRunning(false)
+      endDownload()
+      showError('Não foi possível buscar o período', err instanceof Error ? err.message : undefined)
+    }
   }
 
   const baixarXml = async (note: NfeEmitidaNote) => {
@@ -405,7 +499,8 @@ export function NfeEmitidasPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-txt-primary">NF-e emitida</h1>
           <p className="mt-1 text-sm text-txt-secondary">
-            Consulta das notas emitidas pelo CNPJ, a partir das chaves informadas.
+            Busque por período as notas já importadas e atualize na SEFAZ as chaves
+            conhecidas. A consulta por chave continua disponível para notas específicas.
           </p>
         </div>
         <div className="flex gap-2">
@@ -444,33 +539,96 @@ export function NfeEmitidasPage() {
               </select>
             </div>
 
-            <div>
-              <label className="mb-1.5 block text-xs font-medium text-txt-secondary" htmlFor="chaves-nfe-emitida">
-                Chaves de acesso (44 dígitos, uma por linha)
-              </label>
-              <textarea
-                id="chaves-nfe-emitida"
-                className="field min-h-28 w-full p-3 font-mono text-xs focus:border-accent focus:ring-2 focus:ring-accent focus:outline-none"
-                placeholder="35261130720420000294550010000000011000000019"
-                value={chavesTexto}
-                onChange={(event) => setChavesTexto(event.target.value)}
-              />
-              <p className="mt-1 text-xs text-txt-muted">
-                {chaves.length} chave(s) válida(s) • máximo {MAX_CHAVES}
-              </p>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-txt-secondary" htmlFor="data-inicial-nfe-emitida">
+                  Data inicial
+                </label>
+                <input
+                  id="data-inicial-nfe-emitida"
+                  type="date"
+                  className="field h-10 w-full px-3 text-sm focus:border-accent focus:ring-2 focus:ring-accent focus:outline-none"
+                  value={dataInicial}
+                  max={dataFinal || undefined}
+                  onChange={(event) => setDataInicial(event.target.value)}
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-txt-secondary" htmlFor="data-final-nfe-emitida">
+                  Data final
+                </label>
+                <input
+                  id="data-final-nfe-emitida"
+                  type="date"
+                  className="field h-10 w-full px-3 text-sm focus:border-accent focus:ring-2 focus:ring-accent focus:outline-none"
+                  value={dataFinal}
+                  min={dataInicial || undefined}
+                  onChange={(event) => setDataFinal(event.target.value)}
+                />
+              </div>
             </div>
 
-            <div>
-              <label className="mb-1.5 block text-xs font-medium text-txt-secondary" htmlFor="importar-chaves">
-                Importar de arquivo (.txt ou .csv)
-              </label>
-              <input
-                id="importar-chaves"
-                type="file"
-                accept=".txt,.csv"
-                className="w-full text-xs text-txt-secondary file:mr-2 file:rounded-sm file:border-0 file:bg-line file:px-3 file:py-2 file:text-xs file:font-medium file:text-txt-primary"
-                onChange={importarArquivo}
-              />
+            <Button
+              fullWidth
+              loading={running}
+              loadingText="Buscando..."
+              disabled={!habilitado || !companyId || !periodoValido}
+              onClick={buscarPeriodo}
+            >
+              <Search className="h-4 w-4" /> Buscar por período
+            </Button>
+
+            <p className="text-[11px] leading-relaxed text-txt-muted">
+              A SEFAZ não lista as NF-e emitidas pelo próprio CNPJ. A busca por período
+              usa as notas já importadas ou consultadas e atualiza na SEFAZ aquelas que
+              possuem chave de acesso.
+            </p>
+
+            <div className="border-t border-line pt-4">
+              <p className="text-xs font-semibold text-txt-secondary">Consulta por chave (opcional)</p>
+              <p className="mt-1 text-[11px] text-txt-muted">
+                Use quando quiser consultar ou atualizar notas específicas pela chave de acesso.
+              </p>
+
+              <div className="mt-3">
+                <label className="mb-1.5 block text-xs font-medium text-txt-secondary" htmlFor="chaves-nfe-emitida">
+                  Chaves de acesso (44 dígitos, uma por linha)
+                </label>
+                <textarea
+                  id="chaves-nfe-emitida"
+                  className="field min-h-28 w-full p-3 font-mono text-xs focus:border-accent focus:ring-2 focus:ring-accent focus:outline-none"
+                  placeholder="35261130720420000294550010000000011000000019"
+                  value={chavesTexto}
+                  onChange={(event) => setChavesTexto(event.target.value)}
+                />
+                <p className="mt-1 text-xs text-txt-muted">
+                  {chaves.length} chave(s) válida(s). Máximo de {MAX_CHAVES}.
+                </p>
+              </div>
+
+              <div className="mt-3">
+                <label className="mb-1.5 block text-xs font-medium text-txt-secondary" htmlFor="importar-chaves">
+                  Importar de arquivo (.txt ou .csv)
+                </label>
+                <input
+                  id="importar-chaves"
+                  type="file"
+                  accept=".txt,.csv"
+                  className="w-full text-xs text-txt-secondary file:mr-2 file:rounded-sm file:border-0 file:bg-line file:px-3 file:py-2 file:text-xs file:font-medium file:text-txt-primary"
+                  onChange={importarArquivo}
+                />
+              </div>
+
+              <Button
+                fullWidth
+                className="mt-3"
+                loading={running}
+                loadingText="Consultando..."
+                disabled={!habilitado || chaves.length === 0}
+                onClick={consultar}
+              >
+                <Play className="h-4 w-4" /> Consultar emitidas
+              </Button>
             </div>
 
             <div className="rounded-sm border border-line bg-subtle p-3">
@@ -488,16 +646,6 @@ export function NfeEmitidasPage() {
                 podem ser importadas aqui e são classificadas pelo emitente.
               </p>
             </div>
-
-            <Button
-              fullWidth
-              loading={running}
-              loadingText="Consultando..."
-              disabled={!habilitado || chaves.length === 0}
-              onClick={consultar}
-            >
-              <Play className="h-4 w-4" /> Consultar emitidas
-            </Button>
           </div>
         </Card>
 
@@ -540,14 +688,25 @@ export function NfeEmitidasPage() {
       </div>
 
       <Card className="mt-5 p-5">
-        <h2 className="mb-4 flex items-center gap-2 text-sm font-semibold text-txt-primary">
-          <FileText className="h-4 w-4" /> NF-e emitidas consultadas
-        </h2>
+        <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-txt-primary">
+            <FileText className="h-4 w-4" /> NF-e emitidas no período
+          </h2>
+          {periodoValido && (
+            <p className="text-xs text-txt-muted">
+              Notas de {formatarPeriodo(dataInicial)} a {formatarPeriodo(dataFinal)}: {notes.length}
+            </p>
+          )}
+        </div>
         <Table
           columns={columns}
           data={notes}
           rowKey={(row) => row.id}
-          empty={<p className="py-10 text-center text-sm text-txt-muted">Nenhuma NF-e consultada ainda.</p>}
+          empty={
+            <p className="py-10 text-center text-sm text-txt-muted">
+              Nenhuma NF-e emitida no período. Importe as chaves ou o XML do ERP e tente novamente.
+            </p>
+          }
         />
       </Card>
 

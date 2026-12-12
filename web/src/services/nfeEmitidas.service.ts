@@ -21,6 +21,9 @@ export interface NfeEmitidaNote {
 export interface NfeEmitidaJob {
   id: string
   status: 'executando' | 'concluido' | 'com_erros' | 'falhou' | 'interrompido'
+  modo: 'por_chaves' | 'por_periodo'
+  dataInicial: string | null
+  dataFinal: string | null
   progresso: number
   consultadas: number
   ja_existiam: number
@@ -29,6 +32,18 @@ export interface NfeEmitidaJob {
   log: string | null
   total: number
   indice: number
+}
+
+export interface NfeEmitidaPeriodo {
+  dataInicial?: string
+  dataFinal?: string
+}
+
+export interface NfeEmitidaPeriodoResultado {
+  iniciada: boolean
+  total: number
+  mensagem: string | null
+  job?: NfeEmitidaJob
 }
 
 type NfeRow = Record<string, unknown>
@@ -53,6 +68,9 @@ function mapJob(resposta: NfeRow): NfeEmitidaJob {
   return {
     id: String(resposta.id),
     status: String(resposta.status ?? 'executando') as NfeEmitidaJob['status'],
+    modo: String(resposta.modo ?? 'por_chaves') as NfeEmitidaJob['modo'],
+    dataInicial: resposta.data_inicial ? String(resposta.data_inicial) : null,
+    dataFinal: resposta.data_final ? String(resposta.data_final) : null,
     progresso: Number(resposta.progresso ?? 0),
     consultadas: Number(resposta.consultadas ?? 0),
     ja_existiam: Number(resposta.ja_existiam ?? 0),
@@ -65,9 +83,13 @@ function mapJob(resposta: NfeRow): NfeEmitidaJob {
 }
 
 export const nfeEmitidasService = {
-  async list(companyId?: string): Promise<NfeEmitidaNote[]> {
+  async list(companyId?: string, periodo?: NfeEmitidaPeriodo): Promise<NfeEmitidaNote[]> {
     if (!isApiConfigured) return []
-    const sufixo = companyId ? `?company_id=${encodeURIComponent(companyId)}` : ''
+    const params = new URLSearchParams()
+    if (companyId) params.set('company_id', companyId)
+    if (periodo?.dataInicial) params.set('data_inicial', periodo.dataInicial)
+    if (periodo?.dataFinal) params.set('data_final', periodo.dataFinal)
+    const sufixo = params.toString() ? `?${params.toString()}` : ''
     const resposta = await apiRequest<{ items: NfeRow[] }>(`/nfe/emitidas/notes${sufixo}`)
     return (resposta.items ?? []).map(mapNote)
   },
@@ -78,6 +100,27 @@ export const nfeEmitidasService = {
       body: JSON.stringify({ company_id: companyId, chaves }),
     })
     return mapJob(resposta)
+  },
+
+  async startByPeriod(
+    companyId: string,
+    dataInicial: string,
+    dataFinal: string,
+  ): Promise<NfeEmitidaPeriodoResultado> {
+    const resposta = await apiRequest<NfeRow>('/nfe/emitidas/consultas/periodo', {
+      method: 'POST',
+      body: JSON.stringify({
+        company_id: companyId,
+        data_inicial: dataInicial,
+        data_final: dataFinal,
+      }),
+    })
+    return {
+      iniciada: Boolean(resposta.iniciada),
+      total: Number(resposta.total ?? 0),
+      mensagem: resposta.mensagem ? String(resposta.mensagem) : null,
+      job: resposta.job ? mapJob(resposta.job as NfeRow) : undefined,
+    }
   },
 
   async getJob(jobId: string): Promise<NfeEmitidaJob> {

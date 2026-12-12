@@ -6,7 +6,8 @@ importação) e cada uma é apenas consultada; o XML é guardado localmente.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import re
+from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from fastapi.responses import Response
@@ -27,6 +28,63 @@ NOTAS = (
     "emitente_cnpj, destinatario_cnpj, storage_path"
 )
 MAX_CHAVES = 100
+MAX_CHAVES_PERIODO = 500
+
+
+def _normalizar_data(valor: str | None, *, fim: bool = False) -> str | None:
+    """Valida AAAA-MM-DD e devolve o limite ISO usado no filtro de emitida_em."""
+    if not valor:
+        return None
+    texto = str(valor).strip()
+    try:
+        datetime.strptime(texto, "%Y-%m-%d")
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422, detail="Informe as datas no formato AAAA-MM-DD."
+        ) from exc
+    return f"{texto}T23:59:59.999999" if fim else f"{texto}T00:00:00"
+
+
+def _periodo(payload: dict) -> tuple[date, date]:
+    """Le e valida data_inicial/data_final do payload da busca por periodo."""
+    bruto_ini = payload.get("data_inicial")
+    bruto_fim = payload.get("data_final")
+    if not bruto_ini or not bruto_fim:
+        raise HTTPException(status_code=422, detail="Informe a data inicial e a data final.")
+    try:
+        inicio = datetime.strptime(str(bruto_ini).strip(), "%Y-%m-%d").date()
+        fim = datetime.strptime(str(bruto_fim).strip(), "%Y-%m-%d").date()
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422, detail="Informe as datas no formato AAAA-MM-DD."
+        ) from exc
+    if inicio > fim:
+        raise HTTPException(
+            status_code=422, detail="A data inicial nao pode ser maior que a data final."
+        )
+    return inicio, fim
+
+
+def _chaves_do_periodo(client, empresa: str, inicio: date, fim: date) -> list[str]:
+    """Chaves de NF-e emitidas ja conhecidas dentro do periodo informado."""
+    query = (
+        client.from_("nfe_emitidas_notes")
+        .select("chave")
+        .eq("company_id", empresa)
+        .gte("emitida_em", f"{inicio.isoformat()}T00:00:00")
+        .lte("emitida_em", f"{fim.isoformat()}T23:59:59.999999")
+        .order("emitida_em", desc=False)
+        .limit(MAX_CHAVES_PERIODO + 1)
+    )
+    rows = query.execute().data or []
+    chaves: list[str] = []
+    vistas: set[str] = set()
+    for row in rows:
+        chave = re.sub(r"\D", "", str(row.get("chave") or ""))
+        if len(chave) == 44 and chave not in vistas:
+            vistas.add(chave)
+            chaves.append(chave)
+    return chaves
 
 
 def _guard() -> None:
@@ -46,6 +104,8 @@ def _acesso(empresa: str, user: dict, client) -> None:
 def listar_notas(
     user: dict = Depends(get_current_user),
     company_id: str | None = Query(default=None),
+    data_inicial: str | None = Query(default=None),
+    data_final: str | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ) -> dict:
@@ -58,6 +118,12 @@ def listar_notas(
         query = query.in_("company_id", ids)
     if company_id:
         query = query.eq("company_id", company_id)
+    inicio = _normalizar_data(data_inicial)
+    fim = _normalizar_data(data_final, fim=True)
+    if inicio:
+        query = query.gte("emitida_em", inicio)
+    if fim:
+        query = query.lte("emitida_em", fim)
     itens = query.range(offset, offset + limit - 1).execute().data or []
     return {"items": itens, "total": len(itens)}
 
@@ -315,6 +381,77 @@ def iniciar_consulta(
         raise HTTPException(status_code=400, detail="Não foi possível iniciar a consulta.")
     background_tasks.add_task(nfe_emitidas_runner.executar, str(job.data[0]["id"]))
     return job.data[0]
+
+
+@router.post("/consultas/periodo")
+def iniciar_consulta_periodo(
+    payload: dict,
+    background_tasks: BackgroundTasks,
+    user: dict = Depends(get_current_user),
+) -> dict:
+    """Busca por periodo sobre as NF-e emitidas ja conhecidas.
+
+    A SEFAZ nao disponibiliza a listagem de NF-e emitidas pelo proprio CNPJ
+    (distDFe/cStat 641). O periodo filtra as notas ja importadas/consultadas e
+    a execucao reconsulta na SEFAZ apenas as chaves conhecidas do periodo.
+    """
+    _guard()
+    client = get_supabase_admin()
+    empresa = str(payload.get("company_id", "")).strip()
+    if not empresa:
+        raise HTTPException(status_code=422, detail="Empresa não informada.")
+    _acesso(empresa, user, client)
+
+    inicio, fim = _periodo(payload)
+    chaves = _chaves_do_periodo(client, empresa, inicio, fim)
+    if not chaves:
+        return {
+            "iniciada": False,
+            "total": 0,
+            "mensagem": (
+                "Nenhuma NF-e emitida foi encontrada no período. "
+                "Importe as chaves ou o XML do ERP para este período e tente novamente."
+            ),
+        }
+    if len(chaves) > MAX_CHAVES_PERIODO:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"O período tem mais de {MAX_CHAVES_PERIODO} notas. "
+                "Reduza o período para atualizar em etapas."
+            ),
+        )
+
+    nfe_emitidas_runner.marcar_interrompidas(empresa)
+    em_andamento = (
+        client.from_("nfe_emitidas_runs")
+        .select("id")
+        .eq("company_id", empresa)
+        .eq("status", "executando")
+        .limit(1)
+        .execute()
+        .data
+    )
+    if em_andamento:
+        raise HTTPException(
+            status_code=409, detail="Já existe uma consulta de NF-e emitida em andamento."
+        )
+
+    job = client.from_("nfe_emitidas_runs").insert({
+        "company_id": empresa,
+        "user_id": user["id"],
+        "status": "executando",
+        "modo": "por_periodo",
+        "data_inicial": inicio.isoformat(),
+        "data_final": fim.isoformat(),
+        "chaves": chaves,
+        "total": len(chaves),
+        "log": "Na fila...",
+    }).execute()
+    if not job.data:
+        raise HTTPException(status_code=400, detail="Não foi possível iniciar a consulta.")
+    background_tasks.add_task(nfe_emitidas_runner.executar, str(job.data[0]["id"]))
+    return {"iniciada": True, "total": len(chaves), "job": job.data[0]}
 
 
 @router.get("/consultas/{job_id}")
