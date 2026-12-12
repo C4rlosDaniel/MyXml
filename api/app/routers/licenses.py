@@ -247,4 +247,10 @@ async def apagar_usuario(
     except Exception as exc:  # noqa: BLE001 - limpeza auxiliar
         logger.warning("falha na limpeza após excluir o usuário %s: %s", user_id, exc)
     msg = "Usuário e dados relacionados removidos do sistema." if payload.delete_data else "Usuário removido do sistema."
+    try:
+        from app.routers.profiles import _invalidate_profiles_cache
+
+        _invalidate_profiles_cache()
+    except Exception as exc:  # noqa: BLE001 - invalida??o auxiliar
+        logger.warning("falha ao invalidar cache de perfis ap?s excluir usu?rio %s: %s", user_id, exc)
     return {"message": msg}

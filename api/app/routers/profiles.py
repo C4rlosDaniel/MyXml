@@ -64,13 +64,15 @@ def criar_perfil(
     actor: dict = Depends(gestor_or_admin),
 ) -> dict:
     _guard()
-    return profile_service.create_profile(
+    result = profile_service.create_profile(
         actor,
         payload.model_dump(),
         client=get_supabase_admin(),
         ip=request.client.host if request.client else None,
         user_agent=request.headers.get("user-agent"),
     )
+    _invalidate_profiles_cache()
+    return result
 
 
 @router.patch("/{user_id}", response_model=ProfileOut)
@@ -81,9 +83,11 @@ def atualizar_perfil(
 ) -> dict:
     _guard()
     dados = {k: v for k, v in payload.model_dump().items() if v is not None}
-    return profile_service.update_profile(
+    result = profile_service.update_profile(
         actor, user_id, dados, client=get_supabase_admin()
     )
+    _invalidate_profiles_cache()
+    return result
 
 
 @router.delete("/{user_id}", response_model=MessageOut)

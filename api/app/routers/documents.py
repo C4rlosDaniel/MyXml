@@ -980,7 +980,7 @@ def _fallback_sync_state(client, company_id: str, tipo: str) -> dict | None:
         "nfe_recebida": "nfe_download_runs",
         "nfe_emitida": "nfe_emitidas_runs",
         "nfse": "nfse_download_runs",
-        "nfce": "nfce_download_runs",
+        "nfce": "download_runs",
     }
     table = run_tables.get(tipo)
     if not table:

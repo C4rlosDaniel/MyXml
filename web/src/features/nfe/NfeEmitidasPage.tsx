@@ -40,7 +40,8 @@ export function NfeEmitidasPage() {
   const canManageTags = profile?.role === 'admin' || profile?.role === 'gestor'
   const [companyId, setCompanyId] = useState(selectedCompanyId ?? '')
   const [chavesTexto, setChavesTexto] = useState('')
-  const [habilitado, setHabilitado] = useState(false)
+  // Otimista: libera o botão imediatamente; o config só desabilita se o recurso estiver desligado.
+  const [habilitado, setHabilitado] = useState(true)
   const [running, setRunning] = useState(false)
   const [progress, setProgress] = useState(0)
   const [log, setLog] = useState<string[]>([])

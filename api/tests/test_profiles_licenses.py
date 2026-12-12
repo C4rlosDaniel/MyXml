@@ -341,3 +341,50 @@ def test_maquina_valida_somente_com_o_token_original():
     assert device_service.find_machine(client, "u1", "outro-token") is None
     # O banco não guarda o token em texto puro.
     assert client.store["user_machines"][0]["identifier_hash"] != "token-secreto"
+
+
+def test_profiles_cache_invalida_ao_mutar(monkeypatch):
+    """Regressao: lista de perfis tem cache de 60 seg; mutacoes devem invalida-lo.
+
+    Sem invalidar, um perfil apagado/criado/editado continuava aparecendo (ou
+    nao aparecia) ate o TTL expirar, dando a impressao de que a acao nao teve
+    efeito.
+    """
+    from app.routers import profiles as profiles_router
+    from app.services import profile_service
+
+    fake_client = object()
+    monkeypatch.setattr(profiles_router.settings, "mock_mode", False)
+    monkeypatch.setattr(profiles_router, "get_supabase_admin", lambda: fake_client)
+
+    def _seed_cache():
+        profiles_router._PROFILES_CACHE["actor-1"] = (9999999999.0, {"items": [{"id": "stale"}]})
+        profiles_router._PROFILES_CACHE["actor-2"] = (9999999999.0, {"items": [{"id": "other"}]})
+
+    actor = {"id": "admin-1", "role": "admin"}
+
+    # create
+    _seed_cache()
+    monkeypatch.setattr(profile_service, "create_profile", lambda *a, **k: {"profile": {"id": "new"}})
+    profiles_router.criar_perfil(
+        payload=SimpleNamespace(model_dump=lambda: {"full_name": "N", "email": "e@e.com"}),
+        request=SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"), headers={}),
+        actor=actor,
+    )
+    assert profiles_router._PROFILES_CACHE == {}
+
+    # update
+    _seed_cache()
+    monkeypatch.setattr(profile_service, "update_profile", lambda *a, **k: {"id": "u1"})
+    profiles_router.atualizar_perfil(
+        user_id="u1",
+        payload=SimpleNamespace(model_dump=lambda: {"full_name": "Novo"}),
+        actor=actor,
+    )
+    assert profiles_router._PROFILES_CACHE == {}
+
+    # delete
+    _seed_cache()
+    monkeypatch.setattr(profile_service, "delete_profile", lambda *a, **k: None)
+    profiles_router.excluir_perfil(user_id="u1", actor=actor)
+    assert profiles_router._PROFILES_CACHE == {}

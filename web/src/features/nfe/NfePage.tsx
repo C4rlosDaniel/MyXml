@@ -31,7 +31,8 @@ export function NfePage() {
   const [companyId, setCompanyId] = useState(selectedCompanyId ?? '')
   const [nsuIni, setNsuIni] = useState('')
   const [nsuFim, setNsuFim] = useState('')
-  const [habilitado, setHabilitado] = useState(false)
+  // Otimista: libera o botão imediatamente; o config só desabilita se o recurso estiver desligado.
+  const [habilitado, setHabilitado] = useState(true)
   const [running, setRunning] = useState(false)
   const [progress, setProgress] = useState(0)
   const [jobStatus, setJobStatus] = useState('')
@@ -64,14 +65,35 @@ export function NfePage() {
     }).catch(() => undefined)
   }, [])
 
-  const carregarNotas = () => {
-    nfeService.list(companyId || undefined).then(setNotes).catch(() => undefined)
+  const companyIdRef = useRef(companyId)
+  useEffect(() => { companyIdRef.current = companyId }, [companyId])
+
+  const carregarNotas = (id = companyIdRef.current) => {
+    nfeService.list(id || undefined).then(setNotes).catch(() => undefined)
   }
 
   useEffect(() => {
-    nfeService.list(companyId || undefined).then(setNotes).catch(() => undefined)
+    // Troca de empresa/certificado: interrompe polling local e limpa estado para evitar convergência.
+    runIdRef.current += 1
+    if (timer.current) { window.clearInterval(timer.current); timer.current = null }
+    startRef.current = false
+    pollingRef.current = false
+    resumingRef.current = false
+    resumeCountRef.current = 0
+    setRunning(false)
+    setProgress(0)
+    setJobStatus('')
+    setLog([])
+    setNotes([])
+    jobIdRef.current = null
+
+    nfeService.list(companyId || undefined).then((rows) => {
+      if (companyIdRef.current === companyId) setNotes(rows)
+    }).catch(() => undefined)
     if (companyId) {
-      nfeService.throttle(companyId).then(setThrottle).catch(() => setThrottle(null))
+      nfeService.throttle(companyId).then((t) => {
+        if (companyIdRef.current === companyId) setThrottle(t)
+      }).catch(() => { if (companyIdRef.current === companyId) setThrottle(null) })
     } else {
       setThrottle(null)
     }
