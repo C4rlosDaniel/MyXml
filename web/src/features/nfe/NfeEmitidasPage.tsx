@@ -1,4 +1,4 @@
-import { Download, FileText, Play, RefreshCw, Search, Tag as TagIcon, Trash2 } from 'lucide-react'
+import { Copy, Download, FileText, KeyRound, Play, RefreshCw, Search, Tag as TagIcon, Trash2, Upload } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -20,8 +20,10 @@ import {
   formatarChaveNfe,
   formatarDataNfe,
   nfeEmitidasService,
+  type NfeEmitidaIntegracao,
   type NfeEmitidaNote,
 } from '@/services/nfeEmitidas.service'
+import { apiBaseUrl } from '@/services/config'
 import { tagsService, type Tag } from '@/services/tags.service'
 
 const MAX_CHAVES = 100
@@ -46,6 +48,12 @@ function formatarPeriodo(valor: string): string {
   const [ano, mes, dia] = valor.split('-')
   if (!ano || !mes || !dia) return valor
   return `${dia}/${mes}/${ano}`
+}
+
+function formatarDataHora(valor: string | null): string {
+  if (!valor) return '—'
+  const data = new Date(valor)
+  return Number.isNaN(data.getTime()) ? valor : data.toLocaleString('pt-BR')
 }
 
 export function NfeEmitidasPage() {
@@ -75,6 +83,12 @@ export function NfeEmitidasPage() {
   const [docTagsLoading, setDocTagsLoading] = useState(false)
   const [checkResult, setCheckResult] = useState<{ok:boolean; resumo:string; itens:{item:string;status:string;detalhe:string}[]} | null>(null)
   const [checking, setChecking] = useState(false)
+  const [loteImporting, setLoteImporting] = useState(false)
+  const [integracaoOpen, setIntegracaoOpen] = useState(false)
+  const [integracao, setIntegracao] = useState<NfeEmitidaIntegracao | null>(null)
+  const [integracaoLoading, setIntegracaoLoading] = useState(false)
+  const [tokenGerado, setTokenGerado] = useState('')
+  const [tokenAviso, setTokenAviso] = useState('')
   const timer = useRef<number | null>(null)
   const logRef = useRef<HTMLDivElement | null>(null)
   const startRef = useRef(false)
@@ -85,9 +99,13 @@ export function NfeEmitidasPage() {
   const resumingRef = useRef(false)
   const resumeCountRef = useRef(0)
   const companyIdRef = useRef(companyId)
+  const loteRef = useRef<HTMLInputElement>(null)
 
   const chaves = extrairChaves(chavesTexto)
   const periodoValido = Boolean(dataInicial && dataFinal && dataInicial <= dataFinal)
+  const endpointIngestao = `${apiBaseUrl.replace(/\/$/, '')}${
+    integracao?.endpoint ?? '/nfe/emitidas/ingest'
+  }`
 
   useEffect(() => {
     if (selectedCompanyId) setCompanyId(selectedCompanyId)
@@ -320,6 +338,120 @@ export function NfeEmitidasPage() {
     }, 1200)
   }
 
+  const acompanharLote = (jobId: string, mensagem: string) => {
+    startRef.current = true
+    finishedRef.current = false
+    resumingRef.current = false
+    resumeCountRef.current = 0
+    pararTimers()
+    runIdRef.current += 1
+    setRunning(true)
+    setProgress(0)
+    setLog([`[${new Date().toLocaleTimeString('pt-BR')}] ${mensagem}`])
+    beginDownload(cancelar)
+    jobIdRef.current = jobId
+    iniciarAcompanhamento(jobId)
+  }
+
+  const importarLote = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const arquivo = event.target.files?.[0]
+    event.target.value = ''
+    if (!arquivo) return
+    if (!companyId) {
+      info('Selecione uma empresa.')
+      return
+    }
+    if (startRef.current || running) {
+      info('Aguarde a consulta atual terminar para importar outro lote.')
+      return
+    }
+    setLoteImporting(true)
+    try {
+      const resultado = await nfeEmitidasService.importarLote(companyId, arquivo)
+      if (resultado.job) {
+        acompanharLote(
+          resultado.job.id,
+          `Lote importado: ${resultado.novas} chave(s) nova(s). Consultando a SEFAZ...`,
+        )
+        info('Lote importado', resultado.mensagem ?? 'Consultando as chaves na SEFAZ.')
+      } else if (resultado.ok) {
+        success('Lote processado', resultado.mensagem ?? 'Nenhuma chave nova.')
+      } else {
+        info('Lote recebido', resultado.mensagem ?? 'Nenhuma chave nova.')
+      }
+      if (resultado.rejeitadas > 0 && resultado.detalhes.length > 0) {
+        info(
+          `${resultado.rejeitadas} chave(s) rejeitada(s)`,
+          resultado.detalhes.slice(0, 2).map((item) => item.motivo).join(' • '),
+        )
+      }
+      carregarNotas()
+    } catch (err) {
+      showError('Não foi possível importar o lote', err instanceof Error ? err.message : undefined)
+    } finally {
+      setLoteImporting(false)
+    }
+  }
+
+  const abrirIntegracao = async () => {
+    if (!companyId) {
+      info('Selecione uma empresa.')
+      return
+    }
+    setIntegracaoOpen(true)
+    setTokenGerado('')
+    setTokenAviso('')
+    setIntegracaoLoading(true)
+    try {
+      setIntegracao(await nfeEmitidasService.integracao(companyId))
+    } catch (err) {
+      showError('Não foi possível carregar a integração', err instanceof Error ? err.message : undefined)
+    } finally {
+      setIntegracaoLoading(false)
+    }
+  }
+
+  const gerarToken = async () => {
+    if (!companyId) return
+    setIntegracaoLoading(true)
+    try {
+      const resultado = await nfeEmitidasService.gerarToken(companyId)
+      setTokenGerado(resultado.token)
+      setTokenAviso(resultado.aviso)
+      setIntegracao(await nfeEmitidasService.integracao(companyId))
+      success('Token gerado!', 'Copie agora; ele não será exibido novamente.')
+    } catch (err) {
+      showError('Não foi possível gerar o token', err instanceof Error ? err.message : undefined)
+    } finally {
+      setIntegracaoLoading(false)
+    }
+  }
+
+  const revogarToken = async () => {
+    if (!companyId) return
+    setIntegracaoLoading(true)
+    try {
+      await nfeEmitidasService.revogarToken(companyId)
+      setTokenGerado('')
+      setTokenAviso('')
+      setIntegracao(await nfeEmitidasService.integracao(companyId))
+      success('Token revogado.', 'A integração desta empresa foi desativada.')
+    } catch (err) {
+      showError('Não foi possível revogar o token', err instanceof Error ? err.message : undefined)
+    } finally {
+      setIntegracaoLoading(false)
+    }
+  }
+
+  const copiarToken = async () => {
+    try {
+      await navigator.clipboard.writeText(tokenGerado)
+      success('Token copiado!', 'Guarde em local seguro e use no seu coletor.')
+    } catch {
+      info('Copie manualmente', 'Selecione o token exibido e copie com Ctrl+C.')
+    }
+  }
+
   const consultar = async () => {
     if (startRef.current || running) return
     if (!companyId) {
@@ -500,10 +632,14 @@ export function NfeEmitidasPage() {
           <h1 className="text-2xl font-semibold tracking-tight text-txt-primary">NF-e emitida</h1>
           <p className="mt-1 text-sm text-txt-secondary">
             Busque por período as notas já importadas e atualize na SEFAZ as chaves
-            conhecidas. A consulta por chave continua disponível para notas específicas.
+            conhecidas. Para trazer notas novas, importe um lote ou use a integração.
+            A consulta por chave continua disponível para notas específicas.
           </p>
         </div>
         <div className="flex gap-2">
+          <Button variant="secondary" size="sm" onClick={() => void abrirIntegracao()}>
+            <KeyRound className="h-4 w-4" /> Integração
+          </Button>
           <Button variant="secondary" size="sm" onClick={() => setTagsOpen(true)}>
             <TagIcon className="h-4 w-4" /> Etiquetas
           </Button>
@@ -645,6 +781,32 @@ export function NfeEmitidasPage() {
                 XMLs do ERP entram na aba de consulta automaticamente. NF-e recebidas também
                 podem ser importadas aqui e são classificadas pelo emitente.
               </p>
+            </div>
+
+            <div className="rounded-sm border border-line bg-subtle p-3">
+              <p className="text-xs font-medium text-txt-secondary">Importar lote</p>
+              <p className="mt-1 text-[11px] text-txt-muted">
+                Envie vários XMLs em um ZIP ou uma lista de chaves em TXT/CSV. O MyXml
+                extrai as chaves, valida o CNPJ emitente e consulta cada uma na SEFAZ.
+              </p>
+              <input
+                ref={loteRef}
+                type="file"
+                accept=".zip,.xml,.csv,.txt"
+                className="hidden"
+                onChange={(event) => void importarLote(event)}
+              />
+              <Button
+                fullWidth
+                variant="secondary"
+                className="mt-2"
+                loading={loteImporting}
+                loadingText="Enviando lote..."
+                disabled={running || !companyId}
+                onClick={() => loteRef.current?.click()}
+              >
+                <Upload className="h-4 w-4" /> Importar lote
+              </Button>
             </div>
           </div>
         </Card>
@@ -852,6 +1014,133 @@ export function NfeEmitidasPage() {
               ))
             )}
           </div>
+        </div>
+      </Modal>
+
+      <Modal
+        open={integracaoOpen}
+        onOpenChange={setIntegracaoOpen}
+        title="Integração da NF-e emitida"
+        description="Envie as chaves do seu ERP, exportação ou script para o MyXml consultar a SEFAZ."
+        size="lg"
+        footer={<Button variant="secondary" onClick={() => setIntegracaoOpen(false)}>Fechar</Button>}
+      >
+        <div className="space-y-5 text-sm">
+          <div className="rounded-sm border border-line bg-subtle p-4">
+            <p className="font-medium text-txt-primary">Como funciona</p>
+            <p className="mt-1 text-xs leading-relaxed text-txt-secondary">
+              A SEFAZ não lista as NF-e emitidas pelo próprio CNPJ. O token abaixo libera
+              um canal para a fonte que conhece as chaves (ERP, exportação ou contador)
+              enviar até 500 chaves por vez. O MyXml valida CNPJ, modelo 55 e dígito
+              verificador e consulta cada chave no autorizador. Nenhuma nota é emitida,
+              cancelada ou transmitida.
+            </p>
+          </div>
+
+          {integracaoLoading && (
+            <p className="text-xs text-txt-muted">Carregando integração...</p>
+          )}
+
+          {!integracaoLoading && integracao && (
+            <>
+              <div>
+                <p className="text-xs font-medium text-txt-muted">Token ativo</p>
+                {integracao.token ? (
+                  <div className="mt-1 rounded-sm border border-line p-3">
+                    <p className="font-mono text-xs text-txt-primary">
+                      {integracao.token.prefixo}••••••••
+                    </p>
+                    <p className="mt-1 text-xs text-txt-muted">
+                      Criado em {formatarDataHora(integracao.token.criadoEm)}.
+                      {integracao.token.ultimoUsoEm
+                        ? ` Último uso em ${formatarDataHora(integracao.token.ultimoUsoEm)}.`
+                        : ' Ainda não utilizado.'}
+                    </p>
+                  </div>
+                ) : (
+                  <p className="mt-1 text-xs text-txt-muted">
+                    Nenhum token ativo. Gere um token para liberar a integração desta empresa.
+                  </p>
+                )}
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button size="sm" loading={integracaoLoading} onClick={() => void gerarToken()}>
+                    <KeyRound className="h-4 w-4" />
+                    {integracao.token ? 'Gerar novo token' : 'Gerar token'}
+                  </Button>
+                  {integracao.token && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => void revogarToken()}
+                    >
+                      Revogar token
+                    </Button>
+                  )}
+                </div>
+                {integracao.token && (
+                  <p className="mt-2 text-[11px] text-txt-muted">
+                    Gerar um novo token revoga o anterior automaticamente. O segredo só
+                    aparece uma vez.
+                  </p>
+                )}
+              </div>
+
+              {tokenGerado && (
+                <div className="rounded-sm border border-accent-border bg-accent-soft p-4">
+                  <p className="text-xs font-semibold text-txt-primary">Copie o token agora</p>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <code className="min-w-0 flex-1 break-all rounded-sm bg-surface px-3 py-2 font-mono text-xs text-txt-primary">
+                      {tokenGerado}
+                    </code>
+                    <Button size="sm" variant="secondary" onClick={() => void copiarToken()}>
+                      <Copy className="h-4 w-4" /> Copiar
+                    </Button>
+                  </div>
+                  <p className="mt-2 text-[11px] text-txt-muted">{tokenAviso}</p>
+                </div>
+              )}
+
+              <div>
+                <p className="text-xs font-medium text-txt-muted">Endpoint</p>
+                <code className="mt-1 block break-all rounded-sm border border-line bg-subtle px-3 py-2 font-mono text-xs text-txt-primary">
+                  {endpointIngestao}
+                </code>
+                <pre className="mt-2 overflow-x-auto rounded-sm border border-line bg-subtle p-3 text-[11px] text-txt-secondary">{`curl -X POST ${endpointIngestao} \\
+  -H "X-Integration-Token: SEU_TOKEN" \\
+  -H "Content-Type: application/json" \\
+  -d '{"chaves":["35261130720420000294550010000000011000000019"]}'`}</pre>
+                <p className="mt-2 text-[11px] text-txt-muted">
+                  Também aceita <code>Authorization: Bearer SEU_TOKEN</code> e o campo
+                  opcional <code>arquivo_base64</code> (ZIP, XML, TXT ou CSV). O token é
+                  por empresa e só permite enviar chaves/arquivo.
+                </p>
+              </div>
+
+              <div>
+                <p className="text-xs font-medium text-txt-muted">Última ingestão</p>
+                {integracao.ultimaIngestao ? (
+                  <div className="mt-1 text-xs text-txt-secondary">
+                    <p>
+                      {formatarDataHora(integracao.ultimaIngestao.criadoEm)} •{' '}
+                      {integracao.ultimaIngestao.origem}
+                      {integracao.ultimaIngestao.nomeArquivo
+                        ? ` • ${integracao.ultimaIngestao.nomeArquivo}`
+                        : ''}
+                    </p>
+                    <p className="mt-1">
+                      {integracao.ultimaIngestao.novas} nova(s),{' '}
+                      {integracao.ultimaIngestao.duplicadas} duplicada(s),{' '}
+                      {integracao.ultimaIngestao.rejeitadas} rejeitada(s).
+                    </p>
+                  </div>
+                ) : (
+                  <p className="mt-1 text-xs text-txt-muted">
+                    Nenhuma ingestão registrada ainda.
+                  </p>
+                )}
+              </div>
+            </>
+          )}
         </div>
       </Modal>
     </div>

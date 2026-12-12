@@ -1,6 +1,6 @@
 /* NF-e emitida pelo CNPJ — consulta por chave, somente leitura. */
 
-import { apiDownload, apiRequest } from './api.client'
+import { apiDownload, apiRequest, apiUpload } from './api.client'
 import { isApiConfigured } from './config'
 import { formatarChaveNfe, formatarDataNfe } from './nfe.service'
 
@@ -21,7 +21,7 @@ export interface NfeEmitidaNote {
 export interface NfeEmitidaJob {
   id: string
   status: 'executando' | 'concluido' | 'com_erros' | 'falhou' | 'interrompido'
-  modo: 'por_chaves' | 'por_periodo'
+  modo: 'por_chaves' | 'por_periodo' | 'automatico'
   dataInicial: string | null
   dataFinal: string | null
   progresso: number
@@ -44,6 +44,47 @@ export interface NfeEmitidaPeriodoResultado {
   total: number
   mensagem: string | null
   job?: NfeEmitidaJob
+}
+
+export interface NfeEmitidaLoteResultado {
+  ok: boolean
+  recebidas: number
+  validas: number
+  novas: number
+  duplicadas: number
+  rejeitadas: number
+  restantes: number
+  emAndamento: boolean
+  mensagem: string | null
+  job: NfeEmitidaJob | null
+  detalhes: { chave: string; motivo: string }[]
+}
+
+export interface NfeEmitidaIntegracaoToken {
+  id: string
+  prefixo: string
+  label: string | null
+  criadoEm: string | null
+  ultimoUsoEm: string | null
+}
+
+export interface NfeEmitidaUltimaIngestao {
+  id: string
+  origem: string
+  nomeArquivo: string | null
+  recebidas: number
+  validas: number
+  novas: number
+  duplicadas: number
+  rejeitadas: number
+  mensagem: string | null
+  criadoEm: string | null
+}
+
+export interface NfeEmitidaIntegracao {
+  token: NfeEmitidaIntegracaoToken | null
+  ultimaIngestao: NfeEmitidaUltimaIngestao | null
+  endpoint: string
 }
 
 type NfeRow = Record<string, unknown>
@@ -79,6 +120,59 @@ function mapJob(resposta: NfeRow): NfeEmitidaJob {
     log: resposta.log ? String(resposta.log) : null,
     total: Number(resposta.total ?? 0),
     indice: Number(resposta.indice ?? 0),
+  }
+}
+
+function mapLote(resposta: NfeRow): NfeEmitidaLoteResultado {
+  const detalhes = Array.isArray(resposta.detalhes)
+    ? resposta.detalhes.map((item) => {
+        const linha = item as NfeRow
+        return { chave: String(linha.chave ?? ''), motivo: String(linha.motivo ?? '') }
+      })
+    : []
+  return {
+    ok: Boolean(resposta.ok),
+    recebidas: Number(resposta.recebidas ?? 0),
+    validas: Number(resposta.validas ?? 0),
+    novas: Number(resposta.novas ?? 0),
+    duplicadas: Number(resposta.duplicadas ?? 0),
+    rejeitadas: Number(resposta.rejeitadas ?? 0),
+    restantes: Number(resposta.restantes ?? 0),
+    emAndamento: Boolean(resposta.em_andamento),
+    mensagem: resposta.mensagem ? String(resposta.mensagem) : null,
+    job: resposta.job ? mapJob(resposta.job as NfeRow) : null,
+    detalhes,
+  }
+}
+
+function mapIntegracao(resposta: NfeRow): NfeEmitidaIntegracao {
+  const brutoToken = resposta.token as NfeRow | null
+  const brutoUltima = resposta.ultima_ingestao as NfeRow | null
+  return {
+    token: brutoToken
+      ? {
+          id: String(brutoToken.id),
+          prefixo: String(brutoToken.token_prefix ?? ''),
+          label: brutoToken.label ? String(brutoToken.label) : null,
+          criadoEm: brutoToken.created_at ? String(brutoToken.created_at) : null,
+          ultimoUsoEm: brutoToken.last_used_at ? String(brutoToken.last_used_at) : null,
+        }
+      : null,
+    ultimaIngestao: brutoUltima
+      ? {
+          id: String(brutoUltima.id),
+          origem: String(brutoUltima.origem ?? ''),
+          nomeArquivo: brutoUltima.nome_arquivo ? String(brutoUltima.nome_arquivo) : null,
+          recebidas: Number(brutoUltima.total_recebidas ?? 0),
+          validas: Number(brutoUltima.total_validas ?? 0),
+          novas: Number(brutoUltima.total_novas ?? 0),
+          duplicadas: Number(brutoUltima.total_duplicadas ?? 0),
+          rejeitadas: Number(brutoUltima.total_rejeitadas ?? 0),
+          mensagem: brutoUltima.mensagem ? String(brutoUltima.mensagem) : null,
+          criadoEm: brutoUltima.created_at ? String(brutoUltima.created_at) : null,
+        }
+      : null,
+    endpoint: String(resposta.endpoint ?? '/nfe/emitidas/ingest'),
   }
 }
 
@@ -125,6 +219,43 @@ export const nfeEmitidasService = {
 
   async getJob(jobId: string): Promise<NfeEmitidaJob> {
     return mapJob(await apiRequest<NfeRow>(`/nfe/emitidas/consultas/${jobId}`))
+  },
+
+  async importarLote(companyId: string, arquivo: File): Promise<NfeEmitidaLoteResultado> {
+    const form = new FormData()
+    form.set('company_id', companyId)
+    form.set('arquivo', arquivo)
+    return mapLote(await apiUpload<NfeRow>('/nfe/emitidas/importar-lote', form))
+  },
+
+  async integracao(companyId: string): Promise<NfeEmitidaIntegracao> {
+    return mapIntegracao(
+      await apiRequest<NfeRow>(
+        `/nfe/emitidas/integracao?company_id=${encodeURIComponent(companyId)}`,
+      ),
+    )
+  },
+
+  async gerarToken(
+    companyId: string,
+    label?: string,
+  ): Promise<{ token: string; prefixo: string; aviso: string }> {
+    const resposta = await apiRequest<NfeRow>('/nfe/emitidas/integracao/token', {
+      method: 'POST',
+      body: JSON.stringify({ company_id: companyId, label }),
+    })
+    return {
+      token: String(resposta.token ?? ''),
+      prefixo: String(resposta.prefixo ?? ''),
+      aviso: String(resposta.aviso ?? ''),
+    }
+  },
+
+  async revogarToken(companyId: string): Promise<void> {
+    await apiRequest(
+      `/nfe/emitidas/integracao/token?company_id=${encodeURIComponent(companyId)}`,
+      { method: 'DELETE' },
+    )
   },
 
   async cancelJob(jobId: string): Promise<void> {

@@ -21,6 +21,10 @@ logger = logging.getLogger("myxml.sync_worker")
 STATUS_TERMINAIS = {"completed", "failed", "cancelled"}
 INTERVALO_POLL_SEGUNDOS = int(os.getenv('WORKER_POLL_SECONDS', '120'))
 MAX_JOBS_POR_CICLO = 10
+# A consulta por chave tem orcamento de ~9 min. Limitamos o lote automatico
+# para ele terminar dentro da janela; as chaves mais antigas (updated_at asc)
+# sao atualizadas primeiro, entao o proximo ciclo continua de onde parou.
+MAX_NFE_EMITIDA_AUTO = 100
 SP_TZ = ZoneInfo("America/Sao_Paulo")
 
 
@@ -249,13 +253,16 @@ def _executar_nfce(job: dict, client) -> dict:
 def _executar_nfe_emitida(job: dict, client) -> dict:
     """Atualiza situação/XML de chaves emitidas já conhecidas (sem descoberta automática)."""
     empresa = str(job.get("company_id") or "")
-    # Coleta chaves já importadas/conhecidas.
+    # Coleta chaves já importadas/conhecidas, priorizando as atualizadas há
+    # mais tempo. O lote cabe no orçamento de tempo do runner e o próximo
+    # ciclo continua com as chaves seguintes.
     rows = (
         client.from_("nfe_emitidas_notes")
         .select("chave")
         .eq("company_id", empresa)
         .not_.is_("chave", "null")
-        .limit(200)
+        .order("updated_at", desc=False)
+        .limit(MAX_NFE_EMITIDA_AUTO)
         .execute()
         .data
         or []
@@ -270,7 +277,8 @@ def _executar_nfe_emitida(job: dict, client) -> dict:
             .eq("company_id", empresa)
             .eq("document_type", "nfe_emitida")
             .not_.is_("document_key", "null")
-            .limit(200)
+            .order("updated_at", desc=False)
+            .limit(MAX_NFE_EMITIDA_AUTO)
             .execute()
             .data
             or []
@@ -290,7 +298,8 @@ def _executar_nfe_emitida(job: dict, client) -> dict:
                 .eq("company_id", empresa)
                 .eq("emitente_cnpj", cnpj_empresa)
                 .not_.is_("chave", "null")
-                .limit(200)
+                .order("updated_at", desc=False)
+                .limit(MAX_NFE_EMITIDA_AUTO)
                 .execute()
                 .data
                 or []
@@ -299,7 +308,7 @@ def _executar_nfe_emitida(job: dict, client) -> dict:
     except Exception:
         pass
 
-    chaves = list(dict.fromkeys([c for c in chaves if len(c) == 44]))
+    chaves = list(dict.fromkeys([c for c in chaves if len(c) == 44]))[:MAX_NFE_EMITIDA_AUTO]
     if not chaves:
         return {
             "status": "completed",
@@ -329,9 +338,11 @@ def _executar_nfe_emitida(job: dict, client) -> dict:
         "company_id": empresa,
         "user_id": job.get("requested_by") or job.get("owner_user_id"),
         "status": "executando",
+        "modo": "automatico",
+        "origem": "automatico",
         "chaves": chaves,
         "total": len(chaves),
-        "log": "Execu��ǜo automǭtica (worker/agendamento) - atualiza��ǜo de chaves conhecidas.",
+        "log": "Execução automática (worker/agendamento) - atualização das chaves conhecidas há mais tempo.",
     }).execute().data
     if not run:
         return {"status": "failed", "error_message": "Nǜo foi poss��vel criar a consulta de NF-e emitida."}

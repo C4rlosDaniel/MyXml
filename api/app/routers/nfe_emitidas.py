@@ -9,14 +9,24 @@ from __future__ import annotations
 import re
 from datetime import date, datetime, timezone
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    Query,
+    UploadFile,
+)
 from fastapi.responses import Response
 from lxml import etree
 
 from app.config import settings
 from app.schemas.license import MessageOut
 from app.security import get_current_user
-from app.services import nfe_consulta, nfe_emitidas_runner
+from app.services import nfe_consulta, nfe_emitida_ingest, nfe_emitidas_runner
 from app.services.access import allowed_company_ids
 from app.services.supabase_client import get_supabase_admin, maybe_data
 from lxml import etree as _etree
@@ -535,3 +545,324 @@ def cancelar_consulta(job_id: str, user: dict = Depends(get_current_user)) -> di
         "atualizado_em": datetime.now(timezone.utc).isoformat(),
     }).eq("id", job_id).execute()
     return {"message": "Consulta encerrada."}
+
+
+# ---------------------------------------------------------------------------
+# Canal de entrada das chaves de NF-e emitida.
+#
+# A SEFAZ nao lista as NF-e emitidas pelo proprio CNPJ. Este canal recebe as
+# chaves da fonte autoritativa (ERP, exportacao ou script) e agenda a consulta
+# por chave que ja existe. Nenhuma nota e emitida, cancelada ou transmitida.
+# ---------------------------------------------------------------------------
+
+
+def _token_do_cabecalho(
+    x_integration_token: str | None, authorization: str | None
+) -> str:
+    if x_integration_token:
+        return str(x_integration_token).strip()
+    if authorization and authorization.lower().startswith("bearer "):
+        return authorization.split(" ", 1)[1].strip()
+    return ""
+
+
+def _autenticar_integracao(client, token: str) -> dict:
+    try:
+        return nfe_emitida_ingest.autenticar_token(client, token)
+    except nfe_emitida_ingest.IngestError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+
+
+def _agendar_nova_consulta(background_tasks: BackgroundTasks, resumo: dict) -> dict:
+    if resumo.get("run_id"):
+        background_tasks.add_task(
+            nfe_emitidas_runner.executar, str(resumo["run_id"])
+        )
+    return resumo
+
+
+@router.post("/ingest", status_code=201)
+def ingerir_chaves_integracao(
+    payload: dict,
+    background_tasks: BackgroundTasks,
+    x_integration_token: str | None = Header(
+        default=None, alias="X-Integration-Token"
+    ),
+    authorization: str | None = Header(default=None),
+) -> dict:
+    """Recebe chaves/arquivo de uma fonte externa autenticada por token.
+
+    O token e por empresa, revogavel e nao permite emitir nem cancelar notas.
+    Aceita ``chaves`` (lista) e/ou ``arquivo_base64`` com ``nome_arquivo``.
+    """
+    _guard()
+    client = get_supabase_admin()
+    auth = _autenticar_integracao(
+        client, _token_do_cabecalho(x_integration_token, authorization)
+    )
+    empresa = str(auth["company_id"])
+
+    chaves = payload.get("chaves")
+    if chaves is None:
+        chaves = []
+    if isinstance(chaves, str):
+        chaves = nfe_emitida_ingest.extrair_chaves_texto(chaves)
+    if not isinstance(chaves, (list, tuple)):
+        raise HTTPException(status_code=422, detail="Informe a lista de chaves.")
+
+    nome_arquivo = str(payload.get("nome_arquivo") or "").strip()
+    bruto_base64 = str(payload.get("arquivo_base64") or "").strip()
+    if bruto_base64:
+        try:
+            conteudo = nfe_emitida_ingest.decodificar_base64(bruto_base64)
+            chaves = list(chaves) + nfe_emitida_ingest.extrair_chaves_arquivo(
+                nome_arquivo or "lote.zip", conteudo
+            )
+        except nfe_emitida_ingest.IngestError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    if not chaves:
+        raise HTTPException(
+            status_code=422,
+            detail="Nenhuma chave de NF-e foi encontrada no envio.",
+        )
+    if len(chaves) > nfe_emitida_ingest.MAX_LOTE * 4:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Envie no máximo "
+                f"{nfe_emitida_ingest.MAX_LOTE * 4} chaves por requisição."
+            ),
+        )
+
+    nfe_emitidas_runner.marcar_interrompidas(empresa)
+    try:
+        resumo = nfe_emitida_ingest.ingerir(
+            client,
+            company_id=empresa,
+            chaves=chaves,
+            origem="integracao",
+            token_id=str(auth["id"]),
+            nome_arquivo=nome_arquivo or None,
+        )
+    except nfe_emitida_ingest.IngestError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return _agendar_nova_consulta(background_tasks, resumo)
+
+
+@router.post("/importar-lote", status_code=201)
+async def importar_lote_emitidas(
+    background_tasks: BackgroundTasks,
+    company_id: str = Form(...),
+    arquivo: UploadFile = File(...),
+    user: dict = Depends(get_current_user),
+) -> dict:
+    """Importa um ZIP/XML/TXT/CSV pelo navegador e consulta as chaves novas."""
+    _guard()
+    client = get_supabase_admin()
+    _acesso(company_id, user, client)
+    conteudo = await arquivo.read()
+    try:
+        chaves = nfe_emitida_ingest.extrair_chaves_arquivo(
+            arquivo.filename or "lote.zip", conteudo
+        )
+    except nfe_emitida_ingest.IngestError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if not chaves:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Nenhuma chave de NF-e modelo 55 foi encontrada no arquivo. "
+                "Confira se o ZIP contém XMLs de NF-e ou um TXT/CSV com as chaves."
+            ),
+        )
+
+    nfe_emitidas_runner.marcar_interrompidas(company_id)
+    try:
+        resumo = nfe_emitida_ingest.ingerir(
+            client,
+            company_id=company_id,
+            chaves=chaves,
+            origem="upload_lote",
+            user_id=user.get("id") or None,
+            nome_arquivo=arquivo.filename,
+        )
+    except nfe_emitida_ingest.IngestError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return _agendar_nova_consulta(background_tasks, resumo)
+
+
+@router.get("/integracao")
+def status_integracao(
+    company_id: str = Query(...),
+    user: dict = Depends(get_current_user),
+) -> dict:
+    """Mostra o token ativo (sem revelar o segredo) e a última ingestão."""
+    _guard()
+    client = get_supabase_admin()
+    _acesso(company_id, user, client)
+
+    tokens = (
+        client.from_("nfe_emitida_ingest_tokens")
+        .select("id, token_prefix, label, created_at, last_used_at, revoked_at")
+        .eq("company_id", company_id)
+        .order("created_at", desc=True)
+        .limit(10)
+        .execute()
+        .data
+        or []
+    )
+    ativo = next((linha for linha in tokens if not linha.get("revoked_at")), None)
+
+    ultima = None
+    try:
+        ultima = (
+            client.from_("nfe_emitida_ingest_runs")
+            .select(
+                "id, origem, nome_arquivo, total_recebidas, total_validas, "
+                "total_novas, total_duplicadas, total_rejeitadas, mensagem, created_at"
+            )
+            .eq("company_id", company_id)
+            .order("created_at", desc=True)
+            .limit(1)
+            .execute()
+            .data
+            or [None]
+        )[0]
+    except Exception:
+        ultima = None
+
+    return {
+        "token": ativo,
+        "ultima_ingestao": ultima,
+        "endpoint": "/nfe/emitidas/ingest",
+    }
+
+
+@router.post("/integracao/token", status_code=201)
+def gerar_token_integracao(
+    payload: dict,
+    user: dict = Depends(get_current_user),
+) -> dict:
+    """Cria (ou rotaciona) o token de integração da empresa.
+
+    O segredo aparece uma única vez na resposta; o banco guarda apenas o hash.
+    """
+    _guard()
+    cliente = get_supabase_admin()
+    empresa = str(payload.get("company_id") or "").strip()
+    if not empresa:
+        raise HTTPException(status_code=422, detail="Empresa não informada.")
+    _acesso(empresa, user, cliente)
+
+    agora = datetime.now(timezone.utc).isoformat()
+    try:
+        cliente.from_("nfe_emitida_ingest_tokens").update(
+            {"revoked_at": agora}
+        ).eq("company_id", empresa).is_("revoked_at", None).execute()
+    except Exception:
+        pass
+
+    token, prefixo, token_hash = nfe_emitida_ingest.gerar_token()
+    registro = (
+        cliente.from_("nfe_emitida_ingest_tokens")
+        .insert({
+            "company_id": empresa,
+            "created_by": user.get("id") or None,
+            "label": str(payload.get("label") or "").strip()[:120] or None,
+            "token_prefix": prefixo,
+            "token_hash": token_hash,
+        })
+        .execute()
+        .data
+    )
+    if not registro:
+        raise HTTPException(
+            status_code=400, detail="Não foi possível gerar o token de integração."
+        )
+    return {
+        "id": str(registro[0]["id"]),
+        "token": token,
+        "prefixo": prefixo,
+        "aviso": (
+            "Copie o token agora. Ele não será exibido novamente; "
+            "se perder, gere outro."
+        ),
+    }
+
+
+@router.delete("/integracao/token", response_model=MessageOut)
+def revogar_token_integracao(
+    company_id: str = Query(...),
+    user: dict = Depends(get_current_user),
+) -> dict:
+    _guard()
+    cliente = get_supabase_admin()
+    _acesso(company_id, user, cliente)
+    cliente.from_("nfe_emitida_ingest_tokens").update({
+        "revoked_at": datetime.now(timezone.utc).isoformat()
+    }).eq("company_id", company_id).is_("revoked_at", None).execute()
+    return {"message": "Token de integração revogado."}
+
+
+@router.get("/ingest/runs/{run_id}")
+def status_ingestao_integracao(
+    run_id: str,
+    x_integration_token: str | None = Header(
+        default=None, alias="X-Integration-Token"
+    ),
+    authorization: str | None = Header(default=None),
+) -> dict:
+    """Permite que o coletor acompanhe a consulta criada pelo token."""
+    _guard()
+    client = get_supabase_admin()
+    auth = _autenticar_integracao(
+        client, _token_do_cabecalho(x_integration_token, authorization)
+    )
+    job = maybe_data(
+        client.from_("nfe_emitidas_runs")
+        .select("*")
+        .eq("id", run_id)
+        .maybe_single()
+        .execute()
+    )
+    if not job or str(job.get("company_id")) != str(auth["company_id"]):
+        raise HTTPException(status_code=404, detail="Consulta não encontrada.")
+    return job
+
+
+@router.post("/ingest/runs/{run_id}/run", response_model=MessageOut)
+def retomar_ingestao_integracao(
+    run_id: str,
+    background_tasks: BackgroundTasks,
+    x_integration_token: str | None = Header(
+        default=None, alias="X-Integration-Token"
+    ),
+    authorization: str | None = Header(default=None),
+) -> dict:
+    """Retoma uma consulta pausada, autenticado pelo token da empresa."""
+    _guard()
+    client = get_supabase_admin()
+    auth = _autenticar_integracao(
+        client, _token_do_cabecalho(x_integration_token, authorization)
+    )
+    job = maybe_data(
+        client.from_("nfe_emitidas_runs")
+        .select("id, company_id, status")
+        .eq("id", run_id)
+        .maybe_single()
+        .execute()
+    )
+    if not job or str(job.get("company_id")) != str(auth["company_id"]):
+        raise HTTPException(status_code=404, detail="Consulta não encontrada.")
+    if job.get("status") == "executando":
+        raise HTTPException(status_code=409, detail="Esta consulta já está em andamento.")
+
+    client.from_("nfe_emitidas_runs").update({
+        "status": "executando",
+        "mensagem": None,
+        "finished_at": None,
+        "atualizado_em": datetime.now(timezone.utc).isoformat(),
+    }).eq("id", run_id).execute()
+    background_tasks.add_task(nfe_emitidas_runner.executar, run_id)
+    return {"message": "Consulta retomada."}
