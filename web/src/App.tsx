@@ -79,35 +79,39 @@ function NoAccessPage() {
 export default function App() {
   const { profile, loading, isAuthorized, deviceReady } = useAuth()
   const { clear: clearToasts } = useToast()
-  const [termsChecked, setTermsChecked] = useState(false)
-  const [termsRequired, setTermsRequired] = useState(false)
+  const termsKey = `${profile?.id ?? ''}:${profile?.role ?? ''}:${isAuthorized ? '1' : '0'}`
+  const [termsState, setTermsState] = useState({ key: '', checked: false, required: false })
+  const termsChecked = termsState.key === termsKey && termsState.checked
+  const termsRequired = termsState.key === termsKey && termsState.required
 
   useEffect(() => {
     let active = true
     const checkTerms = async () => {
       if (!profile || !isAuthorized) {
-        if (active) { setTermsChecked(true); setTermsRequired(false) }
+        if (active) setTermsState({ key: termsKey, checked: true, required: false })
         return
       }
       if (profile.role === 'admin') {
-        if (active) { setTermsChecked(true); setTermsRequired(false) }
+        if (active) setTermsState({ key: termsKey, checked: true, required: false })
         return
       }
       try {
         const status = await termsService.status()
         if (active) {
-          setTermsRequired(Boolean(status.required && !status.accepted))
-          setTermsChecked(true)
+          setTermsState({
+            key: termsKey,
+            checked: true,
+            required: Boolean(status.required && !status.accepted),
+          })
         }
       } catch {
         // Em caso de falha na checagem, n?o bloqueia indevidamente o app.
-        if (active) { setTermsRequired(false); setTermsChecked(true) }
+        if (active) setTermsState({ key: termsKey, checked: true, required: false })
       }
     }
-    setTermsChecked(false)
     void checkTerms()
     return () => { active = false }
-  }, [profile?.id, isAuthorized, profile?.role])
+  }, [termsKey, profile, isAuthorized])
 
   // Toda entrada no sistema começa clara; ao sair, limpa avisos da sessão.
   useEffect(() => {
@@ -127,11 +131,13 @@ export default function App() {
   if (termsRequired) return <TermsAcceptancePage onAccepted={async () => {
     try {
       const status = await termsService.status()
-      setTermsRequired(Boolean(status.required && !status.accepted))
+      setTermsState({
+        key: termsKey,
+        checked: true,
+        required: Boolean(status.required && !status.accepted),
+      })
     } catch {
-      setTermsRequired(false)
-    } finally {
-      setTermsChecked(true)
+      setTermsState({ key: termsKey, checked: true, required: false })
     }
   }} />
 
