@@ -23,7 +23,6 @@ import {
   type NfeEmitidaIntegracao,
   type NfeEmitidaNote,
 } from '@/services/nfeEmitidas.service'
-import { apiBaseUrl } from '@/services/config'
 import { tagsService, type Tag } from '@/services/tags.service'
 
 const MAX_CHAVES = 100
@@ -103,9 +102,6 @@ export function NfeEmitidasPage() {
 
   const chaves = extrairChaves(chavesTexto)
   const periodoValido = Boolean(dataInicial && dataFinal && dataInicial <= dataFinal)
-  const endpointIngestao = `${apiBaseUrl.replace(/\/$/, '')}${
-    integracao?.endpoint ?? '/nfe/emitidas/ingest'
-  }`
 
   useEffect(() => {
     if (selectedCompanyId) setCompanyId(selectedCompanyId)
@@ -1099,22 +1095,6 @@ export function NfeEmitidasPage() {
                   <p className="mt-2 text-[11px] text-txt-muted">{tokenAviso}</p>
                 </div>
               )}
-
-              <div>
-                <p className="text-xs font-medium text-txt-muted">Endpoint</p>
-                <code className="mt-1 block break-all rounded-sm border border-line bg-subtle px-3 py-2 font-mono text-xs text-txt-primary">
-                  {endpointIngestao}
-                </code>
-                <pre className="mt-2 overflow-x-auto rounded-sm border border-line bg-subtle p-3 text-[11px] text-txt-secondary">{`curl -X POST ${endpointIngestao} \\
-  -H "X-Integration-Token: SEU_TOKEN" \\
-  -H "Content-Type: application/json" \\
-  -d '{"chaves":["35261130720420000294550010000000011000000019"]}'`}</pre>
-                <p className="mt-2 text-[11px] text-txt-muted">
-                  Também aceita <code>Authorization: Bearer SEU_TOKEN</code> e o campo
-                  opcional <code>arquivo_base64</code> (ZIP, XML, TXT ou CSV). O token é
-                  por empresa e só permite enviar chaves/arquivo.
-                </p>
-              </div>
 
               <div>
                 <p className="text-xs font-medium text-txt-muted">Última ingestão</p>
