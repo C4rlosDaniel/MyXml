@@ -125,6 +125,31 @@ def _salvar_estado(client, empresa: str, nsu: int) -> None:
     ).execute()
 
 
+def _atualizar_sync_state(
+    client,
+    *,
+    company_id: str,
+    status: str,
+    run_id: str | None,
+    resultado: dict | None = None,
+) -> None:
+    now = _agora()
+    row = {
+        "company_id": company_id,
+        "document_type": "nfse",
+        "last_full_sync_at": now,
+        "last_full_sync_status": status,
+        "last_full_sync_run_id": run_id,
+        "last_full_sync_result": resultado,
+        "updated_at": now,
+    }
+    try:
+        client.from_("document_sync_state").upsert(
+            row, on_conflict="company_id,document_type"
+        ).execute()
+    except Exception:
+        logger.warning("NFS-e: falha ao atualizar document_sync_state company=%s", company_id)
+
 def _dormir(segundos: float, cancelado) -> None:
     limite = time.monotonic() + segundos
     while True:
@@ -571,6 +596,13 @@ def executar(job_id: str) -> None:
             mensagem += (
                 f" A busca parou no NSU {parou_em}; inicie novamente para continuar."
             )
+        _atualizar_sync_state(
+            client,
+            company_id=empresa,
+            status=status_final,
+            run_id=job_id,
+            resultado={"baixadas": baixadas, "ja_existiam": ja_existiam, "erros": erros, "nsu": ultimo_ok, "mensagem": mensagem[:300]},
+        )
         _atualizar(
             job_id,
             status=status_final,
@@ -583,6 +615,16 @@ def executar(job_id: str) -> None:
             finished_at=_agora(),
         )
     except TempoEsgotado:
+        try:
+            _atualizar_sync_state(
+                client,
+                company_id=empresa,
+                status="interrompido",
+                run_id=job_id,
+                resultado={"baixadas": baixadas, "ja_existiam": ja_existiam, "erros": erros, "nsu": ultimo_ok, "mensagem": "Tempo esgotado; continua de onde parou."},
+            )
+        except Exception:
+            pass
         _atualizar(
             job_id,
             status="interrompido",
@@ -596,9 +638,19 @@ def executar(job_id: str) -> None:
         )
         logger.info("job NFS-e %s pausado para continuar", job_id)
     except ExecucaoCancelada:
-        logger.info("job NFS-e %s encerrado pelo usuário", job_id)
-    except Exception:  # noqa: BLE001 - traduz falha para o usuário
+        logger.info("job NFS-e %s encerrado pelo usuario", job_id)
+    except Exception:  # noqa: BLE001 - traduz falha para o usuario
         logger.exception("job NFS-e %s falhou", job_id)
+        try:
+            _atualizar_sync_state(
+                client,
+                company_id=empresa,
+                status="falhou",
+                run_id=job_id,
+                resultado={"baixadas": baixadas, "ja_existiam": ja_existiam, "erros": erros, "nsu": ultimo_ok},
+            )
+        except Exception:
+            pass
         _atualizar(
             job_id,
             status="falhou",
@@ -606,7 +658,7 @@ def executar(job_id: str) -> None:
             baixadas=baixadas,
             ja_existiam=ja_existiam,
             erros=erros,
-            mensagem="Não foi possível concluir a busca. Tente novamente em instantes.",
+            mensagem="N?o foi poss?vel concluir a busca. Tente novamente em instantes.",
             log="\n".join(linhas[-150:]),
             finished_at=_agora(),
         )
