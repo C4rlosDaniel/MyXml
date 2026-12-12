@@ -216,6 +216,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   const [valorTotal, setValorTotal] = useState<number | null>(null)
   const [source, setSource] = useState('legacy')
   const [lastSync, setLastSync] = useState<string | null>(null)
+  const [lastSyncLoading, setLastSyncLoading] = useState(true)
   const [throttle, setThrottle] = useState<NfeThrottleState | null>(null)
   const selecao = useSelecaoDocumentos()
   const [exportingReport, setExportingReport] = useState<null | 'selecionadas' | 'todas'>(null)
@@ -342,11 +343,17 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   }, [selectedCompanyId, types.join(','), filtersKey, activeAba, q, qField, dateField, issueFrom, issueTo, sort])
 
   useEffect(() => {
-    if (!selectedCompanyId) return
+    if (!selectedCompanyId) {
+      setLastSync(null)
+      setLastSyncLoading(false)
+      return
+    }
     let alive = true
+    setLastSyncLoading(true)
     documentsService.getSyncState(selectedCompanyId, types[0])
       .then((r) => { if (alive) setLastSync(r.lastFullSyncAt) })
       .catch(() => { if (alive) setLastSync(null) })
+      .finally(() => { if (alive) setLastSyncLoading(false) })
     return () => { alive = false }
   }, [selectedCompanyId, types])
 
@@ -1181,7 +1188,19 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h1 className="text-2xl font-semibold">{title}</h1>
-            <p className="mt-1 text-xs text-[var(--ink-muted)]">Última consulta completa: {fmtDateTime(lastSync)}</p>
+            <p className="mt-1 flex items-center gap-1.5 text-xs text-[var(--ink-muted)]">
+              <span>Última consulta completa:</span>
+              {lastSync ? (
+                <span>{fmtDateTime(lastSync)}</span>
+              ) : lastSyncLoading ? (
+                <span className="inline-flex items-center gap-1">
+                  <RefreshCw className="h-3 w-3 animate-spin" />
+                  Carregando...
+                </span>
+              ) : (
+                <span>nunca</span>
+              )}
+            </p>
           </div>
           <div className="flex items-center gap-2">
             {consultaHref && (() => {

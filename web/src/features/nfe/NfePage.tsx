@@ -54,6 +54,7 @@ export function NfePage() {
   const jobIdRef = useRef<string | null>(null)
   const resumingRef = useRef(false)
   const resumeCountRef = useRef(0)
+  const baselineIdsRef = useRef<Set<string> | null>(null)
 
   useEffect(() => {
     if (selectedCompanyId) setCompanyId(selectedCompanyId)
@@ -69,7 +70,14 @@ export function NfePage() {
   useEffect(() => { companyIdRef.current = companyId }, [companyId])
 
   const carregarNotas = (id = companyIdRef.current) => {
-    nfeService.list(id || undefined).then(setNotes).catch(() => undefined)
+    nfeService
+      .list(id || undefined)
+      .then((rows) => {
+        const baseline = baselineIdsRef.current
+        // Mostra apenas notas baixadas na tentativa atual desta aba/sessão.
+        setNotes(baseline ? rows.filter((n) => !baseline.has(n.id)) : [])
+      })
+      .catch(() => undefined)
   }
 
   useEffect(() => {
@@ -86,10 +94,8 @@ export function NfePage() {
     setLog([])
     setNotes([])
     jobIdRef.current = null
+    baselineIdsRef.current = null
 
-    nfeService.list(companyId || undefined).then((rows) => {
-      if (companyIdRef.current === companyId) setNotes(rows)
-    }).catch(() => undefined)
     if (companyId) {
       nfeService.throttle(companyId).then((t) => {
         if (companyIdRef.current === companyId) setThrottle(t)
@@ -142,8 +148,18 @@ export function NfePage() {
     const runId = ++runIdRef.current
     setRunning(true)
     setProgress(0)
+    setNotes([])
     setLog([`[${new Date().toLocaleTimeString('pt-BR')}] Consultando a SEFAZ (Ambiente Nacional)...`])
     beginDownload(cancelar)
+
+    // Baseline: mostra apenas o que for baixado nesta tentativa.
+    try {
+      const atuais = await nfeService.list(companyId)
+      if (runId !== runIdRef.current) return
+      baselineIdsRef.current = new Set(atuais.map((n) => n.id))
+    } catch {
+      baselineIdsRef.current = new Set()
+    }
 
     let jobId: string
     try {
@@ -430,14 +446,17 @@ export function NfePage() {
       </div>
 
       <Card className="mt-5 p-5">
-        <h2 className="mb-4 flex items-center gap-2 text-sm font-semibold text-txt-primary">
-          <FileText className="h-4 w-4" /> NF-e recebidas
-        </h2>
+        <div className="mb-4">
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-txt-primary">
+            <FileText className="h-4 w-4" /> NF-e recebidas nesta tentativa
+          </h2>
+          <p className="mt-1 text-xs text-txt-muted">Mostra apenas as notas baixadas agora. Para consultar o histórico, use a aba de consulta.</p>
+        </div>
         <Table
           columns={columns}
           data={notes}
           rowKey={(row) => row.id}
-          empty={<p className="py-10 text-center text-sm text-txt-muted">Nenhuma NF-e baixada ainda.</p>}
+          empty={<p className="py-10 text-center text-sm text-txt-muted">Nenhuma NF-e Recebida baixada nesta tentativa.</p>}
         />
       </Card>
 
