@@ -422,7 +422,7 @@ export function NfePage() {
             )}
           </div>
           <div className="mt-4">
-            <Button variant="secondary" size="sm" onClick={carregarNotas}>
+            <Button variant="secondary" size="sm" onClick={() => carregarNotas()}>
               <RefreshCw className="h-4 w-4" /> Atualizar lista
             </Button>
           </div>

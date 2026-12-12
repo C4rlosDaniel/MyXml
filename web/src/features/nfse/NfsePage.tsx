@@ -72,7 +72,6 @@ export function NfsePage() {
     resumeCountRef.current = 0
     setRunning(false)
     setProgress(0)
-    setJobStatus('')
     setLog([])
     setNotes([])
     jobIdRef.current = null
@@ -360,7 +359,7 @@ export function NfsePage() {
             )}
           </div>
           <div className="mt-4">
-            <Button variant="secondary" size="sm" onClick={carregarNotas}>
+            <Button variant="secondary" size="sm" onClick={() => carregarNotas()}>
               <RefreshCw className="h-4 w-4" /> Atualizar lista
             </Button>
           </div>
