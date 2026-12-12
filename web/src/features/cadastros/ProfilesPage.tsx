@@ -26,7 +26,8 @@ import {
   type Column,
 } from '@/design-system'
 import { useAuth } from '@/features/auth/AuthProvider'
-import { formatDate, isValidCnpj, maskCnpj, onlyDigits } from '@/lib/masks'
+import { CnpjInput } from '@/components/CnpjInput'
+import { formatDate, isValidCnpj, onlyDigits } from '@/lib/masks'
 import { ALL_PERMISSION_KEYS, PERMISSION_GROUPS } from '@/lib/permissions'
 import { licenseService } from '@/services/license.service'
 import {
@@ -181,11 +182,11 @@ export function ProfilesPage() {
 
   const submitCreate = async () => {
     if (createForm.fullName.trim().length < 2) {
-      showError('Nome obrigat?rio', 'Informe o nome do usu?rio.')
+      showError('Nome obrigatório', 'Informe o nome do usuário.')
       return
     }
     if (!createForm.email.includes('@') || !createForm.email.split('@')[1]?.includes('.')) {
-      showError('E-mail inv?lido', 'Confira o e-mail informado.')
+      showError('E-mail inválido', 'Confira o e-mail informado.')
       return
     }
     if (createForm.password.length < 6) {
@@ -193,7 +194,7 @@ export function ProfilesPage() {
       return
     }
     if (!isValidCnpj(createForm.cnpjResponsavel)) {
-      showError('CNPJ inv?lido', 'Informe o CNPJ v?lido da empresa que o usu?rio responde.')
+      showError('CNPJ inválido', 'Informe o CNPJ válido da empresa que o usuário responde.')
       return
     }
     setCreating(true)
@@ -678,12 +679,13 @@ export function ProfilesPage() {
             value={createForm.email}
             onChange={(event) => setCreateForm({ ...createForm, email: event.target.value })}
           />
-          <Input
+          <CnpjInput
             label="CNPJ da empresa que responde"
+            required
             containerClassName="sm:col-span-2"
             placeholder="00.000.000/0000-00"
-            value={maskCnpj(createForm.cnpjResponsavel)}
-            onChange={(event) => setCreateForm({ ...createForm, cnpjResponsavel: onlyDigits(event.target.value) })}
+            value={createForm.cnpjResponsavel}
+            onValueChange={(digits) => setCreateForm({ ...createForm, cnpjResponsavel: digits })}
           />
           <Input
             label="Senha inicial"
@@ -1072,7 +1074,7 @@ export function ProfilesPage() {
               </Button>
             </div>
             <p className="mt-3 text-[11px] text-txt-muted">
-              A senha fica registrada de forma criptografada no servidor e s? ? exibida a administradores.
+              A senha fica registrada de forma criptografada no servidor e só é exibida a administradores.
             </p>
           </div>
         )}

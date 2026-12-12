@@ -10,21 +10,21 @@ const content: Record<
   { title: string; description: string; icon: typeof Clock3 }
 > = {
   pendente: {
-    title: 'Validar codigo de acesso',
+    title: 'Validar código de acesso',
     description:
-      'Seu cadastro foi criado. Para acessar o sistema, informe o codigo de acesso gerado pelo administrador.',
+      'Seu cadastro foi criado. Para acessar o sistema, informe o código de acesso gerado pelo administrador.',
     icon: Clock3,
   },
   bloqueado: {
     title: 'Acesso bloqueado',
     description:
-      'Seu acesso foi suspenso pelo administrador. Entre em contato com o suporte para regularizar a situacao.',
+      'Seu acesso foi suspenso pelo administrador. Entre em contato com o suporte para regularizar a situação.',
     icon: ShieldAlert,
   },
   expirado: {
-    title: 'Periodo de uso encerrado',
+    title: 'Período de uso encerrado',
     description:
-      'Sua licenca venceu. Solicite ao administrador uma renovacao para voltar a utilizar o sistema.',
+      'Sua licença venceu. Solicite ao administrador uma renovação para voltar a utilizar o sistema.',
     icon: TimerOff,
   },
 }
@@ -45,16 +45,16 @@ export function LicensePendingPage() {
 
   const handleRedeem = async () => {
     if (code.trim().length < 4) {
-      showError('Informe o codigo de acesso.')
+      showError('Informe o código de acesso.')
       return
     }
     setBusy(true)
     try {
       await bindDevice(code.trim())
       await refreshLicense()
-      success('Codigo validado! Acesso liberado.')
+      success('Código validado! Acesso liberado.')
     } catch (err) {
-      showError('Codigo invalido', err instanceof Error ? err.message : undefined)
+      showError('Código inválido', err instanceof Error ? err.message : undefined)
     } finally {
       setBusy(false)
     }
@@ -91,7 +91,7 @@ export function LicensePendingPage() {
         {status === 'pendente' && (
           <div className="mt-6 text-left">
             <Input
-              label="Codigo de acesso"
+              label="Código de acesso"
               placeholder="MYXML-XXXX-XXXX-XXXX-XXXX"
               value={code}
               autoComplete="one-time-code"
@@ -106,7 +106,7 @@ export function LicensePendingPage() {
               loading={busy}
               loadingText="Validando..."
             >
-              <KeyRound className="h-4 w-4" /> Validar codigo
+              <KeyRound className="h-4 w-4" /> Validar código
             </Button>
           </div>
         )}

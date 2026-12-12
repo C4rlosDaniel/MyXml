@@ -30,7 +30,7 @@ function leuCookies(): boolean {
 
 export function LoginPage() {
   const { signIn } = useAuth()
-  const { success, error: showError } = useToast()
+  const { error: showError } = useToast()
   const navigate = useNavigate()
   const [showPassword, setShowPassword] = useState(false)
   const [formError, setFormError] = useState('')
@@ -50,7 +50,12 @@ export function LoginPage() {
     setFormError('')
     try {
       await signIn(data.email, data.password)
-      success('Bem-vindo de volta!', 'Acesso liberado ao painel MyXml.')
+      // O aviso de boas-vindas só aparece no dashboard, depois de licença e termos.
+      try {
+        sessionStorage.setItem('myxml-welcome-pending', '1')
+      } catch {
+        // Ambientes sem sessionStorage apenas não exibem o aviso.
+      }
       navigate('/', { replace: true })
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Tente novamente.'

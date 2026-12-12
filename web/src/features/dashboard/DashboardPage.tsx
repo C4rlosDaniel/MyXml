@@ -9,9 +9,9 @@
   RefreshCw,
   ShieldCheck,
 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Button, Card, Skeleton, StatusBadge, Table, type Column } from '@/design-system'
+import { Button, Card, Skeleton, StatusBadge, Table, useToast, type Column } from '@/design-system'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { useCompany } from '@/features/empresas/CompanyProvider'
 import { useCountUp } from '@/hooks/useCountUp'
@@ -116,7 +116,24 @@ function diasParaVencer(validade?: string | null): number | null {
 export function DashboardPage() {
   const navigate = useNavigate()
   const { profile } = useAuth()
+  const { success } = useToast()
   const { selectedCompany, selectedCompanyId } = useCompany()
+  const welcomeChecked = useRef(false)
+
+  // Boas-vindas exibidas apenas no dashboard, após o aceite dos termos e a
+  // validação da licença. O aviso é consumido uma única vez por sessão de login.
+  useEffect(() => {
+    if (welcomeChecked.current) return
+    welcomeChecked.current = true
+    try {
+      if (sessionStorage.getItem('myxml-welcome-pending')) {
+        sessionStorage.removeItem('myxml-welcome-pending')
+        success('Bem-vindo de volta!', 'Acesso liberado ao painel MyXml.')
+      }
+    } catch {
+      // Sem sessionStorage: não exibe o aviso.
+    }
+  }, [success])
   const allowedDocumentTypes = useMemo<DocumentType[]>(() => {
     if (!profile || profile.role !== 'contador' || profile.permissions == null) {
       return TIPOS.map((item) => item.key)

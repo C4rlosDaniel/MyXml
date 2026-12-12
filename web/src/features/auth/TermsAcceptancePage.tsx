@@ -1,11 +1,12 @@
 ﻿import { useMemo, useState } from 'react'
 import { FileText, ShieldCheck } from 'lucide-react'
 import { Logo } from '@/components/Logo'
+import { CnpjInput } from '@/components/CnpjInput'
 import { Button, Card, Input, useToast } from '@/design-system'
 import { useAuth } from './AuthProvider'
 import { termsService } from '@/services/terms.service'
 import { TERM_HASH, TERM_TEXT, TERM_TITLE, TERM_VERSION } from '@/content/terms'
-import { isValidCnpj, isValidPersonName, maskCnpj, onlyDigits } from '@/lib/masks'
+import { isValidCnpj, isValidPersonName, onlyDigits } from '@/lib/masks'
 
 interface Props {
   onAccepted: () => void | Promise<void>
@@ -57,7 +58,7 @@ export function TermsAcceptancePage({ onAccepted }: Props) {
       success('Termo aceito com sucesso.')
       await onAccepted()
     } catch (err) {
-      showError('N?o foi poss?vel registrar o aceite', err instanceof Error ? err.message : undefined)
+      showError('Não foi possível registrar o aceite', err instanceof Error ? err.message : undefined)
     } finally {
       setBusy(false)
     }
@@ -123,11 +124,12 @@ export function TermsAcceptancePage({ onAccepted }: Props) {
             </label>
 
             <div className="grid gap-4 sm:grid-cols-2">
-              <Input
+              <CnpjInput
                 label="CNPJ da empresa que você responde"
+                required
                 placeholder="00.000.000/0000-00"
-                value={maskCnpj(cnpj)}
-                onChange={(e) => setCnpj(onlyDigits(e.target.value))}
+                value={cnpj}
+                onValueChange={setCnpj}
                 error={cnpjError}
                 hint={profileCnpj ? 'CNPJ cadastrado no seu perfil (confirme para prosseguir).' : 'Nenhum CNPJ cadastrado no perfil. Peça ao administrador para cadastrar.'}
               />

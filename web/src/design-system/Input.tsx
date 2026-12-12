@@ -31,6 +31,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
       className,
       id,
       type = 'text',
+      required = false,
       ...props
     },
     ref,
@@ -48,6 +49,11 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
           className={labelHidden ? 'sr-only' : 'mb-1.5 block text-xs font-medium text-txt-secondary'}
         >
           {label}
+          {required && (
+            <span className="ml-0.5 text-danger-fg" aria-hidden="true">
+              *
+            </span>
+          )}
         </label>
 
         <div className="relative">
@@ -61,6 +67,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
             ref={ref}
             id={inputId}
             type={type}
+            required={required}
             aria-invalid={Boolean(error) || undefined}
             aria-describedby={describedBy}
             className={cn(

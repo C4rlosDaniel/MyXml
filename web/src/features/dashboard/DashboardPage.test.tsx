@@ -5,6 +5,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { FileText } from 'lucide-react'
 import { DashboardPage, StatCard, type CardState } from './DashboardPage'
 
+vi.mock('@/design-system', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/design-system')>()
+  return { ...actual, useToast: () => ({ success: vi.fn() }) }
+})
+
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),
   getSyncState: vi.fn(),
