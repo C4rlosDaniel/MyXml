@@ -1,4 +1,4 @@
-import { Copy, Download, FileText, KeyRound, Play, RefreshCw, Search, Tag as TagIcon, Trash2, Upload } from 'lucide-react'
+import { Copy, Download, FileText, KeyRound, Play, RefreshCw, Search, Upload } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -10,7 +10,6 @@ import {
   useToast,
   type Column,
 } from '@/design-system'
-import { useAuth } from '@/features/auth/AuthProvider'
 import { useDownloadGuard } from '@/features/download/DownloadGuard'
 import { useCompany } from '@/features/empresas/CompanyProvider'
 import { ImportXmlButton } from './ImportXmlButton'
@@ -24,7 +23,7 @@ import {
   type NfeEmitidaNote,
 } from '@/services/nfeEmitidas.service'
 import { apiBaseUrl } from '@/services/config'
-import { tagsService, type Tag } from '@/services/tags.service'
+
 
 const MAX_CHAVES = 100
 
@@ -60,9 +59,7 @@ export function NfeEmitidasPage() {
   const navigate = useNavigate()
   const { success, error: showError, info } = useToast()
   const { companies, selectedCompanyId, selectCompany } = useCompany()
-  const { profile } = useAuth()
   const { beginDownload, endDownload } = useDownloadGuard()
-  const canManageTags = profile?.role === 'admin' || profile?.role === 'gestor'
   const [companyId, setCompanyId] = useState(selectedCompanyId ?? '')
   const [dataInicial, setDataInicial] = useState(inicioDoMes)
   const [dataFinal, setDataFinal] = useState(dataHoje)
@@ -75,12 +72,6 @@ export function NfeEmitidasPage() {
   const [notes, setNotes] = useState<NfeEmitidaNote[]>([])
   const [selected, setSelected] = useState<NfeEmitidaNote | null>(null)
   const [downloading, setDownloading] = useState<string | null>(null)
-  const [tags, setTags] = useState<Tag[]>([])
-  const [tagsOpen, setTagsOpen] = useState(false)
-  const [newTagName, setNewTagName] = useState('')
-  const [newTagColor, setNewTagColor] = useState('#F26522')
-  const [docTags, setDocTags] = useState<Tag[]>([])
-  const [docTagsLoading, setDocTagsLoading] = useState(false)
   const [checkResult, setCheckResult] = useState<{ok:boolean; resumo:string; itens:{item:string;status:string;detalhe:string}[]} | null>(null)
   const [checking, setChecking] = useState(false)
   const [loteImporting, setLoteImporting] = useState(false)
@@ -127,31 +118,8 @@ export function NfeEmitidasPage() {
       .catch(() => undefined)
   }, [companyId, dataInicial, dataFinal])
 
-  const carregarTags = () => {
-    if (!companyId) {
-      setTags([])
-      return
-    }
-    tagsService.list(companyId).then(setTags).catch(() => undefined)
-  }
-
-  useEffect(() => {
-    carregarTags()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [companyId])
-
   useEffect(() => {
     setCheckResult(null)
-    if (!selected || !companyId) {
-      setDocTags([])
-      return
-    }
-    setDocTagsLoading(true)
-    tagsService
-      .listForDocument(companyId, 'nfe_emitida', selected.chave)
-      .then(setDocTags)
-      .catch(() => setDocTags([]))
-      .finally(() => setDocTagsLoading(false))
   }, [selected, companyId])
 
   useEffect(() => {
@@ -202,47 +170,6 @@ export function NfeEmitidasPage() {
     endDownload()
   }, [companyId, endDownload])
 
-  const criarTag = async () => {
-    if (!companyId || !newTagName.trim()) return
-    try {
-      await tagsService.create(companyId, newTagName.trim(), newTagColor)
-      setNewTagName('')
-      carregarTags()
-      success('Etiqueta criada!', 'Agora você pode aplicá-la nas notas.')
-    } catch (err) {
-      showError('Não foi possível criar a etiqueta', err instanceof Error ? err.message : undefined)
-    }
-  }
-
-  const excluirTag = async (tagId: string) => {
-    try {
-      await tagsService.remove(tagId)
-      carregarTags()
-      if (selected) {
-        setDocTags((prev) => prev.filter((t) => t.id !== tagId))
-      }
-      success('Etiqueta excluída.')
-    } catch (err) {
-      showError('Não foi possível excluir a etiqueta', err instanceof Error ? err.message : undefined)
-    }
-  }
-
-  const alternarTagDocumento = async (tagId: string) => {
-    if (!companyId || !selected) return
-    const aplicada = docTags.some((t) => t.id === tagId)
-    try {
-      if (aplicada) {
-        await tagsService.unapply(companyId, 'nfe_emitida', selected.chave, [tagId])
-        setDocTags((prev) => prev.filter((t) => t.id !== tagId))
-      } else {
-        await tagsService.apply(companyId, 'nfe_emitida', selected.chave, [tagId])
-        const tag = tags.find((t) => t.id === tagId)
-        if (tag) setDocTags((prev) => [...prev, tag])
-      }
-    } catch (err) {
-      showError('Não foi possível atualizar a etiqueta', err instanceof Error ? err.message : undefined)
-    }
-  }
 
   const importarArquivo = (event: React.ChangeEvent<HTMLInputElement>) => {
     const arquivo = event.target.files?.[0]
@@ -663,9 +590,6 @@ export function NfeEmitidasPage() {
           <Button variant="secondary" size="sm" onClick={() => void abrirIntegracao()}>
             <KeyRound className="h-4 w-4" /> Integração
           </Button>
-          <Button variant="secondary" size="sm" onClick={() => setTagsOpen(true)}>
-            <TagIcon className="h-4 w-4" /> Etiquetas
-          </Button>
           <Button variant="secondary" size="sm" onClick={() => navigate('/nfe')}>
             ← NF-e recebida
           </Button>
@@ -935,102 +859,10 @@ export function NfeEmitidasPage() {
                 </div>
               )}
             </div>
-
-            <div className="border-t border-line pt-4">
-              <p className="text-xs font-medium text-txt-muted">Etiquetas</p>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {docTagsLoading ? (
-                  <span className="text-xs text-txt-muted">Carregando...</span>
-                ) : docTags.length === 0 ? (
-                  <span className="text-xs text-txt-muted">Nenhuma etiqueta aplicada.</span>
-                ) : (
-                  docTags.map((tag) => (
-                    <span
-                      key={tag.id}
-                      className="inline-flex items-center gap-1 rounded-full border border-line px-2 py-1 text-xs"
-                      style={tag.color ? { borderColor: tag.color, color: tag.color } : undefined}
-                    >
-                      {tag.name}
-                    </span>
-                  ))
-                )}
-              </div>
-              {tags.length > 0 && (
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {tags.map((tag) => {
-                    const aplicada = docTags.some((t) => t.id === tag.id)
-                    return (
-                      <button
-                        key={tag.id}
-                        type="button"
-                        onClick={() => void alternarTagDocumento(tag.id)}
-                        className={`rounded-full border px-2 py-1 text-xs ${aplicada ? 'bg-accent-soft border-accent-border text-primary-fg' : 'border-line text-txt-secondary hover:bg-hover'}`}
-                      >
-                        {aplicada ? '✓ ' : '+ '}{tag.name}
-                      </button>
-                    )
-                  })}
-                </div>
-              )}
-            </div>
           </div>
         )}
       </Modal>
 
-      <Modal
-        open={tagsOpen}
-        onOpenChange={setTagsOpen}
-        title="Etiquetas"
-        description={
-          canManageTags
-            ? 'Crie etiquetas para organizar as notas por empresa. Ex.: Bar, Mercado, Posto.'
-            : 'Selecione as etiquetas que deseja aplicar às notas desta empresa.'
-        }
-        size="md"
-        footer={<Button variant="secondary" onClick={() => setTagsOpen(false)}>Fechar</Button>}
-      >
-        <div className="space-y-4">
-          {canManageTags && (
-            <div className="flex flex-wrap gap-2">
-              <input
-                aria-label="Nome da etiqueta"
-                className="field h-10 min-w-[180px] flex-1 px-3 text-sm"
-                placeholder="Nome da etiqueta"
-                value={newTagName}
-                onChange={(e) => setNewTagName(e.target.value)}
-              />
-              <input
-                aria-label="Cor da etiqueta"
-                type="color"
-                value={newTagColor}
-                onChange={(e) => setNewTagColor(e.target.value)}
-                className="h-10 w-12 rounded-sm border border-line bg-transparent p-1"
-              />
-              <Button onClick={() => void criarTag()} disabled={!companyId || !newTagName.trim()}>Criar</Button>
-            </div>
-          )}
-
-          <div className="space-y-2">
-            {tags.length === 0 ? (
-              <p className="text-sm text-txt-muted">Nenhuma etiqueta criada para esta empresa.</p>
-            ) : (
-              tags.map((tag) => (
-                <div key={tag.id} className="flex items-center justify-between gap-3 rounded-sm border border-line px-3 py-2">
-                  <div className="flex items-center gap-2">
-                    <span className="h-3 w-3 rounded-full" style={{ backgroundColor: tag.color ?? 'var(--accent)' }} />
-                    <span className="text-sm text-txt-primary">{tag.name}</span>
-                  </div>
-                  {canManageTags && (
-                    <Button variant="ghost" size="sm" onClick={() => void excluirTag(tag.id)} aria-label={`Excluir etiqueta ${tag.name}`}>
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
-                  )}
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-      </Modal>
 
       <Modal
         open={integracaoOpen}
