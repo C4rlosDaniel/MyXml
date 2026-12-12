@@ -160,6 +160,7 @@ export function DashboardPage() {
   const [loading, setLoading] = useState(true)
   const [certInfo, setCertInfo] = useState<CertificateInfo | null>(null)
   const [syncInfo, setSyncInfo] = useState<Partial<Record<DocumentType, SyncInfo>>>({})
+  const [syncLoading, setSyncLoading] = useState(true)
   const [autoSync, setAutoSync] = useState(false)
   const [certCheck, setCertCheck] = useState<Awaited<ReturnType<typeof nfeService.certificateCheck>> | null>(null)
   const [checkingCert, setCheckingCert] = useState(false)
@@ -182,6 +183,7 @@ export function DashboardPage() {
     setSyncInfo({})
     setAutoSync(false)
     setCertCheck(null)
+    setSyncLoading(true)
 
     if (!empresa) {
       setLoading(false)
@@ -189,6 +191,7 @@ export function DashboardPage() {
       setValorState('loaded')
       setAutoSyncState('loaded')
       setCertificateState('loaded')
+      setSyncLoading(false)
       return
     }
 
@@ -274,7 +277,10 @@ export function DashboardPage() {
     async function carregarSincronizacoes() {
       const tipos = TIPOS.filter((t) => allowedDocumentTypes.includes(t.key))
       if (tipos.length === 0) {
-        if (ativo) setSyncInfo({})
+        if (ativo) {
+          setSyncInfo({})
+          setSyncLoading(false)
+        }
         return
       }
       try {
@@ -288,6 +294,8 @@ export function DashboardPage() {
         setSyncInfo(map)
       } catch {
         if (ativo) setSyncInfo({})
+      } finally {
+        if (ativo) setSyncLoading(false)
       }
     }
 
@@ -526,6 +534,8 @@ export function DashboardPage() {
                   <dd className="flex items-center gap-1.5 font-medium text-txt-primary">
                     {info?.lastFullSyncAt ? (
                       <><CheckCircle2 className="h-3.5 w-3.5 text-success-fg" />{formatDate(info.lastFullSyncAt, true)}</>
+                    ) : syncLoading ? (
+                      <><RefreshCw className="h-3.5 w-3.5 animate-spin text-txt-muted" /><span className="text-txt-muted">Carregando...</span></>
                     ) : (
                       <><Clock3 className="h-3.5 w-3.5 text-txt-muted" />Nunca</>
                     )}
