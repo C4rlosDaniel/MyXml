@@ -76,7 +76,7 @@ function ThemeToggle() {
 
 export function AppShell() {
   const { profile, signOut } = useAuth()
-  const { companies, selectedCompany, selectedCompanyId, selectCompany } = useCompany()
+  const { companies, selectedCompany, selectedCompanyId, loading: companiesLoading, selectCompany } = useCompany()
   const { requestNavigation } = useDownloadGuard()
   const navigate = useNavigate()
   const location = useLocation()
@@ -493,7 +493,7 @@ export function AppShell() {
                 <Button variant="ghost" size="sm" className="hidden gap-2 lg:inline-flex">
                   <Building2 className="h-4 w-4" />
                   <span className="max-w-[140px] truncate">
-                    {selectedCompany?.nomeExibicao ?? selectedCompany?.razaoSocial ?? 'Selecionar empresa'}
+                    {selectedCompany?.nomeExibicao ?? selectedCompany?.razaoSocial ?? (companiesLoading ? 'Carregando empresas...' : 'Selecionar empresa')}
                   </span>
                   <ChevronDown className="h-3 w-3" />
                 </Button>
@@ -523,7 +523,12 @@ export function AppShell() {
                       )}
                     </DropdownMenu.Item>
                   ))}
-                  {companies.length === 0 && (
+                  {companiesLoading && companies.length === 0 && (
+                    <DropdownMenu.Item disabled className="px-3 py-2 text-xs text-txt-muted">
+                      Carregando empresas...
+                    </DropdownMenu.Item>
+                  )}
+                  {!companiesLoading && companies.length === 0 && (
                     <DropdownMenu.Item disabled className="px-3 py-2 text-xs text-txt-muted">
                       Nenhuma empresa com certificado disponível para seu perfil
                     </DropdownMenu.Item>

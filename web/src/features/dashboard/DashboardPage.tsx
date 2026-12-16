@@ -117,7 +117,7 @@ export function DashboardPage() {
   const navigate = useNavigate()
   const { profile } = useAuth()
   const { success } = useToast()
-  const { selectedCompany, selectedCompanyId } = useCompany()
+  const { selectedCompany, selectedCompanyId, loading: companiesLoading } = useCompany()
   const welcomeChecked = useRef(false)
 
   // Boas-vindas exibidas apenas no dashboard, após o aceite dos termos e a
@@ -351,6 +351,25 @@ export function DashboardPage() {
     { key: 'status', header: 'Situação', render: (row) => <StatusBadge status={normalizeStatus(row.situacao) as any} /> },
     { key: 'emissao', header: 'Emissão', render: (row) => <span className="tabular">{row.emitidaEm ? formatDate(row.emitidaEm, true) : '—'}</span> },
   ]
+
+  if (companiesLoading && !selectedCompany) {
+    return (
+      <div aria-busy="true">
+        <header className="mb-6">
+          <h1 className="text-2xl font-semibold tracking-tight text-txt-primary">Visão Geral</h1>
+          <p className="mt-1 text-sm text-txt-secondary">Carregando empresas acessíveis...</p>
+        </header>
+        <Card className="min-h-[320px] p-8">
+          <div className="mx-auto max-w-xl space-y-4">
+            <Skeleton className="mx-auto h-14 w-14 rounded-full" />
+            <Skeleton className="mx-auto h-5 w-56" />
+            <Skeleton className="mx-auto h-4 w-80 max-w-full" />
+            <Skeleton className="mx-auto h-10 w-36" />
+          </div>
+        </Card>
+      </div>
+    )
+  }
 
   if (!selectedCompany) {
     return (
