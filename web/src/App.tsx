@@ -256,7 +256,15 @@ export default function App() {
               path="configuracoes"
               element={
                 <PermissionGate module="configuracoes">
-                  <SettingsPage />
+                  <SettingsPage tab="geral" />
+                </PermissionGate>
+              }
+            />
+            <Route
+              path="configuracoes/busca-automatica"
+              element={
+                <PermissionGate module="configuracoes">
+                  <SettingsPage tab="busca-automatica" />
                 </PermissionGate>
               }
             />

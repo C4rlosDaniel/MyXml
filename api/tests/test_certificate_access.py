@@ -192,28 +192,27 @@ def test_contador_so_autoriza_se_compartilhado_pelo_dono_do_certificado():
     assert not can_authorize_certificate(outro_gestor, "pirassununga", client)
 
 
-def test_endpoint_authorize_bloqueia_admin_para_certificado_do_gestor(monkeypatch):
+def test_endpoint_authorize_permite_admin_para_operacao_da_plataforma(monkeypatch):
     from app.routers import sync
 
     client = FakeClient(_store())
     monkeypatch.setattr(settings, "mock_mode", False)
     monkeypatch.setattr(sync, "get_supabase_admin", lambda: client)
+    monkeypatch.setattr(sync.sync_orchestration, "upsert_config", lambda *a, **k: None)
     admin = {"id": "admin-1", "role": "admin"}
 
-    with pytest.raises(HTTPException) as exc:
-        sync.authorize_automatic_search(
-            {
-                "company_id": "pirassununga",
-                "fingerprints_sha256": ["fp-pirassununga"],
-                "consent": {"accepted": True},
-            },
-            request=None,
-            user=admin,
-        )
+    result = sync.authorize_automatic_search(
+        {
+            "company_id": "pirassununga",
+            "fingerprints_sha256": ["fp-pirassununga"],
+            "consent": {"accepted": True},
+        },
+        request=None,
+        user=admin,
+    )
 
-    assert exc.value.status_code == 403
-    assert client.store["document_sync_schedules"] == []
-    assert client.store["document_sync_configs"] == []
+    assert result["ok"] is True
+    assert result["companies_count"] >= 1
 
 
 def test_endpoint_empresas_authorizable_respeita_dono_e_compartilhamento(monkeypatch):

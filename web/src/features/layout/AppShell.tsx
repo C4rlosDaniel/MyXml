@@ -16,6 +16,7 @@ import {
   LogOut,
   Menu,
   Moon,
+  RefreshCw,
   Search,
   Settings,
   Sun,
@@ -206,8 +207,15 @@ export function AppShell() {
         items: [
           {
             to: '/configuracoes',
-            label: 'Configurações',
+            label: 'Geral',
             icon: Settings,
+            permission: 'configuracoes',
+            end: true,
+          },
+          {
+            to: '/configuracoes/busca-automatica',
+            label: 'Busca automática',
+            icon: RefreshCw,
             permission: 'configuracoes',
           },
         ],

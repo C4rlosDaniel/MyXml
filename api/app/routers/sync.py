@@ -62,15 +62,27 @@ def _acesso_empresa(company_id: str, user: dict, client) -> None:
         raise HTTPException(status_code=403, detail="Sem acesso a esta empresa.")
 
 
-def _exige_autorizacao_certificado(company_id: str, user: dict, client) -> set[str]:
-    """Somente o dono do certificado ou quem ele compartilhou pode autorizar a busca automática."""
+def _exige_autorizacao_certificado(company_id: str, user: dict, client) -> set[str] | None:
+    """Somente o dono do certificado ou quem ele compartilhou pode autorizar a busca automatica.
+
+    ADM pode autorizar para operar a plataforma, sem alterar a regra de
+    compartilhamento entre Gestor/Contador. Retorna None para ADM com acesso global.
+    """
+    if str(user.get("role") or "").lower() == "admin":
+        ids = allowed_company_ids(user, client)
+        if ids is None:
+            return None
+        permitidos = {str(cid) for cid in ids}
+        if str(company_id) not in permitidos:
+            raise HTTPException(status_code=403, detail="Sem acesso a esta empresa.")
+        return permitidos
     permitidos = authorizable_company_ids(user, client)
     if str(company_id) not in permitidos:
         raise HTTPException(
             status_code=403,
             detail=(
                 "Somente o perfil que cadastrou o certificado ou os perfis com quem "
-                "ele foi compartilhado podem autorizar a busca automática."
+                "ele foi compartilhado podem autorizar a busca automatica."
             ),
         )
     return permitidos
@@ -349,7 +361,7 @@ def upsert_schedule_bulk(payload: dict, user: dict = Depends(get_current_user)) 
         )
         for r in rows:
             cid = str(r.get('company_id') or '')
-            if cid and cid in permitidos:
+            if cid and (permitidos is None or cid in permitidos):
                 empresas_alvo.append(cid)
     else:
         # Sem certificados selecionados: nada é autorizado.
@@ -506,7 +518,7 @@ def authorize_automatic_search(payload: dict, request: Request, user: dict = Dep
         )
         for r in rows:
             cid = str(r.get('company_id') or '')
-            if cid and cid in permitidos:
+            if cid and (permitidos is None or cid in permitidos):
                 empresas_alvo.append(cid)
         if not empresas_alvo:
             fps_set = set(fingerprints)
@@ -522,9 +534,9 @@ def authorize_automatic_search(payload: dict, request: Request, user: dict = Dep
                 if not cid:
                     continue
                 real_fp = r.get('fingerprint_sha256')
-                if (cid in fps_set or (real_fp and str(real_fp) in fps_set)) and cid in permitidos:
+                if (cid in fps_set or (real_fp and str(real_fp) in fps_set)) and (permitidos is None or cid in permitidos):
                     empresas_alvo.append(cid)
-        if not empresas_alvo and company_id in permitidos:
+        if not empresas_alvo and (permitidos is None or company_id in permitidos):
             empresas_alvo.append(company_id)
     else:
         empresas_alvo = []

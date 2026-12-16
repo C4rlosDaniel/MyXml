@@ -9,6 +9,7 @@ const routeLabels: Record<string, string> = {
   '/nfse': 'NFS-e',
   '/sped': 'SPED Fiscal',
   '/configuracoes': 'Configurações',
+  '/configuracoes/busca-automatica': 'Busca automática',
   '/admin/licencas': 'Licenças',
 }
 

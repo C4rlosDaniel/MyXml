@@ -15,13 +15,13 @@ import {
   Upload,
   XCircle,
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent } from 'react'
+import { NavLink } from 'react-router-dom'
 import { Button, Card, Input, useToast } from '@/design-system'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { useCompany } from '@/features/empresas/CompanyProvider'
 import { formatDate, maskCnpj } from '@/lib/masks'
 import { cadastrosService } from '@/services/cadastros.service'
-import { isApiConfigured } from '@/services/config'
 import { syncService, type SyncCertificate } from '@/services/sync.service'
 
 interface CertificateStatus {
@@ -42,7 +42,6 @@ const DOC_TYPES: Array<{ id: DocType; label: string; description: string; icon: 
   { id: 'nfse', label: 'NFS-e', description: 'Notas de serviço (Padrão Nacional/município).', icon: '▤' },
 ]
 const DEFAULT_ORDER: DocType[] = ['nfe_recebida', 'nfce', 'nfe_emitida', 'nfse']
-const AUTOMATION_ACCEPTED_KEY = 'myxml-automation-accepted'
 
 function normalizePreferences(value: unknown): TypePreference[] {
   if (!Array.isArray(value)) {
@@ -78,7 +77,7 @@ function certificateState(status: CertificateStatus | null): { label: string; cl
   return { label: 'Cadastrado no cofre', className: 'border-success-border bg-success-soft text-success-fg', icon: CheckCircle2 }
 }
 
-export function SettingsPage() {
+export function SettingsPage({ tab = 'geral' }: { tab?: 'geral' | 'busca-automatica' }) {
   const { success, info, error: showError } = useToast()
   const { profile } = useAuth()
   const { selectedCompany, selectedCompanyId } = useCompany()
@@ -304,8 +303,145 @@ export function SettingsPage() {
         </div>
       </header>
 
-      <div className="grid items-start gap-5 min-[1100px]:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-        <div className="space-y-5">
+      <div className="mb-5 flex gap-2 border-b border-line">
+        <NavLink
+          to="/configuracoes"
+          end
+          className={({ isActive }) => `inline-flex min-h-10 items-center border-b-2 px-3 text-sm font-medium ${isActive ? 'border-accent text-txt-primary' : 'border-transparent text-txt-muted hover:text-txt-primary'}`}
+        >
+          Geral
+        </NavLink>
+        <NavLink
+          to="/configuracoes/busca-automatica"
+          className={({ isActive }) => `inline-flex min-h-10 items-center border-b-2 px-3 text-sm font-medium ${isActive ? 'border-accent text-txt-primary' : 'border-transparent text-txt-muted hover:text-txt-primary'}`}
+        >
+          Busca automática
+        </NavLink>
+      </div>
+
+      {tab === 'busca-automatica' ? (
+        <Card className="min-w-0 p-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-txt-primary">Busca automática</h2>
+              <p className="mt-1 text-xs text-txt-secondary">O sistema busca suas notas sozinho, um tipo por vez, respeitando os limites da SEFAZ.</p>
+            </div>
+            <label className="flex min-h-10 items-center gap-2 text-xs font-medium text-txt-primary">
+              <span>{isEnabled ? 'Ativada' : 'Desativada'}</span>
+              <input type="checkbox" role="switch" aria-label="Ativar ou desativar busca automática" checked={isEnabled} disabled={toggleLoading || (!isEnabled && (!selectedCompanies.length || !selectedTypes.length))} onChange={(event) => event.target.checked ? void enableAutomation() : void disableAutomation()} className="h-5 w-5 accent-accent" />
+            </label>
+          </div>
+          <p className="mt-3 text-xs text-txt-muted">{selectedCompanies.length} empresa(s) • {selectedTypes.length} tipo(s) de nota • {nextRun && !overdue ? `próxima busca em ${Math.max(0, Math.round((nextRun.getTime() - Date.now()) / 60000))} min` : overdue ? 'busca atrasada' : 'nenhuma busca agendada'}</p>
+          {(!selectedCompanies.length || !selectedTypes.length) && <p className="mt-2 text-xs text-warning-fg">{!selectedCompanies.length ? 'Marque pelo menos uma empresa' : 'Marque pelo menos um tipo de nota'}</p>}
+
+          <section className="mt-5">
+            <h3 className="text-xs font-semibold text-txt-primary">1. Empresas que serão buscadas</h3>
+            {certificates.length > 5 && <Input label="Buscar empresa" value={companySearch} onChange={(event) => setCompanySearch(event.target.value)} className="mt-2" />}
+            <div className="mt-2 flex gap-3 text-xs">
+              <button type="button" className="text-accent underline" onClick={() => setSelectedCompanyIds(filteredCertificates.filter(certificateIsValid).map((cert) => cert.companyId))}>Selecionar todas</button>
+              <button type="button" className="text-accent underline" onClick={() => setSelectedCompanyIds([])}>Limpar</button>
+            </div>
+            {certificates.length === 0 ? (
+              <div className="mt-3 rounded-sm border border-line bg-subtle p-4 text-xs text-txt-muted">Nenhum certificado disponível para o seu perfil. A busca automática só pode ser ativada por quem cadastrou o certificado ou por perfis com quem ele foi compartilhado. <a className="text-accent underline" href="/cadastros/empresas">Ir para Empresas</a></div>
+            ) : (
+              <div className="mt-2 max-h-48 space-y-1 overflow-y-auto rounded-sm border border-line p-2">
+                {filteredCertificates.map((cert) => (
+                  <label key={cert.companyId} className="flex min-h-10 items-center gap-2 rounded-sm px-2 text-xs hover:bg-subtle">
+                    <input type="checkbox" checked={selectedCompanyIds.includes(cert.companyId)} disabled={!certificateIsValid(cert)} onChange={(event) => setSelectedCompanyIds((prev) => event.target.checked ? [...prev, cert.companyId] : prev.filter((id) => id !== cert.companyId))} />
+                    <span className="min-w-0 flex-1 truncate">{cert.nomeExibicao || cert.razaoSocial} — CNPJ {maskCnpj(cert.cnpj)}</span>
+                    <span className={`shrink-0 ${certificateIsValid(cert) ? 'text-success-fg' : 'text-danger-fg'}`}>{certificateIsValid(cert) ? 'válido' : 'vencido'}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="mt-5">
+            <h3 className="text-xs font-semibold text-txt-primary">2. Tipos de nota para buscar automaticamente</h3>
+            <div className="mt-2 grid gap-2 sm:grid-cols-2">
+              {DOC_TYPES.map((option) => {
+                const pref = preferences.find((item) => item.type === option.id)
+                const active = Boolean(pref?.enabled)
+                return (
+                  <label key={option.id} className={`flex min-h-24 cursor-pointer gap-2 rounded-sm border p-3 ${active ? 'border-accent bg-accent-soft' : 'border-line bg-surface'}`}>
+                    <input type="checkbox" checked={active} onChange={() => toggleType(option.id)} className="mt-1 h-4 w-4 accent-accent" />
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-sm bg-subtle font-semibold text-accent">{option.icon}</span>
+                    <span>
+                      <span className="block text-xs font-semibold text-txt-primary">{option.label}</span>
+                      <span className="mt-1 block text-[11px] text-txt-secondary">{option.description}</span>
+                      {option.id === 'nfe_recebida' && <span className="mt-1 block text-[10px] text-txt-muted" title="Registra o evento fiscal em nome da empresa para ajudar a liberar o XML completo.">Ciência da Operação automática: {config?.manifestacao_ciencia_auto ? 'ativa' : 'inativa'}</span>}
+                    </span>
+                  </label>
+                )
+              })}
+            </div>
+          </section>
+
+          <section className="mt-5">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold text-txt-primary">3. Ordem das buscas</h3>
+              <span className="text-[11px] text-txt-muted">{savingTypes || saveIndicator === 'saving' ? 'Salvando...' : saveIndicator === 'error' ? 'Não salvo' : 'Salvo'}</span>
+            </div>
+            <p className="mt-1 text-[11px] text-txt-muted">Um tipo por vez, com 30 min entre eles. No fim do ciclo, pausa de 12 h e recomeça pelo primeiro. <span title="Os limites da SEFAZ e o intervalo entre tipos são aplicados pelo worker." className="inline-flex"><Info className="h-3 w-3" /></span></p>
+            <div className="mt-2 space-y-1">
+              {activeOrder.map((item, index) => {
+                const option = DOC_TYPES.find((entry) => entry.id === item.type)!
+                return (
+                  <div key={item.type} draggable onDragStart={() => setDraggedType(item.type)} onDragOver={(event) => event.preventDefault()} onDrop={(event) => orderTypes(item.type, event)} className="flex min-h-10 items-center gap-2 rounded-sm border border-line bg-subtle px-2 text-xs">
+                    <GripVertical className="h-4 w-4 shrink-0 text-txt-muted" />
+                    <span className="w-5 font-semibold text-txt-muted">{index + 1}.</span>
+                    <span className="flex-1 text-txt-primary">{option.label}</span>
+                    {activeOrder.length > 1 && (
+                      <>
+                        <button type="button" aria-label={`Subir ${option.label}`} className="rounded border border-line px-2 py-1 hover:bg-surface" onClick={() => moveType(item.type, -1)} disabled={index === 0}>↑</button>
+                        <button type="button" aria-label={`Descer ${option.label}`} className="rounded border border-line px-2 py-1 hover:bg-surface" onClick={() => moveType(item.type, 1)} disabled={index === activeOrder.length - 1}>↓</button>
+                      </>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+            {activeOrder.length === 1 && <p className="mt-2 text-[11px] text-txt-muted">Apenas um tipo selecionado.</p>}
+            <p className="mt-2 text-[11px] text-txt-muted">A alteração vale a partir do próximo ciclo completo.</p>
+          </section>
+
+          <section className="mt-5 border-t border-line pt-4" aria-live="polite">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-semibold text-txt-primary">Situação{statusCompany ? ` - ${statusCompany.nomeExibicao || statusCompany.razaoSocial}` : ''}</h3>
+                {selectedCompanies.length > 1 && (
+                  <select aria-label="Empresa do status" value={statusCompany?.companyId ?? ''} onChange={(event) => { setStatusCompanyId(event.target.value); void loadAutomation(event.target.value) }} className="mt-1 h-8 max-w-full rounded border border-line bg-surface px-2 text-xs">
+                    {selectedCompanies.map((company) => <option key={company.companyId} value={company.companyId}>{company.nomeExibicao || company.razaoSocial}</option>)}
+                  </select>
+                )}
+                <span className={`mt-1 inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] ${statusClass}`}><StatusIcon className="h-3.5 w-3.5" />{statusLabel}</span>
+              </div>
+              <button type="button" onClick={() => statusCompanyId && void loadAutomation(statusCompanyId)} disabled={!statusCompanyId || automationLoading} className="inline-flex min-h-10 items-center gap-1 rounded-sm border border-line bg-surface px-2 text-[11px] text-txt-secondary hover:bg-subtle disabled:opacity-50"><RefreshCw className={`h-3.5 w-3.5 ${automationLoading ? 'animate-spin' : ''}`} /> Atualizar</button>
+            </div>
+            {automationLoading ? (
+              <div className="mt-3 flex items-center gap-2 text-xs text-txt-secondary"><Loader2 className="h-4 w-4 animate-spin" /> Carregando status...</div>
+            ) : (
+              <>
+                <div className="mt-3 grid gap-2 text-xs text-txt-secondary sm:grid-cols-2">
+                  <p><span className="text-txt-muted">Etapa atual:</span> {activeOrder.length ? `${Math.min(Number(config?.next_type_index ?? 0) + 1, activeOrder.length)} de ${activeOrder.length} - ${DOC_TYPES.find((item) => item.id === activeOrder[Number(config?.next_type_index ?? 0)]?.type)?.label ?? '—'}` : '—'}</p>
+                  <p><span className="text-txt-muted">Próxima execução:</span> {overdue ? <strong className="text-warning-fg">Atrasada ({localDate(config?.next_run_at)})</strong> : `${localDate(config?.next_run_at)}${nextRun ? ` (${Math.max(0, Math.round((nextRun.getTime() - Date.now()) / 60000))} min)` : ''}`}</p>
+                  <p><span className="text-txt-muted">Próximo tipo:</span> {activeOrder[Number(config?.next_type_index ?? 0)] ? DOC_TYPES.find((item) => item.id === activeOrder[Number(config?.next_type_index ?? 0)].type)?.label : '—'}</p>
+                  <p><span className="text-txt-muted">Último ciclo concluído:</span> {localDate(config?.last_cycle_completed_at)}</p>
+                  {preferences.some((item) => item.type === 'nfe_recebida' && item.enabled) && <p><span className="text-txt-muted">Ciência automática:</span> {config?.manifestacao_ciencia_auto ? 'Ativa' : 'Inativa'}</p>}
+                </div>
+                <div className="mt-3 space-y-1">
+                  <p className="text-[11px] font-medium text-txt-secondary">Por tipo</p>
+                  {activeOrder.map((item) => {
+                    const job = statusJobs.find((entry) => entry.document_type === item.type)
+                    return <div key={item.type} className="flex items-center justify-between gap-2 rounded-sm bg-subtle px-2 py-1.5 text-[11px]"><span>{DOC_TYPES.find((entry) => entry.id === item.type)?.label}</span><span className="text-right text-txt-muted">{job ? `${localDate(job.finished_at || job.created_at)} · ${job.status === 'completed' ? 'concluído' : job.error_message || job.status}` : 'sem execução registrada'}</span></div>
+                  })}
+                </div>
+              </>
+            )}
+          </section>
+        </Card>
+      ) : (
+        <div className="max-w-3xl space-y-5">
           <Card className="p-5">
             <div className="flex items-center justify-between gap-2">
               <h2 className="flex items-center gap-2 text-sm font-semibold text-txt-primary"><ShieldCheck className="h-4 w-4" /> Certificado digital A1</h2>
@@ -332,23 +468,24 @@ export function SettingsPage() {
           <Card className="p-5"><h2 className="text-sm font-semibold text-txt-primary">Retenção e responsabilidade</h2><p className="mt-2 text-xs text-txt-secondary">Os arquivos XML ficam disponíveis no sistema por <strong>100 dias úteis</strong>. Baixe e guarde suas notas antes desse prazo. Após esse período, o XML pode ser removido automaticamente; o registro mínimo pode ser mantido para histórico.</p></Card>
           <Card className="p-5"><h2 className="text-sm font-semibold text-txt-primary">Sobre</h2><p className="mt-3 text-sm font-medium text-txt-primary">MyXml Web 0.1.0</p></Card>
         </div>
+      )}
 
-        <Card className="min-w-0 p-5">
-          <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-sm font-semibold text-txt-primary">Busca automática</h2><p className="mt-1 text-xs text-txt-secondary">O sistema busca suas notas sozinho, um tipo por vez, respeitando os limites da SEFAZ.</p></div><label className="flex min-h-10 items-center gap-2 text-xs font-medium text-txt-primary"><span>{isEnabled ? 'Ativada' : 'Desativada'}</span><input type="checkbox" role="switch" aria-label="Ativar ou desativar busca automática" checked={isEnabled} disabled={toggleLoading || (!isEnabled && (!selectedCompanies.length || !selectedTypes.length))} onChange={(event) => event.target.checked ? void enableAutomation() : void disableAutomation()} className="h-5 w-5 accent-accent" /></label></div>
-          <p className="mt-3 text-xs text-txt-muted">{selectedCompanies.length} empresa(s) • {selectedTypes.length} tipo(s) de nota • {nextRun && !overdue ? `próxima busca em ${Math.max(0, Math.round((nextRun.getTime() - Date.now()) / 60000))} min` : overdue ? 'busca atrasada' : 'nenhuma busca agendada'}</p>
-          {(!selectedCompanies.length || !selectedTypes.length) && <p className="mt-2 text-xs text-warning-fg">{!selectedCompanies.length ? 'Marque pelo menos uma empresa' : 'Marque pelo menos um tipo de nota'}</p>}
-
-           <section className="mt-5"><h3 className="text-xs font-semibold text-txt-primary">1. Empresas que serão buscadas</h3>{certificates.length > 5 && <Input label="Buscar empresa" value={companySearch} onChange={(event) => setCompanySearch(event.target.value)} className="mt-2" />}<div className="mt-2 flex gap-3 text-xs"><button type="button" className="text-accent underline" onClick={() => setSelectedCompanyIds(filteredCertificates.filter(certificateIsValid).map((cert) => cert.companyId))}>Selecionar todas</button><button type="button" className="text-accent underline" onClick={() => setSelectedCompanyIds([])}>Limpar</button></div>{certificates.length === 0 ? <div className="mt-3 rounded-sm border border-line bg-subtle p-4 text-xs text-txt-muted">Nenhum certificado disponível para o seu perfil. A busca automática só pode ser ativada por quem cadastrou o certificado ou por perfis com quem ele foi compartilhado. <a className="text-accent underline" href="/cadastros/empresas">Ir para Empresas</a></div> : <div className="mt-2 max-h-48 space-y-1 overflow-y-auto rounded-sm border border-line p-2">{filteredCertificates.map((cert) => <label key={cert.companyId} className="flex min-h-10 items-center gap-2 rounded-sm px-2 text-xs hover:bg-subtle"><input type="checkbox" checked={selectedCompanyIds.includes(cert.companyId)} disabled={!certificateIsValid(cert)} onChange={(event) => setSelectedCompanyIds((prev) => event.target.checked ? [...prev, cert.companyId] : prev.filter((id) => id !== cert.companyId))} /><span className="min-w-0 flex-1 truncate">{cert.nomeExibicao || cert.razaoSocial} — CNPJ {maskCnpj(cert.cnpj)}</span><span className={`shrink-0 ${certificateIsValid(cert) ? 'text-success-fg' : 'text-danger-fg'}`}>{certificateIsValid(cert) ? 'válido' : 'vencido'}</span></label>)}</div>}</section>
-
-          <section className="mt-5"><h3 className="text-xs font-semibold text-txt-primary">2. Tipos de nota para buscar automaticamente</h3><div className="mt-2 grid gap-2 sm:grid-cols-2">{DOC_TYPES.map((option) => { const pref = preferences.find((item) => item.type === option.id); const active = Boolean(pref?.enabled); return <label key={option.id} className={`flex min-h-24 cursor-pointer gap-2 rounded-sm border p-3 ${active ? 'border-accent bg-accent-soft' : 'border-line bg-surface'}`}><input type="checkbox" checked={active} onChange={() => toggleType(option.id)} className="mt-1 h-4 w-4 accent-accent" /><span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-sm bg-subtle font-semibold text-accent">{option.icon}</span><span><span className="block text-xs font-semibold text-txt-primary">{option.label}</span><span className="mt-1 block text-[11px] text-txt-secondary">{option.description}</span>{option.id === 'nfe_recebida' && <span className="mt-1 block text-[10px] text-txt-muted" title="Registra o evento fiscal em nome da empresa para ajudar a liberar o XML completo.">Ciência da Operação automática: {config?.manifestacao_ciencia_auto ? 'ativa' : 'inativa'}</span>}</span></label> })}</div></section>
-
-          <section className="mt-5"><div className="flex items-center justify-between gap-2"><h3 className="text-xs font-semibold text-txt-primary">3. Ordem das buscas</h3><span className="text-[11px] text-txt-muted">{saveIndicator === 'saving' ? 'Salvando...' : saveIndicator === 'error' ? 'Não salvo' : 'Salvo'}</span></div><p className="mt-1 text-[11px] text-txt-muted">Um tipo por vez, com 30 min entre eles. No fim do ciclo, pausa de 12 h e recomeça pelo primeiro. <span title="Os limites da SEFAZ e o intervalo entre tipos são aplicados pelo worker." className="inline-flex"><Info className="h-3 w-3" /></span></p><div className="mt-2 space-y-1">{activeOrder.map((item, index) => { const option = DOC_TYPES.find((entry) => entry.id === item.type)!; return <div key={item.type} draggable onDragStart={() => setDraggedType(item.type)} onDragOver={(event) => event.preventDefault()} onDrop={(event) => orderTypes(item.type, event)} className="flex min-h-10 items-center gap-2 rounded-sm border border-line bg-subtle px-2 text-xs"><GripVertical className="h-4 w-4 shrink-0 text-txt-muted" /><span className="w-5 font-semibold text-txt-muted">{index + 1}.</span><span className="flex-1 text-txt-primary">{option.label}</span>{activeOrder.length > 1 && <><button type="button" aria-label={`Subir ${option.label}`} className="rounded border border-line px-2 py-1 hover:bg-surface" onClick={() => moveType(item.type, -1)} disabled={index === 0}>↑</button><button type="button" aria-label={`Descer ${option.label}`} className="rounded border border-line px-2 py-1 hover:bg-surface" onClick={() => moveType(item.type, 1)} disabled={index === activeOrder.length - 1}>↓</button></>}</div> })}</div>{activeOrder.length === 1 && <p className="mt-2 text-[11px] text-txt-muted">Apenas um tipo selecionado.</p>}<p className="mt-2 text-[11px] text-txt-muted">A alteração vale a partir do próximo ciclo completo.</p></section>
-
-          <section className="mt-5 border-t border-line pt-4" aria-live="polite"><div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="text-xs font-semibold text-txt-primary">Situação{statusCompany ? ` - ${statusCompany.nomeExibicao || statusCompany.razaoSocial}` : ''}</h3>{selectedCompanies.length > 1 && <select aria-label="Empresa do status" value={statusCompany?.companyId ?? ''} onChange={(event) => { setStatusCompanyId(event.target.value); void loadAutomation(event.target.value) }} className="mt-1 h-8 max-w-full rounded border border-line bg-surface px-2 text-xs">{selectedCompanies.map((company) => <option key={company.companyId} value={company.companyId}>{company.nomeExibicao || company.razaoSocial}</option>)}</select>}<span className={`mt-1 inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] ${statusClass}`}><StatusIcon className="h-3.5 w-3.5" />{statusLabel}</span></div><button type="button" onClick={() => statusCompanyId && void loadAutomation(statusCompanyId)} disabled={!statusCompanyId || automationLoading} className="inline-flex min-h-10 items-center gap-1 rounded-sm border border-line bg-surface px-2 text-[11px] text-txt-secondary hover:bg-subtle disabled:opacity-50"><RefreshCw className={`h-3.5 w-3.5 ${automationLoading ? 'animate-spin' : ''}`} /> Atualizar</button></div>{automationLoading ? <div className="mt-3 flex items-center gap-2 text-xs text-txt-secondary"><Loader2 className="h-4 w-4 animate-spin" /> Carregando status...</div> : <><div className="mt-3 grid gap-2 text-xs text-txt-secondary sm:grid-cols-2"><p><span className="text-txt-muted">Etapa atual:</span> {activeOrder.length ? `${Math.min(Number(config?.next_type_index ?? 0) + 1, activeOrder.length)} de ${activeOrder.length} - ${DOC_TYPES.find((item) => item.id === activeOrder[Number(config?.next_type_index ?? 0)]?.type)?.label ?? '—'}` : '—'}</p><p><span className="text-txt-muted">Próxima execução:</span> {overdue ? <strong className="text-warning-fg">Atrasada ({localDate(config?.next_run_at)})</strong> : `${localDate(config?.next_run_at)}${nextRun ? ` (${Math.max(0, Math.round((nextRun.getTime() - Date.now()) / 60000))} min)` : ''}`}</p><p><span className="text-txt-muted">Próximo tipo:</span> {activeOrder[Number(config?.next_type_index ?? 0)] ? DOC_TYPES.find((item) => item.id === activeOrder[Number(config?.next_type_index ?? 0)].type)?.label : '—'}</p><p><span className="text-txt-muted">Último ciclo concluído:</span> {localDate(config?.last_cycle_completed_at)}</p>{preferences.some((item) => item.type === 'nfe_recebida' && item.enabled) && <p><span className="text-txt-muted">Ciência automática:</span> {config?.manifestacao_ciencia_auto ? 'Ativa' : 'Inativa'}</p>}</div><div className="mt-3 space-y-1"><p className="text-[11px] font-medium text-txt-secondary">Por tipo</p>{activeOrder.map((item) => { const job = statusJobs.find((entry) => entry.document_type === item.type); return <div key={item.type} className="flex items-center justify-between gap-2 rounded-sm bg-subtle px-2 py-1.5 text-[11px]"><span>{DOC_TYPES.find((entry) => entry.id === item.type)?.label}</span><span className="text-right text-txt-muted">{job ? `${localDate(job.finished_at || job.created_at)} · ${job.status === 'completed' ? 'concluído' : job.error_message || job.status}` : 'sem execução registrada'}</span></div> })}</div></>}</section>
-        </Card>
-      </div>
-
-      {showTerms && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label="Autorizar busca automática"><Card className="w-full max-w-lg p-5"><h2 className="text-sm font-semibold text-txt-primary">Autorizar busca automática</h2><p className="mt-3 text-xs text-txt-secondary">O sistema consulta apenas os tipos e empresas selecionados, um tipo por vez, respeitando os limites da SEFAZ. A Ciência da Operação pode ser registrada para NF-e recebida e tem efeitos fiscais/operacionais.</p><label className="mt-4 flex items-start gap-2 text-sm"><input type="checkbox" checked={termsAccepted} onChange={(event) => setTermsAccepted(event.target.checked)} className="mt-0.5" /><span>Li e concordo com a autorização da busca automática.</span></label><div className="mt-5 flex justify-end gap-2"><Button variant="secondary" onClick={() => setShowTerms(false)} disabled={toggleLoading}>Cancelar</Button><Button onClick={() => void confirmEnable()} disabled={!termsAccepted || toggleLoading} loading={toggleLoading}>Confirmar ativação</Button></div></Card></div>}
+      {showTerms && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label="Autorizar busca automática">
+          <Card className="w-full max-w-lg p-5">
+            <h2 className="text-sm font-semibold text-txt-primary">Autorizar busca automática</h2>
+            <p className="mt-3 text-xs text-txt-secondary">O sistema consulta apenas os tipos e empresas selecionados, um tipo por vez, respeitando os limites da SEFAZ. A Ciência da Operação pode ser registrada para NF-e recebida e tem efeitos fiscais/operacionais.</p>
+            <label className="mt-4 flex items-start gap-2 text-sm">
+              <input type="checkbox" checked={termsAccepted} onChange={(event) => setTermsAccepted(event.target.checked)} className="mt-0.5" />
+              <span>Li e concordo com a autorização da busca automática.</span>
+            </label>
+            <div className="mt-5 flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setShowTerms(false)} disabled={toggleLoading}>Cancelar</Button>
+              <Button onClick={() => void confirmEnable()} disabled={!termsAccepted || toggleLoading} loading={toggleLoading}>Confirmar ativação</Button>
+            </div>
+          </Card>
+        </div>
+      )}
     </div>
   )
 }
