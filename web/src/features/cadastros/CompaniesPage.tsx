@@ -38,7 +38,7 @@ export function CompaniesPage() {
 
   const refresh = useCallback(async () => {
     setLoading(true)
-    setCompanies(await cadastrosService.listCompanies())
+    setCompanies(await cadastrosService.listAccessibleCompanies())
     setLoading(false)
   }, [])
 
@@ -255,7 +255,7 @@ export function CompaniesPage() {
       </header>
 
       <Card className="p-4">
-        <Table columns={columns} data={companies} isLoading={loading} rowKey={(row) => row.id} empty={<p className="py-10 text-center text-sm text-txt-muted">Nenhuma empresa cadastrada.</p>} />
+        <Table columns={columns} data={companies} isLoading={loading} rowKey={(row) => row.id} empty={<p className="py-10 text-center text-sm text-txt-muted">Nenhuma empresa com certificado cadastrado ou compartilhado com seu perfil.</p>} />
       </Card>
 
       <Modal

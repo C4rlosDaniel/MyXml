@@ -221,6 +221,33 @@ def test_endpoint_empresas_authorizable_respeita_dono_e_compartilhamento(monkeyp
     assert empresas.listar_empresas(scope="authorizable", user=contador_negado) == []
 
 
+def test_endpoint_empresas_bloqueia_gestao_de_certificado_de_outro_perfil(monkeypatch):
+    from app.routers import empresas
+
+    client = FakeClient(_store())
+    monkeypatch.setattr(settings, "mock_mode", False)
+    monkeypatch.setattr(empresas, "get_supabase_admin", lambda: client)
+    admin = {"id": "admin-1", "role": "admin"}
+    gestor = {"id": "gestor-1", "role": "gestor"}
+    contador_compartilhado = {"id": "contador-1", "role": "contador"}
+
+    with pytest.raises(HTTPException) as exc:
+        empresas.atualizar_empresa(
+            "pirassununga",
+            {"nome_exibicao": "Tentativa do Admin"},
+            user=admin,
+        )
+    assert exc.value.status_code == 403
+    assert client.store["companies"][0]["razao_social"] == "Clube Pirassununga"
+
+    empresas._exige_gerencia_certificado_existente("pirassununga", gestor, client)
+    empresas._exige_gerencia_certificado_existente(
+        "pirassununga", contador_compartilhado, client
+    )
+    # Empresa ainda sem certificado pode receber o primeiro upload.
+    empresas._exige_gerencia_certificado_existente("nova-empresa", admin, client)
+
+
 def test_endpoint_empresas_authorizable_escopo_invalido(monkeypatch):
     from app.routers import empresas
 

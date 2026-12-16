@@ -246,6 +246,7 @@ async def enviar_certificado(
     )
     if not exists:
         raise HTTPException(status_code=404, detail="Empresa não encontrada.")
+    _exige_gerencia_certificado_existente(company_id, user, client)
 
     _checar_limite_certificados(client, company_id, user)
 
@@ -320,7 +321,9 @@ async def enviar_certificado(
 @router.get("/{company_id}/certificate")
 def status_certificado(company_id: str, user: dict = Depends(get_current_user)) -> dict:
     _guard()
-    _acesso_empresa(company_id, user, get_supabase_admin())
+    client = get_supabase_admin()
+    _acesso_empresa(company_id, user, client)
+    _exige_gerencia_certificado_existente(company_id, user, client)
     dados = certificate_vault.info(company_id)
     if not dados:
         return {"cadastrado": False}
@@ -339,6 +342,31 @@ def _acesso_empresa(company_id: str, user: dict, client) -> None:
         raise HTTPException(status_code=403, detail="Sem acesso a esta empresa.")
 
 
+def _exige_gerencia_certificado_existente(company_id: str, user: dict, client) -> None:
+    """Se a empresa já tem certificado, só o dono ou quem ele compartilhou gerencia.
+
+    Empresas ainda sem certificado continuam podendo receber o primeiro upload
+    pelos perfis com permissão de gestão.
+    """
+    row = maybe_data(
+        client.from_("company_certificates")
+        .select("company_id")
+        .eq("company_id", company_id)
+        .maybe_single()
+        .execute()
+    )
+    if not row or not row.get("company_id"):
+        return
+    if str(company_id) not in authorizable_company_ids(user, client):
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "Somente o perfil que cadastrou o certificado ou os perfis com quem "
+                "ele foi compartilhado podem gerenciar esta empresa."
+            ),
+        )
+
+
 @router.patch("/{company_id}")
 def atualizar_empresa(
     company_id: str,
@@ -349,6 +377,7 @@ def atualizar_empresa(
     _exige_gestao_certificados(user)
     client = get_supabase_admin()
     _acesso_empresa(company_id, user, client)
+    _exige_gerencia_certificado_existente(company_id, user, client)
     allowed = {k: v for k, v in payload.items() if k in {"cnpj", "razao_social", "nome_exibicao", "cert_validade"}}
     if not allowed:
         raise HTTPException(status_code=422, detail="Nenhum campo válido informado.")
@@ -378,6 +407,7 @@ def excluir_empresa(company_id: str, user: dict = Depends(get_current_user), req
     _exige_gestao_certificados(user)
     client = get_supabase_admin()
     _acesso_empresa(company_id, user, client)
+    _exige_gerencia_certificado_existente(company_id, user, client)
     existe = maybe_data(
         client.from_("companies").select("id,razao_social,nome_exibicao,cnpj").eq("id", company_id).maybe_single().execute()
     )
