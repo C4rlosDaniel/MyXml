@@ -7,6 +7,7 @@ O QR Code e a URL de consulta vêm de ``infNFeSupl`` do próprio XML.
 from __future__ import annotations
 
 import io
+import base64
 import re
 from typing import Any
 
@@ -41,6 +42,126 @@ def _local(elemento: etree._Element | None, tag: str) -> str:
             if texto:
                 return texto
     return ""
+
+
+def _child(elemento: etree._Element | None, tag: str) -> etree._Element | None:
+    if elemento is None:
+        return None
+    for no in elemento:
+        if isinstance(no.tag, str) and etree.QName(no).localname.lower() == tag.lower():
+            return no
+    return None
+
+
+def _inf_nfe(conteudo: bytes) -> tuple[etree._Element, etree._Element]:
+    try:
+        raiz = etree.fromstring(conteudo)
+    except Exception as exc:  # noqa: BLE001
+        raise DanfeIndisponivel("O XML armazenado está inválido.", "xml_invalido") from exc
+    inf = raiz.find(".//nfe:infNFe", namespaces=NS)
+    if inf is None:
+        for no in raiz.iter():
+            if isinstance(no.tag, str) and etree.QName(no).localname.lower() == "infnfe":
+                inf = no
+                break
+    if inf is None:
+        raise DanfeIndisponivel("XML NF-e sem infNFe.", "xml_invalido")
+    return raiz, inf
+
+
+def _documento(valor: str) -> str:
+    numeros = re.sub(r"\D", "", str(valor or ""))
+    if len(numeros) == 14:
+        return f"{numeros[:2]}.{numeros[2:5]}.{numeros[5:8]}/{numeros[8:12]}-{numeros[12:]}"
+    if len(numeros) == 11:
+        return f"{numeros[:3]}.{numeros[3:6]}.{numeros[6:9]}-{numeros[9:]}"
+    return numeros
+
+
+def modelo_xml(conteudo: bytes, fallback_key: str = "") -> str:
+    _, inf = _inf_nfe(conteudo)
+    ide = _child(inf, "ide")
+    modelo = _local(ide, "mod")
+    if modelo in {"55", "65"}:
+        return modelo
+    chave = str(inf.get("Id") or "").replace("NFe", "")
+    chave = re.sub(r"\D", "", chave or fallback_key)
+    return chave[20:22] if len(chave) == 44 and chave[20:22] in {"55", "65"} else ""
+
+
+def _endereco(elemento: etree._Element | None) -> dict[str, str]:
+    return {
+        "logradouro": _local(elemento, "xLgr"),
+        "numero": _local(elemento, "nro"),
+        "complemento": _local(elemento, "xCpl"),
+        "bairro": _local(elemento, "xBairro"),
+        "municipio": _local(elemento, "xMun"),
+        "uf": _local(elemento, "UF"),
+        "cep": _local(elemento, "CEP"),
+        "fone": _local(elemento, "fone"),
+    }
+
+
+def _pessoa(elemento: etree._Element | None, endereco_tag: str) -> dict[str, Any]:
+    endereco = _endereco(_child(elemento, endereco_tag))
+    return {
+        "nome": _local(elemento, "xNome"),
+        "fantasia": _local(elemento, "xFant"),
+        "cnpj": _local(elemento, "CNPJ"),
+        "cpf": _local(elemento, "CPF"),
+        "ie": _local(elemento, "IE"),
+        "iest": _local(elemento, "IEST"),
+        "endereco": endereco,
+    }
+
+
+def _taxa_item(det: etree._Element | None) -> dict[str, str]:
+    imposto = _child(det, "imposto")
+    icms = None
+    if imposto is not None:
+        for no in imposto:
+            if isinstance(no.tag, str) and etree.QName(no).localname.lower() == "icms":
+                icms = next((filho for filho in no if isinstance(filho.tag, str)), None)
+                break
+    ipi = _child(imposto, "IPI")
+    return {
+        "cst": _local(icms, "CST"),
+        "csosn": _local(icms, "CSOSN"),
+        "vBC": _local(icms, "vBC"),
+        "vICMS": _local(icms, "vICMS"),
+        "pICMS": _local(icms, "pICMS"),
+        "vIPI": _local(ipi, "vIPI"),
+        "pIPI": _local(ipi, "pIPI"),
+    }
+
+
+def _qr_data_uri(valor: str) -> str | None:
+    if not valor:
+        return None
+
+
+def _barcode_data_uri(valor: str) -> str | None:
+    if not valor or len(re.sub(r"\D", "", valor)) != 44:
+        return None
+    try:
+        from barcode import Code128
+        from barcode.writer import SVGWriter
+
+        svg = Code128(re.sub(r"\D", "", valor), writer=SVGWriter()).render(
+            {"write_text": False, "module_width": 0.25, "module_height": 12, "quiet_zone": 1}
+        )
+        return "data:image/svg+xml;base64," + base64.b64encode(svg).decode("ascii")
+    except Exception:
+        return None
+    try:
+        import qrcode
+
+        imagem = qrcode.make(valor)
+        buffer = io.BytesIO()
+        imagem.save(buffer, format="PNG")
+        return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
+    except Exception:
+        return None
 
 
 def localizar_documento(company_id: str, document_type: str, document_key: str) -> dict | None:
@@ -140,12 +261,17 @@ def validar_autorizado(conteudo: bytes) -> dict:
             "O DANFE não pode ser gerado: XML sem protocolo de autorização.",
             "nao_autorizado",
         )
-    if cstat and cstat not in {"100", "150"}:
+    if cstat and cstat not in {"100", "150", "101", "151", "110", "301", "302", "573"}:
         raise DanfeIndisponivel(
             f"O DANFE não pode ser gerado: nota não autorizada (cStat {cstat}).",
             "nao_autorizado",
         )
-    return {"cstat": cstat or "100", "protocolo": nprot}
+    return {
+        "cstat": cstat or "100",
+        "protocolo": nprot,
+        "recebido_em": _local(prot, "dhRecbto"),
+        "motivo": _local(prot, "xMotivo"),
+    }
 
 
 def dados_cupom(conteudo: bytes) -> dict[str, Any]:
@@ -220,6 +346,150 @@ def dados_cupom(conteudo: bytes) -> dict[str, Any]:
         "pagamentos": pagamentos,
         "qr_code": _local(supl, "qrCode"),
         "url_chave": _local(supl, "urlChave"),
+        "qr_code_image": _qr_data_uri(_local(supl, "qrCode")),
+    }
+
+
+def dados_nfe(conteudo: bytes, fallback_key: str = "") -> dict[str, Any]:
+    """Extrai os dados normalizados do DANFE modelo 55."""
+    raiz, inf = _inf_nfe(conteudo)
+    ide = _child(inf, "ide")
+    emit = _child(inf, "emit")
+    dest = _child(inf, "dest")
+    total = _child(inf, "total")
+    icms_tot = _child(total, "ICMSTot")
+    transp = _child(inf, "transp")
+    transporta = _child(transp, "transporta")
+    veic = _child(transp, "veicTransp")
+    cobr = _child(inf, "cobr")
+    fat = _child(cobr, "fat")
+    inf_adic = _child(inf, "infAdic")
+    supl = raiz.find(".//nfe:infNFeSupl", namespaces=NS)
+    if supl is None:
+        supl = next(
+            (no for no in raiz.iter() if isinstance(no.tag, str) and etree.QName(no).localname.lower() == "infnfesupl"),
+            None,
+        )
+
+    chave = re.sub(r"\D", "", str(inf.get("Id") or "").replace("NFe", "") or fallback_key)
+    prot = raiz.find(".//nfe:protNFe/nfe:infProt", namespaces=NS)
+    if prot is None:
+        prot = next(
+            (no for no in raiz.iter() if isinstance(no.tag, str) and etree.QName(no).localname.lower() == "infprot"),
+            None,
+        )
+    cstat = _local(prot, "cStat")
+    nprot = _local(prot, "nProt")
+    dh_rec = _local(prot, "dhRecbto")
+
+    itens: list[dict[str, Any]] = []
+    for det in inf:
+        if not isinstance(det.tag, str) or etree.QName(det).localname.lower() != "det":
+            continue
+        prod = _child(det, "prod")
+        imposto = _taxa_item(det)
+        itens.append({
+            "numero": str(det.get("nItem") or len(itens) + 1),
+            "codigo": _local(prod, "cProd"),
+            "descricao": _local(prod, "xProd"),
+            "informacao_adicional": _local(det, "infAdProd"),
+            "ncm": _local(prod, "NCM"),
+            "cfop": _local(prod, "CFOP"),
+            "unidade": _local(prod, "uCom"),
+            "quantidade": _local(prod, "qCom"),
+            "valor_unitario": _local(prod, "vUnCom"),
+            "valor_total": _local(prod, "vProd"),
+            "desconto": _local(prod, "vDesc"),
+            **imposto,
+        })
+
+    duplicatas = []
+    for dup in cobr.iter() if cobr is not None else []:
+        if isinstance(dup.tag, str) and etree.QName(dup).localname.lower() == "dup":
+            duplicatas.append({
+                "numero": _local(dup, "nDup"),
+                "vencimento": _local(dup, "dVenc"),
+                "valor": _local(dup, "vDup"),
+            })
+
+    volumes = []
+    for vol in transp.iter() if transp is not None else []:
+        if isinstance(vol.tag, str) and etree.QName(vol).localname.lower() == "vol":
+            volumes.append({
+                "quantidade": _local(vol, "qVol"),
+                "especie": _local(vol, "esp"),
+                "marca": _local(vol, "marca"),
+                "numeracao": _local(vol, "nVol"),
+                "peso_liquido": _local(vol, "pesoL"),
+                "peso_bruto": _local(vol, "pesoB"),
+            })
+
+    inf_supl_qr = _local(supl, "qrCode")
+    return {
+        "modelo": _local(ide, "mod") or (chave[20:22] if len(chave) == 44 else ""),
+        "tipo_operacao": _local(ide, "tpNF"),
+        "serie": _local(ide, "serie"),
+        "numero": _local(ide, "nNF"),
+        "natureza_operacao": _local(ide, "natOp"),
+        "emitida_em": _local(ide, "dhEmi") or _local(ide, "dEmi"),
+        "saida_entrada_em": _local(ide, "dhSaiEnt") or _local(ide, "dSaiEnt"),
+        "chave": chave,
+        "emitente": _pessoa(emit, "enderEmit"),
+        "destinatario": _pessoa(dest, "enderDest") if dest is not None else None,
+        "protocolo": {"numero": nprot, "recebido_em": dh_rec, "cstat": cstat, "motivo": _local(prot, "xMotivo")},
+        "itens": itens,
+        "totais": {
+            "base_icms": _local(icms_tot, "vBC"),
+            "icms": _local(icms_tot, "vICMS"),
+            "icms_desonerado": _local(icms_tot, "vICMSDeson"),
+            "fcp": _local(icms_tot, "vFCP"),
+            "base_st": _local(icms_tot, "vBCST"),
+            "st": _local(icms_tot, "vST"),
+            "produtos": _local(icms_tot, "vProd"),
+            "frete": _local(icms_tot, "vFrete"),
+            "seguro": _local(icms_tot, "vSeg"),
+            "desconto": _local(icms_tot, "vDesc"),
+            "outros": _local(icms_tot, "vOutro"),
+            "ipi": _local(icms_tot, "vIPI"),
+            "total": _local(icms_tot, "vNF"),
+            "tributos": _local(icms_tot, "vTotTrib"),
+        },
+        "transportador": {
+            "nome": _local(transporta, "xNome"),
+            "cnpj": _local(transporta, "CNPJ"),
+            "cpf": _local(transporta, "CPF"),
+            "ie": _local(transporta, "IE"),
+            "endereco": _local(transporta, "xEnder"),
+            "municipio": _local(transporta, "xMun"),
+            "uf": _local(transporta, "UF"),
+        } if transporta is not None else None,
+        "frete": _local(transp, "modFrete"),
+        "veiculo": {
+            "placa": _local(veic, "placa"),
+            "uf": _local(veic, "UF"),
+            "rntc": _local(veic, "RNTC"),
+        } if veic is not None else None,
+        "volumes": volumes,
+        "fatura": {
+            "numero": _local(fat, "nFat"),
+            "original": _local(fat, "vOrig"),
+            "desconto": _local(fat, "vDesc"),
+            "liquido": _local(fat, "vLiq"),
+        } if fat is not None else None,
+        "duplicatas": duplicatas,
+        "informacoes_complementares": _local(inf_adic, "infCpl"),
+        "informacoes_fisco": _local(inf_adic, "infAdFisco"),
+        "issqn": _local(inf, "vISSQN") or _local(inf, "vDeducao"),
+        "qr_code": inf_supl_qr,
+        "qr_code_image": _qr_data_uri(inf_supl_qr),
+        "barcode_image": _barcode_data_uri(chave),
+        "url_chave": _local(supl, "urlChave"),
+        "consumidor": {
+            "nome": _local(dest, "xNome"),
+            "cnpj_cpf": _documento(_local(dest, "CNPJ") or _local(dest, "CPF")),
+        } if dest is not None else None,
+        "status": cstat or "100",
+        "ambiente": _local(ide, "tpAmb"),
     }
 
 

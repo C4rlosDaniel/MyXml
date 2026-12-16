@@ -11,6 +11,11 @@ export interface DanfeDados {
   documentType: string
   documentKey: string
   nivel: string
+  disponivel?: boolean
+  estado?: string
+  titulo_estado?: string
+  mensagem_estado?: string
+  pode_baixar_xml?: boolean
   modelo?: string
   serie?: string
   numero?: string
@@ -21,26 +26,62 @@ export interface DanfeDados {
     fantasia: string
     cnpj: string
     ie: string
-    endereco: string
-    numero: string
-    bairro: string
-    municipio: string
-    uf: string
-    cep: string
+    endereco?: Record<string, string>
+    numero?: string
+    bairro?: string
+    municipio?: string
+    uf?: string
+    cep?: string
   }
+  destinatario?: {
+    nome?: string
+    fantasia?: string
+    cnpj?: string
+    cpf?: string
+    ie?: string
+    iest?: string
+    endereco?: Record<string, string>
+  } | null
   consumidor?: { nome: string; cnpj_cpf: string } | null
   itens?: Array<{
+    numero?: string
     codigo: string
     descricao: string
     quantidade: string
     unidade: string
     valor_unitario: string
     valor_total: string
+    informacao_adicional?: string
+    ncm?: string
+    cfop?: string
+    cst?: string
+    csosn?: string
+    vBC?: string
+    vICMS?: string
+    pICMS?: string
+    vIPI?: string
+    pIPI?: string
   }>
-  totais?: { produtos: string; desconto: string; frete: string; total: string; tributos: string }
+  totais?: Record<string, string>
   pagamentos?: Array<{ forma: string; valor: string }>
   qr_code?: string
+  qr_code_image?: string | null
+  barcode_image?: string | null
   url_chave?: string
+  protocolo?: { numero?: string; recebido_em?: string; cstat?: string; motivo?: string }
+  tipo_operacao?: string
+  natureza_operacao?: string
+  saida_entrada_em?: string | null
+  transportador?: Record<string, string> | null
+  frete?: string
+  veiculo?: Record<string, string> | null
+  volumes?: Array<Record<string, string>>
+  fatura?: Record<string, string> | null
+  duplicatas?: Array<Record<string, string>>
+  informacoes_complementares?: string
+  informacoes_fisco?: string
+  ambiente?: string
+  status?: string
   // NFS-e
   competencia?: string | null
   situacao?: string
@@ -71,6 +112,13 @@ export const danfeService = {
     await apiDownload(
       `/documents/danfe/pdf?download=1&${params(companyId, documentType, documentKey)}`,
       `${prefixo}-${documentKey}.pdf`,
+    )
+  },
+
+  async downloadXml(companyId: string, documentType: DanfeTipo, documentKey: string): Promise<void> {
+    await apiDownload(
+      `/documents/danfe/xml?${params(companyId, documentType, documentKey)}`,
+      `${documentType === 'nfce' ? 'NFC-e' : 'NF-e'}-${documentKey}.xml`,
     )
   },
 

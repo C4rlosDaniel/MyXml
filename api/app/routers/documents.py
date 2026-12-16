@@ -2505,6 +2505,47 @@ def _erro_danfe(exc: danfe_service.DanfeIndisponivel) -> HTTPException:
     return HTTPException(status_code=codigo, detail=str(exc))
 
 
+def _danfe_indisponivel(
+    company_id: str,
+    tipo: str,
+    chave: str,
+    doc: dict,
+    exc: danfe_service.DanfeIndisponivel,
+) -> dict:
+    mensagens = {
+        "resumo": (
+            "XML completo ainda não disponível",
+            "A SEFAZ entregou apenas o resumo desta nota. Assim que o XML completo for obtido, o DANFE será exibido aqui.",
+        ),
+        "xml_ausente": (
+            "XML removido ou não armazenado",
+            "O XML desta nota foi removido após o prazo de retenção. Restam apenas os dados básicos.",
+        ),
+        "xml_invalido": (
+            "Não foi possível interpretar o XML desta nota",
+            "O arquivo armazenado está inválido ou corrompido. Tente novamente ou baixe o XML para análise.",
+        ),
+    }
+    titulo, mensagem = mensagens.get(exc.classe, ("DANFE indisponível", str(exc)))
+    return {
+        "companyId": company_id,
+        "documentType": tipo,
+        "documentKey": chave,
+        "nivel": doc.get("documento_nivel") or "resumo",
+        "disponivel": False,
+        "estado": exc.classe,
+        "titulo_estado": titulo,
+        "mensagem_estado": mensagem,
+        "numero": str(doc.get("numero") or ""),
+        "serie": str(doc.get("serie") or ""),
+        "emitida_em": doc.get("emitida_em"),
+        "chave": chave,
+        "emitente": {"nome": str(doc.get("emitente_nome") or ""), "cnpj": str(doc.get("emitente_cnpj") or "")},
+        "totais": {"total": str(doc.get("valor") or "")},
+        "pode_baixar_xml": exc.classe in {"xml_invalido", "modelo_desconhecido"},
+    }
+
+
 @router.get("/danfe/dados")
 def danfe_dados(
     company_id: str = Query(..., min_length=1),
@@ -2521,20 +2562,31 @@ def danfe_dados(
     doc = _danfe_doc(company_id, tipo, chave, user)
     try:
         conteudo = danfe_service.carregar_xml(doc)
-        danfe_service.validar_autorizado(conteudo)
-        if tipo == "nfce":
-            dados = danfe_service.dados_cupom(conteudo)
-        elif tipo == "nfse":
+        autorizacao = danfe_service.validar_autorizado(conteudo)
+        if tipo == "nfse":
             dados = danfe_service.dados_nfse(conteudo)
         else:
-            dados = {
-                "modelo": "55",
-                "chave": chave,
-                "numero": str(doc.get("numero") or ""),
-                "serie": str(doc.get("serie") or ""),
-                "emitida_em": doc.get("emitida_em"),
-            }
+            modelo = danfe_service.modelo_xml(conteudo, chave)
+            if modelo == "65":
+                dados = danfe_service.dados_cupom(conteudo)
+            elif modelo == "55":
+                dados = danfe_service.dados_nfe(conteudo, chave)
+            else:
+                raise danfe_service.DanfeIndisponivel(
+                    "Modelo de documento desconhecido. Baixe o XML para análise.",
+                    "modelo_desconhecido",
+                )
+        dados["protocolo"] = dados.get("protocolo") or {
+            "numero": autorizacao.get("protocolo") or "",
+            "recebido_em": autorizacao.get("recebido_em") or "",
+            "cstat": autorizacao.get("cstat") or "",
+            "motivo": autorizacao.get("motivo") or "",
+        }
+        dados["disponivel"] = True
+        dados["estado"] = "disponivel"
     except danfe_service.DanfeIndisponivel as exc:
+        if exc.classe in {"resumo", "xml_ausente", "xml_invalido", "modelo_desconhecido"}:
+            return _danfe_indisponivel(company_id, tipo, chave, doc, exc)
         raise _erro_danfe(exc) from exc
     return {
         "companyId": company_id,
@@ -2561,10 +2613,15 @@ def danfe_pdf(
         raise HTTPException(status_code=422, detail="Documento auxiliar indispon?vel para este tipo.")
     chave = _normalizar_chave(document_key)
     doc = _danfe_doc(company_id, tipo, chave, user)
-    modelo = "65" if tipo == "nfce" else ("nfse" if tipo == "nfse" else "55")
     nome = "DANFSe" if tipo == "nfse" else "DANFE"
     try:
         conteudo = danfe_service.carregar_xml(doc)
+        modelo = "nfse" if tipo == "nfse" else danfe_service.modelo_xml(conteudo, chave)
+        if modelo not in {"55", "65", "nfse"}:
+            raise danfe_service.DanfeIndisponivel(
+                "Modelo de documento desconhecido. Baixe o XML para análise.",
+                "modelo_desconhecido",
+            )
         pdf = danfe_service.gerar_pdf(conteudo, modelo)
     except danfe_service.DanfeIndisponivel as exc:
         raise _erro_danfe(exc) from exc
@@ -2579,6 +2636,49 @@ def danfe_pdf(
         content=pdf,
         media_type="application/pdf",
         headers={"Content-Disposition": f'{disposicao}; filename="{nome}-{chave}.pdf"'},
+    )
+
+
+@router.get("/danfe/xml")
+def danfe_xml(
+    company_id: str = Query(..., min_length=1),
+    document_type: str = Query(..., min_length=1),
+    document_key: str = Query(..., min_length=1),
+    request: Request = None,
+    user: dict = Depends(get_current_user),
+) -> Response:
+    """Entrega o XML original somente após validar empresa e documento."""
+    _guard()
+    tipo = _normalizar_tipo(document_type)
+    if tipo not in danfe_service.TIPOS_CO_XML:
+        raise HTTPException(status_code=422, detail="XML indisponível para este tipo.")
+    chave = _normalizar_chave(document_key)
+    doc = _danfe_doc(company_id, tipo, chave, user)
+    try:
+        conteudo = danfe_service.carregar_xml(doc)
+    except danfe_service.DanfeIndisponivel as exc:
+        raise _erro_danfe(exc) from exc
+    try:
+        record_action(
+            get_supabase_admin(),
+            actor=user,
+            action_code="XML_BAIXADO",
+            action_label=f"Baixou XML {chave}",
+            module="documentos",
+            result="sucesso",
+            origin="manual",
+            company_id=company_id,
+            target_type="documento",
+            target_id=chave,
+            target_name=chave,
+            request=request,
+        )
+    except Exception:
+        pass
+    return Response(
+        content=conteudo,
+        media_type="application/xml",
+        headers={"Content-Disposition": f'attachment; filename="{tipo}-{chave}.xml"'},
     )
 
 
@@ -2610,7 +2710,12 @@ def danfe_zip(payload: dict, user: dict = Depends(get_current_user)) -> Response
             doc = danfe_service.localizar_documento(company_id, tipo, chave) or {}
             try:
                 conteudo = danfe_service.carregar_xml(doc)
-                modelo = "65" if tipo == "nfce" else ("nfse" if tipo == "nfse" else "55")
+                modelo = "nfse" if tipo == "nfse" else danfe_service.modelo_xml(conteudo, chave)
+                if modelo not in {"55", "65", "nfse"}:
+                    raise danfe_service.DanfeIndisponivel(
+                        "Modelo de documento desconhecido. Baixe o XML para análise.",
+                        "modelo_desconhecido",
+                    )
                 nome = "DANFSe" if tipo == "nfse" else "DANFE"
                 pdf = danfe_service.gerar_pdf(conteudo, modelo)
                 zf.writestr(f"{nome}-{tipo}-{chave}.pdf", pdf)
