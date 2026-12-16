@@ -8,6 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  FileDown,
   FileSpreadsheet,
   FileText,
   History,
@@ -15,7 +16,6 @@ import {
   LogOut,
   Menu,
   Moon,
-  Receipt,
   Search,
   Settings,
   Sun,
@@ -149,7 +149,7 @@ export function AppShell() {
             children: [
               { to: '/documentos/nfe', label: 'NF-e', icon: FileText, permission: 'documentos_nfe' },
               { to: '/documentos/nfce', label: 'NFC-e', icon: FileText, permission: 'documentos_nfce' },
-              { to: '/documentos/nfse', label: 'NFS-e', icon: Receipt, permission: 'documentos_nfse' },
+              { to: '/documentos/nfse', label: 'NFS-e', icon: FileText, permission: 'documentos_nfse' },
               { to: '/notas', label: 'Busca global', icon: Search, permission: 'notas' },
             ],
           },
@@ -158,21 +158,21 @@ export function AppShell() {
             label: 'Baixar notas',
             icon: Download,
             children: [
-              { to: '/baixar', label: 'NFC-e', icon: Download, end: true, permission: 'baixar_nfce' },
+              { to: '/baixar', label: 'NFC-e', icon: FileDown, end: true, permission: 'baixar_nfce' },
               {
                 to: '/nfe',
                 label: 'NF-e recebida',
-                icon: FileText,
+                icon: FileDown,
                 end: true,
                 permission: 'baixar_nfe_recebida',
               },
               {
                 to: '/nfe/emitidas',
                 label: 'NF-e emitida',
-                icon: FileText,
+                icon: FileDown,
                 permission: 'baixar_nfe_emitida',
               },
-              { to: '/nfse', label: 'NFS-e', icon: Receipt, permission: 'baixar_nfse' },
+              { to: '/nfse', label: 'NFS-e', icon: FileDown, permission: 'baixar_nfse' },
             ],
           },
         ],
@@ -361,12 +361,16 @@ export function AppShell() {
                             cn(
                               'flex items-center gap-2 rounded-sm px-2 py-1.5 text-xs font-medium transition-colors focus-ring',
                               isActive
-                                ? 'bg-accent-soft text-primary-fg'
+                                ? 'bg-accent-soft text-txt-primary'
                                 : 'text-txt-muted hover:bg-hover hover:text-txt-primary',
                             )
                           }
                         >
-                          <filho.icon className="h-4 w-4 shrink-0" />
+                          <filho.icon
+                            className="h-[18px] w-[18px] shrink-0"
+                            strokeWidth={2}
+                            aria-hidden="true"
+                          />
                           <span className="truncate">{filho.label}</span>
                         </NavLink>
                       ))}
