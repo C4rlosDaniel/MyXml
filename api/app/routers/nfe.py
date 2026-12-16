@@ -153,7 +153,11 @@ def listar_notas(
         ultimo_dia = monthrange(ano, mes)[1]
         inicio = f"{ano:04d}-{mes:02d}-01T00:00:00"
         fim = f"{ano:04d}-{mes:02d}-{ultimo_dia:02d}T23:59:59.999999"
-        query = query.gte("emitida_em", inicio).lte("emitida_em", fim)
+        # Resumos sem XML podem não trazer a data de emissão. Eles continuam
+        # visíveis para que o usuário saiba que a SEFAZ localizou a NF-e.
+        query = query.or_(
+            f"and(emitida_em.gte.{inicio},emitida_em.lte.{fim}),emitida_em.is.null"
+        )
     resposta = query.range(offset, offset + limit - 1).execute()
     itens = resposta.data or []
     return {"items": itens, "total": len(itens)}

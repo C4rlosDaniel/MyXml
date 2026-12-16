@@ -477,7 +477,7 @@ export function NfePage() {
           <h2 className="flex items-center gap-2 text-sm font-semibold text-txt-primary">
             <FileText className="h-4 w-4" /> NF-e recebidas nesta tentativa
           </h2>
-           <p className="mt-1 text-xs text-txt-muted">Mostra as NF-e localizadas nesta tentativa, inclusive quando a SEFAZ entrega somente os metadados do resumo.</p>
+           <p className="mt-1 text-xs text-txt-muted">Mostra as NF-e localizadas nesta tentativa, inclusive quando a SEFAZ entrega somente os metadados do resumo. Para ver o histórico completo, consulte a lista de NF-e recebidas.</p>
         </div>
         <Table
           columns={columns}
