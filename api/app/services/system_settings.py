@@ -8,7 +8,7 @@ from app.services.supabase_client import get_supabase_admin, maybe_data
 DEFAULT_AUTOMATION = {
     "sefaz_throttle_enabled": True,
     "auto_sync_enabled": False,
-    "manifestacao_enabled": False,
+    "manifestacao_enabled": True,
 }
 
 

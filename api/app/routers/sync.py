@@ -551,9 +551,8 @@ def authorize_automatic_search(payload: dict, request: Request, user: dict = Dep
                 'consent_at': now_iso,
                 'consent_version': sync_orchestration.CONSENT_VERSION,
                 'consent_text': sync_orchestration.consent_text(),
-                # Ciência automática continua refletindo a configuração global
-                # real; ativar a busca não habilita manifestação por si só.
-                'manifestacao_ciencia_auto': False,
+                # A Ciência automática acompanha a habilitação global.
+                'manifestacao_ciencia_auto': True,
             },
         )
 

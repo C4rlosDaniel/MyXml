@@ -42,8 +42,8 @@ class Settings(BaseSettings):
     # o usuario comum ainda deve autorizar a busca automatica em seu perfil/consulta.
     sefaz_throttle_enabled: bool = True
     auto_sync_enabled: bool = True
-    # Fase 6: Manifestacao do destinatario. NUNCA transmitir eventos quando desligado.
-    manifestacao_enabled: bool = False
+    # Fase 6: Manifestacao do destinatario. Ativa globalmente por padrao.
+    manifestacao_enabled: bool = True
     # Exportacao de documentos (relatorio). Limite conservador para Render free.
     export_max_rows: int = 1000
 
