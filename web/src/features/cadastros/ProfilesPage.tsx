@@ -1,5 +1,6 @@
 import {
   CheckCircle2,
+  CircleAlert,
   Copy,
   Edit3,
   Eye,
@@ -402,9 +403,19 @@ export function ProfilesPage() {
       {
         key: 'status',
         header: 'Situação',
+        size: 150,
+        mobileValueClassName: 'flex-1 text-left',
         render: (row) => {
           if (row.role !== 'admin' && row.licenseStatus === 'ativo' && row.termsAccepted === false) {
-            return <span className="inline-flex items-center rounded-full border border-warning-border bg-warning-soft px-2.5 py-1 text-xs font-semibold text-warning-fg">Termo pendente</span>
+            return (
+              <span
+                className="inline-flex items-center gap-1.5 rounded-full border border-warning-border bg-warning-soft px-2.5 py-1 text-xs font-semibold text-warning-fg"
+                title="O usuário precisa aceitar os termos de uso para concluir a ativação."
+              >
+                <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Aceite pendente</span>
+              </span>
+            )
           }
           return <StatusBadge status={(row.licenseStatus as LicenseStatus) ?? 'pendente'} />
         },

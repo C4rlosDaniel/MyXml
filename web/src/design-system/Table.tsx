@@ -10,6 +10,8 @@ export interface Column<T> {
   headerRender?: () => ReactNode
   headerClassName?: string
   cellClassName?: string
+  /** Classes aplicadas ao valor quando a tabela vira card no celular */
+  mobileValueClassName?: string
   /** Largura inicial/fixa do cabeçalho e da célula (px) */
   size?: number
   /** Permite reordenação por drag & drop */
@@ -111,7 +113,9 @@ export function Table<T>({
             {columns.map((column) => (
               <div key={column.key} className="flex items-start justify-between gap-3 py-0.5">
                 <span className="shrink-0 text-[11px] font-medium text-txt-muted">{column.header}</span>
-                <span className="min-w-0 text-right text-xs text-txt-primary">{column.render(row)}</span>
+                <span className={cn('min-w-0 text-right text-xs text-txt-primary', column.mobileValueClassName)}>
+                  {column.render(row)}
+                </span>
               </div>
             ))}
           </div>
