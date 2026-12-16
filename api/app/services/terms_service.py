@@ -16,6 +16,16 @@ def _is_admin(user: dict[str, Any]) -> bool:
     return str(user.get("role") or "").lower() == "admin"
 
 
+def _invalidate_profiles_cache_best_effort() -> None:
+    """Garante que a coluna Situação em Perfis reflita o aceite imediatamente."""
+    try:
+        from app.routers.profiles import _invalidate_profiles_cache
+
+        _invalidate_profiles_cache()
+    except Exception:
+        pass
+
+
 def _requires_terms(user: dict[str, Any]) -> bool:
     # ADM (dev) isento; gestor/contador devem aceitar
     return not _is_admin(user)
@@ -161,6 +171,7 @@ def accept_terms(
     except Exception:
         pass
 
+    _invalidate_profiles_cache_best_effort()
     return data
 
 
@@ -191,6 +202,7 @@ def delete_acceptance(*, admin: dict[str, Any], acceptance_id: str, admin_passwo
         raise HTTPException(status_code=404, detail="Registro de aceite não encontrado.")
 
     client.from_("terms_acceptances").delete().eq("id", acceptance_id).execute()
+    _invalidate_profiles_cache_best_effort()
 
     try:
         action_history_service.record_action(

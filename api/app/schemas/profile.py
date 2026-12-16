@@ -85,6 +85,7 @@ class ProfileOut(BaseModel):
     full_name: str
     email: str
     cnpj_responsavel: str | None = None
+    terms_accepted: bool = True
     role: str
     created_by: str | None = None
     max_contadores: int | None = None
