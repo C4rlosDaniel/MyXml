@@ -401,7 +401,7 @@ def status_certificado(company_id: str, user: dict = Depends(get_current_user)) 
     _guard()
     client = get_supabase_admin()
     _acesso_empresa(company_id, user, client)
-    _exige_gerencia_certificado_existente(company_id, user, client)
+    _exige_gerencia_certificado_existente(company_id, user, client, allow_admin=True)
     dados = certificate_vault.info(company_id)
     if not dados:
         return {"cadastrado": False}
