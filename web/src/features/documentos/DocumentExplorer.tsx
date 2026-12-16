@@ -1029,7 +1029,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
     })
     if (visible('situacao')) cols.push({
       key: 'situacao', header: 'Status',
-      render: (r) => <StatusBadge status={(r.situacao === 'cancelada' ? 'cancelada' : 'autorizada') as never} />,
+      render: (r) => <StatusBadge status={r.situacao as never} />,
     })
     if (visible('etiquetas')) cols.push({
       key: 'etiquetas', header: 'Etiquetas',
