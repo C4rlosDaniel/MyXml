@@ -29,8 +29,10 @@ export function NfePage() {
   const { companies, selectedCompanyId, selectCompany } = useCompany()
   const { beginDownload, endDownload } = useDownloadGuard()
   const [companyId, setCompanyId] = useState(selectedCompanyId ?? '')
-  const [nsuIni, setNsuIni] = useState('')
-  const [nsuFim, setNsuFim] = useState('')
+  const [period, setPeriod] = useState(() => {
+    const now = new Date()
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+  })
   // Otimista: libera o botão imediatamente; o config só desabilita se o recurso estiver desligado.
   const [habilitado, setHabilitado] = useState(true)
   const [running, setRunning] = useState(false)
@@ -71,7 +73,7 @@ export function NfePage() {
 
   const carregarNotas = (id = companyIdRef.current) => {
     nfeService
-      .list(id || undefined)
+      .list(id || undefined, period)
       .then((rows) => {
         const baseline = baselineIdsRef.current
         // Mostra apenas notas baixadas na tentativa atual desta aba/sessão.
@@ -104,6 +106,14 @@ export function NfePage() {
       setThrottle(null)
     }
   }, [companyId])
+
+  useEffect(() => {
+    if (!companyId) return
+    nfeService.list(companyId, period).then((rows) => {
+      const baseline = baselineIdsRef.current
+      setNotes(baseline ? rows.filter((n) => !baseline.has(n.id)) : rows)
+    }).catch(() => undefined)
+  }, [companyId, period])
 
   useEffect(() => {
     const elemento = logRef.current
@@ -163,11 +173,7 @@ export function NfePage() {
 
     let jobId: string
     try {
-      const job = await nfeService.startDownload(
-        companyId,
-        nsuIni ? Number(nsuIni) : undefined,
-        nsuFim ? Number(nsuFim) : undefined,
-      )
+      const job = await nfeService.startDownload(companyId)
       jobId = job.id
     } catch (err) {
       startRef.current = false
@@ -370,9 +376,17 @@ export function NfePage() {
                 ))}
               </select>
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <Input label="NSU inicial" inputMode="numeric" value={nsuIni} onChange={(event) => setNsuIni(event.target.value)} />
-              <Input label="NSU final" inputMode="numeric" value={nsuFim} onChange={(event) => setNsuFim(event.target.value)} />
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-txt-secondary" htmlFor="periodo-nfe">
+                Mês das NF-e já baixadas
+              </label>
+              <input
+                id="periodo-nfe"
+                type="month"
+                className="field h-10 w-full px-3 text-sm focus:border-accent focus:ring-2 focus:ring-accent focus:outline-none"
+                value={period}
+                onChange={(event) => setPeriod(event.target.value)}
+              />
             </div>
             <div className="rounded-sm border border-line bg-subtle p-3">
               <p className="text-xs font-medium text-txt-secondary">
@@ -392,7 +406,8 @@ export function NfePage() {
               </p>
             </div>
             <p className="text-xs text-txt-muted">
-              NF-e recebida é consultada por <strong>NSU</strong> (não por mês). Deixe em branco para continuar do último NSU consultado. Transporte/Citadas aparecem quando vierem nesses documentos.</p>
+              A consulta à SEFAZ é incremental por <strong>NSU</strong> e continua do último cursor salvo. O mês acima apenas filtra as NF-e já baixadas; ele não força uma consulta histórica nem perde documentos fora do período. Transporte/Citadas aparecem quando vierem nesses documentos.
+            </p>
             {throttle?.bloqueado && (
               <div className="rounded-sm border border-warning-border bg-warning-soft p-3 text-xs text-warning-fg">
                 <p className="font-semibold">Consulta temporariamente bloqueada pela SEFAZ</p>

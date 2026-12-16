@@ -155,9 +155,12 @@ export const nfeService = {
     }
   },
 
-  async list(companyId?: string): Promise<NfeNote[]> {
+  async list(companyId?: string, period?: string): Promise<NfeNote[]> {
     if (!isApiConfigured) return []
-    const sufixo = companyId ? `?company_id=${encodeURIComponent(companyId)}` : ''
+    const params = new URLSearchParams()
+    if (companyId) params.set('company_id', companyId)
+    if (period) params.set('period', period)
+    const sufixo = params.toString() ? `?${params.toString()}` : ''
     const resposta = await apiRequest<{ items: NfeRow[] }>(`/nfe/notes${sufixo}`)
     return (resposta.items ?? []).map(mapNote)
   },

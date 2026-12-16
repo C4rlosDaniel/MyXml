@@ -6,6 +6,7 @@ recebidos são apenas registrados localmente.
 
 from __future__ import annotations
 
+from calendar import monthrange
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
@@ -131,6 +132,7 @@ def consultar_throttle(
 def listar_notas(
     user: dict = Depends(get_current_user),
     company_id: str | None = Query(default=None),
+    period: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ) -> dict:
@@ -143,6 +145,14 @@ def listar_notas(
         query = query.in_("company_id", ids)
     if company_id:
         query = query.eq("company_id", company_id)
+    if period:
+        ano, mes = (int(item) for item in period.split("-"))
+        if mes < 1 or mes > 12:
+            raise HTTPException(status_code=422, detail="Período inválido.")
+        ultimo_dia = monthrange(ano, mes)[1]
+        inicio = f"{ano:04d}-{mes:02d}-01T00:00:00"
+        fim = f"{ano:04d}-{mes:02d}-{ultimo_dia:02d}T23:59:59.999999"
+        query = query.gte("emitida_em", inicio).lte("emitida_em", fim)
     resposta = query.range(offset, offset + limit - 1).execute()
     itens = resposta.data or []
     return {"items": itens, "total": len(itens)}

@@ -121,8 +121,16 @@ def calcular_intervalo(
     nsu_fim: int,
     maximo: int = MAX_NSU_POR_EXECUCAO,
 ) -> tuple[int, int]:
-    """Intervalo de NSUs desta execução, sem repetir o que já foi baixado."""
-    inicio = max(int(ultimo_nsu or 0) + 1, int(nsu_ini or 0), 1)
+    """Intervalo de NSUs desta execução, sem repetir o que já foi baixado.
+
+    A primeira chamada do ``distDFe`` precisa usar ``ultNSU=0``. Enviar NSU 1
+    para uma empresa sem cursor inicial faz a SEFAZ responder cStat 656
+    (``Deve ser utilizado o ultNSU nas solicitações subsequentes``). Depois
+    que o cursor existe, a próxima consulta começa em ``ultimo_nsu + 1``.
+    """
+    ultimo = int(ultimo_nsu or 0)
+    solicitado = int(nsu_ini or 0)
+    inicio = max(ultimo if ultimo == 0 else ultimo + 1, solicitado, 0)
     fim = int(nsu_fim or 0) or (inicio + TAMANHO_LOTE - 1)
     if fim < inicio:
         return inicio, inicio - 1

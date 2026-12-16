@@ -261,6 +261,19 @@ def test_resumo_gera_consulta_por_chave_e_grava_nota(cenario):
     assert "baixada do dia 18/11/26" in job["log"]
 
 
+def test_primeira_consulta_usa_ult_nsu_zero_e_nao_gera_656(cenario):
+    _job(cenario, nsu_ini=0, nsu_fim=3)
+    FakeDistribuicaoClient.respostas = {
+        0: _resposta(_doc(1, "procNFe_v4.00.xsd", NFE_COMPLETA)),
+    }
+
+    nfe_runner.executar("job-1")
+
+    assert FakeDistribuicaoClient.chamadas[0] == 0
+    assert cenario.tabelas["nfe_sync_state"][0]["ultimo_nsu"] == 1
+    assert cenario.tabelas["nfe_download_runs"][0]["status"] == "concluido"
+
+
 def test_retoma_do_ultimo_nsu_e_nao_repete_nota(cenario):
     _job(cenario, nsu_ini=0, nsu_fim=4)
     cenario.tabelas["nfe_sync_state"] = [
@@ -448,12 +461,12 @@ def test_lote_com_nsu_acima_do_teto_local_processa_e_avanca(cenario):
         {"company_id": "empresa-1", "ultimo_nsu": 0, "ambiente": "producao", "updated_at": _agora()}
     ]
     FakeDistribuicaoClient.respostas = {
-        1: _resposta(_doc(1234567, "resNFe_v1.01.xsd", RESUMO)),
+        0: _resposta(_doc(1234567, "resNFe_v1.01.xsd", RESUMO)),
     }
 
     nfe_runner.executar("job-1")
 
-    assert FakeDistribuicaoClient.chamadas == [1]
+    assert FakeDistribuicaoClient.chamadas == [0]
     notas = cenario.tabelas["nfe_notes"]
     assert len(notas) == 1
     assert notas[0]["nsu"] == 1234567
@@ -464,7 +477,7 @@ def test_lote_com_nsu_acima_do_teto_local_processa_e_avanca(cenario):
 
 
 def test_intervalo_respeita_o_maximo_por_execucao():
-    assert nfe_runner.calcular_intervalo(0, 0, 0) == (1, 100)
+    assert nfe_runner.calcular_intervalo(0, 0, 0) == (0, 99)
     assert nfe_runner.calcular_intervalo(10, 0, 0) == (11, 110)
     assert nfe_runner.calcular_intervalo(0, 1, 500) == (1, 100)
     assert nfe_runner.calcular_intervalo(0, 50, 60, maximo=5) == (50, 54)
