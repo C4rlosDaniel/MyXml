@@ -15,7 +15,7 @@ from app.schemas.license import (
     PasswordOut,
 )
 from app.security import admin_required, get_current_user
-from app.services import admin_password, license_service, password_vault
+from app.services import admin_password, certificate_vault, license_service, password_vault
 from app.services.supabase_client import get_supabase_admin, maybe_data
 
 router = APIRouter(prefix="/licenses", tags=["licenses"])
@@ -202,12 +202,21 @@ async def apagar_usuario(
     if user_id == str(admin["id"]):
         raise HTTPException(status_code=400, detail="Você não pode apagar o próprio usuário.")
 
+    # O certificado é um ativo do ambiente fiscal, não um dado descartável
+    # do usuário. Transfira sua responsabilidade antes do cascade do Auth.
+    certificados_transferidos = certificate_vault.transfer_ownership(
+        client, user_id, str(admin["id"])
+    )
     if payload.delete_data:
         # Empresas onde este usuário é o único membro.
         memberships = (client.from_("company_members").select("company_id").eq("user_id", user_id).execute().data or [])
         for m in memberships:
             company_id = str(m.get("company_id") or "")
             if not company_id:
+                continue
+            if company_id in certificados_transferidos:
+                # A empresa precisa permanecer para preservar certificado,
+                # notas, documentos e o ambiente fiscal já utilizado.
                 continue
             others = (client.from_("company_members").select("user_id").eq("company_id", company_id).neq("user_id", user_id).limit(1).execute().data or [])
             if others:
@@ -246,7 +255,14 @@ async def apagar_usuario(
         client.from_("licenses").delete().eq("id", license_id).execute()
     except Exception as exc:  # noqa: BLE001 - limpeza auxiliar
         logger.warning("falha na limpeza após excluir o usuário %s: %s", user_id, exc)
-    msg = "Usuário e dados relacionados removidos do sistema." if payload.delete_data else "Usuário removido do sistema."
+    msg = (
+        "Usuário removido. Certificados, notas, documentos e histórico "
+        "foram preservados no ambiente do ADM."
+        if certificados_transferidos
+        else "Usuário e dados relacionados removidos do sistema."
+        if payload.delete_data
+        else "Usuário removido do sistema."
+    )
     try:
         from app.routers.profiles import _invalidate_profiles_cache
 

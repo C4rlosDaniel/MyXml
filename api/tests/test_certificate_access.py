@@ -40,6 +40,10 @@ class FakeQuery:
         self.payload = payload
         return self
 
+    def delete(self):
+        self.op = "delete"
+        return self
+
     def upsert(self, payload, **_kwargs):
         self.op = "upsert"
         self.payload = payload
@@ -95,6 +99,11 @@ class FakeQuery:
                     row.update(self.payload or {})
                     updated.append(dict(row))
             return SimpleNamespace(data=updated)
+        if self.op == "delete":
+            kept = [row for row in rows if not self._matches(row)]
+            removed = len(rows) - len(kept)
+            self.store[self.table] = kept
+            return SimpleNamespace(data=[{}] * removed)
         selected = [dict(row) for row in rows if self._matches(row)]
         if self._limit is not None:
             selected = selected[: self._limit]
@@ -257,6 +266,25 @@ def test_endpoint_empresas_bloqueia_gestao_de_certificado_de_outro_perfil(monkey
     )
     # Empresa ainda sem certificado pode receber o primeiro upload.
     empresas._exige_gerencia_certificado_existente("nova-empresa", admin, client)
+
+
+def test_admin_remove_apenas_certificado_e_preserva_empresa(monkeypatch):
+    from app.routers import empresas
+
+    client = FakeClient(_store())
+    monkeypatch.setattr(settings, "mock_mode", False)
+    monkeypatch.setattr(empresas, "get_supabase_admin", lambda: client)
+    monkeypatch.setattr(certificate_vault, "get_supabase_admin", lambda: client)
+
+    result = empresas.excluir_certificado(
+        "pirassununga",
+        user={"id": "admin-1", "role": "admin"},
+    )
+
+    assert result["message"] == "Certificado removido. A empresa foi mantida."
+    assert any(row["id"] == "pirassununga" for row in client.store["companies"])
+    assert not any(row["company_id"] == "pirassununga" for row in client.store["company_certificates"])
+    assert not any(row["company_id"] == "pirassununga" for row in client.store["profile_certificates"])
 
 
 def test_endpoint_empresas_authorizable_escopo_invalido(monkeypatch):

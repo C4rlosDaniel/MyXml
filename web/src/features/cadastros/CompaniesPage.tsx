@@ -1,4 +1,4 @@
-import { Building2, CheckCircle2, Loader2, Pencil, Trash2, Upload } from 'lucide-react'
+import { Building2, CheckCircle2, FileKey2, Loader2, Pencil, Trash2, Upload } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { Button, Card, Input, Modal, Table, useToast, type Column } from '@/design-system'
 import { useAuth } from '@/features/auth/AuthProvider'
@@ -31,7 +31,9 @@ export function CompaniesPage() {
   const [validating, setValidating] = useState(false)
   const [validated, setValidated] = useState(false)
   const [deleting, setDeleting] = useState<CompanyRecord | null>(null)
+  const [deletingCertificate, setDeletingCertificate] = useState<CompanyRecord | null>(null)
   const [deletingBusy, setDeletingBusy] = useState(false)
+  const [deletingCertificateBusy, setDeletingCertificateBusy] = useState(false)
   const [saving, setSaving] = useState(false)
   const [savingStep, setSavingStep] = useState<'empresa' | 'certificado' | null>(null)
   const savingRef = useRef(false)
@@ -203,6 +205,22 @@ export function CompaniesPage() {
     await refreshCompanies()
   }
 
+  const confirmDeleteCertificate = async () => {
+    if (!deletingCertificate || deletingCertificateBusy) return
+    setDeletingCertificateBusy(true)
+    try {
+      await cadastrosService.deleteCertificate(deletingCertificate.id)
+      success('Certificado removido.', 'A empresa e seus documentos foram mantidos.')
+      setDeletingCertificate(null)
+      await refresh()
+      await refreshCompanies()
+    } catch (err) {
+      showError('Não foi possível remover o certificado', err instanceof Error ? err.message : undefined)
+    } finally {
+      setDeletingCertificateBusy(false)
+    }
+  }
+
   const columns: Column<CompanyRecord>[] = [
     {
       key: 'company',
@@ -215,19 +233,44 @@ export function CompaniesPage() {
       ),
     },
     { key: 'cnpj', header: 'CNPJ', render: (row) => <span className="tabular">{maskCnpj(row.cnpj)}</span> },
-    { key: 'validade', header: 'Validade', render: (row) => row.certValidade ? formatDate(row.certValidade) : '—' },
+    {
+      key: 'validade',
+      header: 'Validade',
+      render: (row) => (
+        <div>
+          <span>{row.certValidade ? formatDate(row.certValidade) : '—'}</span>
+          {row.certificadoCompartilhado && !row.certificadoCadastrado && (
+            <span className="block text-[11px] text-txt-muted">
+              Usa o certificado de {row.certificadoOrigemNome || 'outra empresa da mesma raiz'}
+            </span>
+          )}
+        </div>
+      ),
+    },
     {
       key: 'actions',
       header: 'Ações',
       render: (row) =>
         canManage ? (
-          <div className="flex gap-1">
+            <div className="flex gap-1">
             <Button variant="ghost" size="icon" aria-label={`Editar ${row.nomeExibicao}`} onClick={() => openEdit(row)}>
               <Pencil className="h-4 w-4" />
-            </Button>
-            <Button variant="ghost" size="icon" aria-label={`Excluir ${row.nomeExibicao}`} className="text-danger-fg" onClick={() => setDeleting(row)}>
-              <Trash2 className="h-4 w-4" />
-            </Button>
+              </Button>
+              {row.certificadoCadastrado && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label={`Remover certificado de ${row.nomeExibicao}`}
+                  title="Remover certificado"
+                  className="text-warning-fg"
+                  onClick={() => setDeletingCertificate(row)}
+                >
+                  <FileKey2 className="h-4 w-4" />
+                </Button>
+              )}
+              <Button variant="ghost" size="icon" aria-label={`Excluir ${row.nomeExibicao}`} title="Excluir empresa" className="text-danger-fg" onClick={() => setDeleting(row)}>
+                <Trash2 className="h-4 w-4" />
+              </Button>
           </div>
         ) : (
           <span className="text-xs text-txt-muted">—</span>
@@ -255,7 +298,7 @@ export function CompaniesPage() {
       </header>
 
       <Card className="p-4">
-        <Table columns={columns} data={companies} isLoading={loading} rowKey={(row) => row.id} empty={<p className="py-10 text-center text-sm text-txt-muted">Nenhuma empresa com certificado cadastrado ou compartilhado com seu perfil.</p>} />
+       <Table columns={columns} data={companies} isLoading={loading} rowKey={(row) => row.id} empty={<p className="py-10 text-center text-sm text-txt-muted">Nenhuma empresa acessível ao seu perfil.</p>} />
       </Card>
 
       <Modal
@@ -317,6 +360,29 @@ export function CompaniesPage() {
       </Modal>
 
       <Modal
+        open={deletingCertificate !== null}
+        onOpenChange={(open) => !open && !deletingCertificateBusy && setDeletingCertificate(null)}
+        title="Remover certificado"
+        description={`Remover o certificado de "${deletingCertificate?.nomeExibicao ?? ''}"?`}
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setDeletingCertificate(null)} disabled={deletingCertificateBusy}>
+              Cancelar
+            </Button>
+            <Button variant="danger" onClick={confirmDeleteCertificate} disabled={deletingCertificateBusy}>
+              {deletingCertificateBusy ? 'Removendo...' : 'Remover certificado'}
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-txt-secondary">
+          Somente o certificado será removido do cofre. A empresa, os documentos e o histórico serão mantidos.
+          {profile?.role === 'gestor' && ' Os perfis vinculados perderão o acesso e as sincronizações futuras serão pausadas.'}
+        </p>
+      </Modal>
+
+      <Modal
         open={deleting !== null}
         onOpenChange={(open) => !open && !deletingBusy && setDeleting(null)}
         title="Confirmar exclusão"
@@ -340,7 +406,7 @@ export function CompaniesPage() {
           </>
         }
       >
-        <p className="text-sm text-txt-secondary">O certificado cadastrado também será removido do cofre.</p>
+        <p className="text-sm text-txt-secondary">A empresa, o certificado, os vínculos e os documentos relacionados serão removidos. Esta ação não pode ser desfeita.</p>
       </Modal>
     </div>
   )

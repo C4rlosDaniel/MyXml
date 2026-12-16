@@ -12,6 +12,10 @@ export interface CompanyRecord {
   razaoSocial: string
   nomeExibicao: string
   certValidade: string
+  certificadoCadastrado?: boolean
+  certificadoCompartilhado?: boolean
+  certificadoOrigemId?: string | null
+  certificadoOrigemNome?: string | null
 }
 
 export interface RunRecord {
@@ -55,6 +59,13 @@ const live = () => !isMockMode && supabase !== null
 const mapCompany = (row: Record<string, unknown>): CompanyRecord => ({
   id: String(row.id), cnpj: String(row.cnpj ?? ''), razaoSocial: String(row.razao_social ?? ''),
   nomeExibicao: String(row.nome_exibicao ?? ''), certValidade: String(row.cert_validade ?? ''),
+  certificadoCadastrado: Boolean(
+    row.certificado_cadastrado ??
+      (row.certificado_compartilhado ? false : row.cert_validade),
+  ),
+  certificadoCompartilhado: Boolean(row.certificado_compartilhado),
+  certificadoOrigemId: row.certificado_origem_id ? String(row.certificado_origem_id) : null,
+  certificadoOrigemNome: row.certificado_origem_nome ? String(row.certificado_origem_nome) : null,
 })
 
 const mapRun = (row: Record<string, unknown>): RunRecord => {
@@ -135,6 +146,16 @@ export const cadastrosService = {
       return
     }
     companies = companies.filter((item) => item.id !== id)
+  },
+
+  async deleteCertificate(id: string): Promise<void> {
+    if (isApiConfigured) {
+      await apiRequest(`/companies/${id}/certificate`, { method: 'DELETE' })
+      return
+    }
+    if (live()) throw new Error('A remoção de certificado exige a API do servidor.')
+    const company = companies.find((item) => item.id === id)
+    if (company) company.certValidade = ''
   },
 
   async listRuns(): Promise<RunRecord[]> {

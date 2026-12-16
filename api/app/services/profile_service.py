@@ -12,7 +12,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from app.services import action_history_service, device_service, license_code_service, password_vault
+from app.services import action_history_service, certificate_vault, device_service, license_code_service, password_vault
 from app.services.access import allowed_company_ids
 from app.services.permissions import normalize_permissions
 from app.services.supabase_client import get_supabase_admin, maybe_data
@@ -741,6 +741,20 @@ def delete_profile(
         raise HTTPException(status_code=400, detail="Você não pode apagar o próprio usuário.")
     target_name = target.get("full_name") or target.get("email") or str(user_id)
     target_role = str(target.get("role") or "")
+    admin_id = str(actor.get("id") or "") if actor.get("role") == "admin" else ""
+    if not admin_id:
+        admin = maybe_data(
+            client.from_("profiles")
+            .select("id")
+            .eq("role", "admin")
+            .limit(1)
+            .maybe_single()
+            .execute()
+        )
+        admin_id = str((admin or {}).get("id") or "")
+    if admin_id:
+        # O certificado e o ambiente fiscal sobrevivem à exclusão do perfil.
+        certificate_vault.transfer_ownership(client, str(user_id), admin_id)
     try:
         client.auth.admin.delete_user(user_id)
     except Exception as exc:  # noqa: BLE001

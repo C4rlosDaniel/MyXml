@@ -429,14 +429,14 @@ export function ProfilesPage() {
       {
         key: 'certLimit',
         header: 'Limite cert.',
-        render: (row) => <span className="tabular text-sm">{row.maxCertificadosEmpresas ?? '?'}</span>,
+        render: (row) => <span className="tabular text-sm">{row.maxCertificadosEmpresas ?? 'Sem limite'}</span>,
       },
       {
         key: 'certs',
         header: 'Certificados',
         render: (row) =>
           row.role === 'admin' ? (
-            <span className="text-txt-muted">?</span>
+            <span className="text-txt-muted">Não se aplica</span>
           ) : row.certificateCompanyIds.length ? (
             <span className="text-sm">{row.certificateCompanyIds.length} vinculado(s)</span>
           ) : (
@@ -1073,7 +1073,7 @@ export function ProfilesPage() {
             <p className="text-xs font-medium text-txt-secondary">Senha de {passwordTarget?.fullName}</p>
             <div className="mt-2 flex items-center gap-2">
               <code className="min-w-0 flex-1 truncate rounded-sm border border-line bg-surface px-3 py-2 text-sm text-txt-primary">
-                {showRevealed ? revealedPassword : '???'}
+                {showRevealed ? revealedPassword : 'Senha oculta'}
               </code>
               <Button
                 variant="ghost"

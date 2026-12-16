@@ -72,6 +72,83 @@ def _invalidate_empresas_cache() -> None:
     _EMPRESAS_CACHE.clear()
 
 
+def _limpar_arquivos_empresa(client, company_id: str) -> None:
+    """Remove os arquivos do Storage antes de apagar a empresa do banco."""
+    # Clientes fake usados em testes não possuem Storage.
+    if not hasattr(client, "storage"):
+        return
+    try:
+        storage = client.storage.from_(settings.storage_bucket)
+        offset = 0
+        while True:
+            objetos = storage.list(
+                path=company_id,
+                options={"limit": 100, "offset": offset},
+            ) or []
+            nomes = [str(obj.get("name")) for obj in objetos if obj.get("name")]
+            if not nomes:
+                break
+            storage.remove([f"{company_id}/{nome}" for nome in nomes])
+            if len(nomes) < 100:
+                break
+            offset += 100
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Não foi possível remover os arquivos da empresa. A empresa não foi apagada.",
+        ) from exc
+
+
+def _anotar_certificados(client, rows: list[dict]) -> list[dict]:
+    """Indica, por empresa, se o certificado é próprio ou compartilhado.
+
+    Matriz e filial da mesma raiz podem usar o mesmo A1. Sem essa distinção a
+    tela mostrava duas empresas como "com certificado" e a remoção falhava na
+    empresa que apenas empresta o certificado.
+    """
+    if not rows:
+        return []
+    proprios = {
+        str(r["company_id"])
+        for r in (
+            client.from_("company_certificates").select("company_id").execute().data or []
+        )
+        if r.get("company_id")
+    }
+    anotadas: list[dict] = []
+    for row in rows:
+        item = dict(row)
+        company_id = str(item.get("id") or "")
+        item["certificado_cadastrado"] = company_id in proprios
+        item["certificado_compartilhado"] = False
+        item["certificado_origem_id"] = None
+        item["certificado_origem_nome"] = None
+        if company_id and company_id not in proprios:
+            try:
+                info = certificate_vault.info(company_id)
+            except Exception:
+                info = None
+            if info and info.get("compartilhado"):
+                origem_id = str(info.get("compartilhado_de_company_id") or "")
+                item["certificado_compartilhado"] = True
+                item["certificado_origem_id"] = origem_id or None
+                if origem_id:
+                    origem = maybe_data(
+                        client.from_("companies")
+                        .select("nome_exibicao, razao_social, cnpj")
+                        .eq("id", origem_id)
+                        .maybe_single()
+                        .execute()
+                    )
+                    if origem:
+                        item["certificado_origem_nome"] = (
+                            origem.get("nome_exibicao") or origem.get("razao_social")
+                        )
+                        item["certificado_origem_cnpj"] = origem.get("cnpj")
+        anotadas.append(item)
+    return anotadas
+
+
 @router.get("")
 def listar_empresas(
     scope: str = Query("all"),
@@ -88,7 +165,7 @@ def listar_empresas(
         ids = sorted(authorizable_company_ids(user, client))
         if not ids:
             return []
-        return (
+        rows = (
             client.from_("companies")
             .select("*")
             .in_("id", ids)
@@ -97,12 +174,13 @@ def listar_empresas(
             .data
             or []
         )
+        return _anotar_certificados(client, rows)
 
     key = _empresas_cache_key(user)
     agora = time.monotonic()
     cached = _EMPRESAS_CACHE.get(key)
     if cached and (agora - cached[0]) < _EMPRESAS_CACHE_TTL:
-        return cached[1]
+        return _anotar_certificados(client, cached[1])
     query = client.from_("companies").select("*").order("razao_social")
     ids = allowed_company_ids(user, client)
     if ids is not None:
@@ -111,7 +189,7 @@ def listar_empresas(
         query = query.in_("id", ids)
     data = query.execute().data or []
     _EMPRESAS_CACHE[key] = (agora, data)
-    return data
+    return _anotar_certificados(client, data)
 
 
 @router.post("")
@@ -342,12 +420,23 @@ def _acesso_empresa(company_id: str, user: dict, client) -> None:
         raise HTTPException(status_code=403, detail="Sem acesso a esta empresa.")
 
 
-def _exige_gerencia_certificado_existente(company_id: str, user: dict, client) -> None:
+def _exige_gerencia_certificado_existente(
+    company_id: str,
+    user: dict,
+    client,
+    *,
+    allow_admin: bool = False,
+) -> None:
     """Se a empresa já tem certificado, só o dono ou quem ele compartilhou gerencia.
 
     Empresas ainda sem certificado continuam podendo receber o primeiro upload
     pelos perfis com permissão de gestão.
     """
+    # O ADM administra o cadastro da plataforma. A autorização para executar
+    # sincronizações continua sendo controlada separadamente por
+    # certificate_access.
+    if allow_admin and str(user.get("role") or "").lower() == "admin":
+        return
     row = maybe_data(
         client.from_("company_certificates")
         .select("company_id")
@@ -365,6 +454,98 @@ def _exige_gerencia_certificado_existente(company_id: str, user: dict, client) -
                 "ele foi compartilhado podem gerenciar esta empresa."
             ),
         )
+
+
+@router.delete("/{company_id}/certificate")
+def excluir_certificado(
+    company_id: str,
+    user: dict = Depends(get_current_user),
+    request: Request = None,
+) -> dict:
+    """Remove somente o certificado da empresa, sem apagar a empresa."""
+    _guard()
+    _exige_gestao_certificados(user)
+    client = get_supabase_admin()
+    _acesso_empresa(company_id, user, client)
+    empresa = maybe_data(
+        client.from_("companies")
+        .select("id,razao_social,nome_exibicao,cnpj")
+        .eq("id", company_id)
+        .maybe_single()
+        .execute()
+    )
+    if not empresa:
+        raise HTTPException(status_code=404, detail="Empresa não encontrada.")
+    _exige_gerencia_certificado_existente(company_id, user, client, allow_admin=True)
+
+    # Matriz/filial podem compartilhar o mesmo A1. Nesse caso o certificado
+    # pertence a outra empresa e só pode ser removido lá, senão a exclusão
+    # atingiria também a empresa de origem.
+    info = certificate_vault.info(company_id)
+    if info and info.get("compartilhado"):
+        origem_id = str(info.get("compartilhado_de_company_id") or "")
+        origem = maybe_data(
+            client.from_("companies")
+            .select("nome_exibicao, razao_social")
+            .eq("id", origem_id)
+            .maybe_single()
+            .execute()
+        ) if origem_id else None
+        nome_origem = (origem or {}).get("nome_exibicao") or (origem or {}).get("razao_social")
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Este certificado foi cadastrado em {nome_origem or 'outra empresa da mesma raiz de CNPJ'} "
+                "e é compartilhado com esta empresa. Remova o certificado na empresa de origem."
+            ),
+        )
+    if not info:
+        raise HTTPException(status_code=404, detail="Nenhum certificado cadastrado para esta empresa.")
+
+    try:
+        removed = certificate_vault.remove(company_id)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Não foi possível remover o certificado do cofre. Nenhum dado foi alterado.",
+        ) from exc
+    if not removed:
+        raise HTTPException(status_code=404, detail="Nenhum certificado cadastrado para esta empresa.")
+
+    client.from_("companies").update({"cert_validade": None}).eq("id", company_id).execute()
+    client.from_("profile_certificates").delete().eq("company_id", company_id).execute()
+    try:
+        client.from_("document_sync_schedules").update(
+            {
+                "enabled": False,
+                "pause_reason": "Certificado removido pelo responsável.",
+            }
+        ).eq("company_id", company_id).execute()
+    except Exception:
+        # A remoção do certificado já foi confirmada; instalações antigas sem
+        # a tabela de agendas não devem transformar isso em falso erro.
+        pass
+    _invalidate_empresas_cache()
+    try:
+        record_action(
+            client,
+            actor=user,
+            action_code="CERT_EXCLUIDO",
+            action_label=f"Removeu o certificado da empresa {empresa.get('nome_exibicao') or empresa.get('razao_social') or company_id}",
+            module="certificados",
+            result="sucesso",
+            origin="manual",
+            target_type="certificado",
+            target_id=str(company_id),
+            target_name=empresa.get("nome_exibicao") or empresa.get("razao_social"),
+            company_id=str(company_id),
+            company_name=empresa.get("nome_exibicao") or empresa.get("razao_social"),
+            details={"cnpj": empresa.get("cnpj")},
+            request=request,
+        )
+    except Exception:
+        pass
+    return {"message": "Certificado removido. A empresa foi mantida."}
 
 
 @router.patch("/{company_id}")
@@ -407,12 +588,13 @@ def excluir_empresa(company_id: str, user: dict = Depends(get_current_user), req
     _exige_gestao_certificados(user)
     client = get_supabase_admin()
     _acesso_empresa(company_id, user, client)
-    _exige_gerencia_certificado_existente(company_id, user, client)
+    _exige_gerencia_certificado_existente(company_id, user, client, allow_admin=True)
     existe = maybe_data(
         client.from_("companies").select("id,razao_social,nome_exibicao,cnpj").eq("id", company_id).maybe_single().execute()
     )
     if not existe:
         raise HTTPException(status_code=404, detail="Empresa não encontrada.")
+    _limpar_arquivos_empresa(client, company_id)
     # O PostgREST pode devolver data vazio mesmo apagando a linha. A existência
     # já foi confirmada acima, então não transformamos isso em 404 falso.
     client.from_("companies").delete().eq("id", company_id).execute()

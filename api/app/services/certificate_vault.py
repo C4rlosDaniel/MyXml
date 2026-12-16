@@ -93,6 +93,66 @@ def save(
     return maybe_data(response)[0]
 
 
+def remove(company_id: str) -> bool:
+    """Remove somente o certificado armazenado diretamente na empresa."""
+    client = get_supabase_admin()
+    row = maybe_data(
+        client.from_("company_certificates")
+        .select("company_id")
+        .eq("company_id", company_id)
+        .maybe_single()
+        .execute()
+    )
+    if not row:
+        return False
+    client.from_("company_certificates").delete().eq("company_id", company_id).execute()
+    remaining = maybe_data(
+        client.from_("company_certificates")
+        .select("company_id")
+        .eq("company_id", company_id)
+        .maybe_single()
+        .execute()
+    )
+    if remaining:
+        raise RuntimeError("O certificado não foi removido do cofre.")
+    return True
+
+
+def transfer_ownership(client, previous_owner: str, new_owner: str) -> list[str]:
+    """Transfere certificados de um perfil removido para o ADM."""
+    if not previous_owner or not new_owner or previous_owner == new_owner:
+        return []
+    try:
+        rows = (
+            client.from_("company_certificates")
+            .select("company_id")
+            .eq("uploaded_by", previous_owner)
+            .execute()
+            .data
+            or []
+        )
+    except Exception as exc:
+        if "uploaded_by" in str(exc):
+            return []
+        raise
+    company_ids = [str(row["company_id"]) for row in rows if row.get("company_id")]
+    if not company_ids:
+        return []
+    client.from_("company_certificates").update(
+        {"uploaded_by": new_owner}
+    ).eq("uploaded_by", previous_owner).execute()
+    for company_id in company_ids:
+        try:
+            client.from_("company_members").upsert(
+                {"company_id": company_id, "user_id": new_owner, "role": "admin"},
+                on_conflict="company_id,user_id",
+            ).execute()
+        except Exception:
+            # O ADM já possui acesso global; a transferência continua válida.
+            pass
+    return company_ids
+
+
 def _digitos(valor: object) -> str:
     import re
     return re.sub(r"\D", "", str(valor or ""))
