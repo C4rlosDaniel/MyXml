@@ -31,6 +31,8 @@ const noteLabels: Record<NoteStatus, StatusConfig> = {
   autorizada: { label: 'Autorizada', tone: 'success', icon: CheckCircle2 },
   rejeitada: { label: 'Rejeitada', tone: 'danger', icon: XCircle },
   cancelada: { label: 'Cancelada', tone: 'dark', icon: Ban },
+  substituida: { label: 'Substituída', tone: 'info', icon: FileText },
+  denegada: { label: 'Denegada', tone: 'danger', icon: ShieldOff },
   pendente_xml: { label: 'XML pendente', tone: 'warning', icon: Clock3 },
 }
 

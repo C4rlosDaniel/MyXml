@@ -450,12 +450,13 @@ export function NfePage() {
               log.map((linha, index) => <p key={index} className="mb-1">{linha}</p>)
             )}
           </div>
-          <div className="mt-4">
-            <Button variant="secondary" size="sm" onClick={() => carregarNotas()}>
-              <RefreshCw className="h-4 w-4" /> Atualizar lista
-            </Button>
-          </div>
         </Card>
+      </div>
+
+      <div className="mt-4 flex justify-end">
+        <Button variant="secondary" size="sm" onClick={() => carregarNotas()}>
+          <RefreshCw className="h-4 w-4" /> Atualizar lista
+        </Button>
       </div>
 
       <Card className="mt-5 p-5">

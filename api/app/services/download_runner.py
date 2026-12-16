@@ -395,6 +395,18 @@ def executar(job_id: str) -> None:
                     patch.pop("situacao", None)  # o trigger de notes mantém a situação
                 except Exception:  # noqa: BLE001 - enriquecimento best-effort
                     patch = {}
+            status_patch = {
+                key: patch.get(key)
+                for key in (
+                    "status_sefaz",
+                    "motivo_sefaz",
+                    "protocolo_sefaz",
+                    "contingencia_tipo",
+                )
+                if patch.get(key) is not None
+            }
+            for key in status_patch:
+                patch.pop(key, None)
             buffer.append({
                 "company_id": job["company_id"],
                 "chave": dados["chave"],
@@ -405,10 +417,51 @@ def executar(job_id: str) -> None:
                 "valor": _valor(dados.get("valor", "0")),
                 "situacao": _situacao(dados.get("situacao", "")),
                 "storage_path": caminho_xml,
+                "documento_nivel": "completo",
+                "xml_disponivel": True,
+                **status_patch,
                 "_index_patch": patch,
             })
             if len(buffer) >= 5:
                 _flush()
+
+        def persistir_pendente(chave: str, status: str, motivo: str) -> None:
+            """Preserva a chave retornada no período quando o XML falha."""
+            try:
+                serie = chave[22:25] if len(chave) == 44 else ""
+                numero = chave[25:34] if len(chave) == 44 else ""
+                numero = numero.lstrip("0") or ("0" if numero else "")
+                payload = {
+                    "company_id": job["company_id"],
+                    "chave": chave,
+                    "numero": numero,
+                    "serie": serie,
+                    "modelo": "65",
+                    "emitida_em": None,
+                    "valor": 0,
+                    "situacao": "pendente_xml",
+                    "storage_path": None,
+                    "documento_nivel": "resumo",
+                    "xml_disponivel": False,
+                    "status_sefaz": status,
+                    "motivo_sefaz": motivo[:500] if motivo else "XML indisponível",
+                    "updated_at": _agora(),
+                }
+                existente = maybe_data(
+                    client.from_("notes")
+                    .select("id")
+                    .eq("company_id", str(job["company_id"]))
+                    .eq("chave", chave)
+                    .maybe_single()
+                    .execute()
+                )
+                if existente:
+                    client.from_("notes").update(payload).eq("id", existente["id"]).execute()
+                else:
+                    client.from_("notes").insert(payload).execute()
+                log(f"  {chave}: resumo registrado; XML pendente")
+            except Exception as exc:  # noqa: BLE001 - não interromper o lote
+                log(f"  {chave}: não foi possível registrar o resumo ({exc})")
 
         _atualizar_job(
             job_id,
@@ -481,6 +534,7 @@ def executar(job_id: str) -> None:
                         cancelado=_cancelado,
                         pular=salvas,
                         ao_baixar=persistir,
+                        ao_falhar=persistir_pendente,
                     )
                 finally:
                     _flush_seguro()

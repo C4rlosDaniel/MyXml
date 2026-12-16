@@ -13,11 +13,17 @@ export interface NfseNote {
   serie: string
   emitidaEm: string | null
   valor: number
-  situacao: 'autorizada' | 'cancelada'
+  situacao: 'autorizada' | 'cancelada' | 'substituida' | 'denegada' | 'rejeitada' | 'pendente_xml'
   prestadorCnpj: string
   tomadorCnpj: string
   storagePath: string | null
   eventos: string | null
+  documentoNivel: 'completo' | 'resumo'
+  xmlDisponivel: boolean
+  statusSefaz: string | null
+  motivoSefaz: string | null
+  protocoloSefaz: string | null
+  contingenciaTipo: string | null
 }
 
 export interface NfseJob {
@@ -50,6 +56,12 @@ function mapNote(row: NfseRow): NfseNote {
     tomadorCnpj: String(row.tomador_cnpj ?? ''),
     storagePath: row.storage_path ? String(row.storage_path) : null,
     eventos: row.eventos ? String(row.eventos) : null,
+    documentoNivel: String(row.documento_nivel ?? 'completo') as NfseNote['documentoNivel'],
+    xmlDisponivel: Boolean(row.xml_disponivel ?? row.storage_path),
+    statusSefaz: row.status_sefaz ? String(row.status_sefaz) : null,
+    motivoSefaz: row.motivo_sefaz ? String(row.motivo_sefaz) : null,
+    protocoloSefaz: row.protocolo_sefaz ? String(row.protocolo_sefaz) : null,
+    contingenciaTipo: row.contingencia_tipo ? String(row.contingencia_tipo) : null,
   }
 }
 

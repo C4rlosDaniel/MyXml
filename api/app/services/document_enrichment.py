@@ -159,10 +159,29 @@ def enriquecer_nfe(xml: bytes, cnpj_empresa: str | None = None) -> dict[str, Any
 
     situacao = "autorizada"
     cstat = _campo(prot, {"cstat"}) or _campo(raiz, {"cstatsitnfe", "cstat"})
+    motivo = _campo(prot, {"xmotivo"}) or _campo(raiz, {"xmotivo"})
+    protocolo = _campo(prot, {"nprot", "nprotocolo"}) or _campo(raiz, {"nprot", "nprotocolo"})
     if cstat in {"101", "102", "135", "151", "155"} or b"cancelamento" in xml.lower():
         situacao = "cancelada"
     elif cstat in _DENEGADAS:
         situacao = "denegada"
+
+    tp_emis = _campo(ide, {"tpemis"})
+    contingencia_tipo = {
+        "2": "FS - Formulário de Segurança",
+        "3": "SCAN",
+        "4": "DPEC",
+        "5": "FS-DA - Formulário de Segurança",
+        "6": "SVC-AN",
+        "7": "SVC-RS",
+        "9": "Offline",
+    }.get(tp_emis)
+    if cstat:
+        status_sefaz = f"{cstat} - {motivo or 'Resposta recebida'}"
+    elif protocolo:
+        status_sefaz = "Autorização com protocolo"
+    else:
+        status_sefaz = "Status não confirmado"
 
     patch: dict[str, Any] = {
         "autorizada_em": _campo_data(prot, {"dhrecbto", "dhprot", "dhautorizacao"}),
@@ -175,6 +194,10 @@ def enriquecer_nfe(xml: bytes, cnpj_empresa: str | None = None) -> dict[str, Any
         "transportador_nome": _nome_em(transporta),
         "citada_como": _citada_como(base, cnpj_empresa),
         "situacao": situacao,
+        "status_sefaz": status_sefaz,
+        "motivo_sefaz": motivo or None,
+        "protocolo_sefaz": protocolo or None,
+        "contingencia_tipo": contingencia_tipo,
         "emitente_nome": _nome_em(emit),
         "destinatario_nome": _nome_em(dest),
     }

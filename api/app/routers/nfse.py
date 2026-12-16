@@ -18,7 +18,8 @@ router = APIRouter(prefix="/nfse", tags=["nfse"])
 
 NOTAS = (
     "id, company_id, nsu, chave, numero, serie, emitida_em, valor, situacao, "
-    "prestador_cnpj, tomador_cnpj, storage_path, eventos"
+    "prestador_cnpj, tomador_cnpj, storage_path, eventos, documento_nivel, "
+    "xml_disponivel, status_sefaz, motivo_sefaz, protocolo_sefaz, contingencia_tipo"
 )
 
 

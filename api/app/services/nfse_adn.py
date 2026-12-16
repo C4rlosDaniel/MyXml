@@ -200,13 +200,15 @@ class AdnClient:
             if not isinstance(bruto, dict):
                 continue
             xml = _xml_bytes(_get(bruto, "ArquivoXml"))
-            if not xml:
+            nsu = int(_get(bruto, "NSU") or 0)
+            chave = str(_get(bruto, "ChaveAcesso") or "").strip()
+            if not xml and not (nsu or chave):
                 continue
             data_geracao = _get(bruto, "DataHoraGeracao")
             itens.append(
                 ItemDfe(
-                    nsu=int(_get(bruto, "NSU") or 0),
-                    chave=str(_get(bruto, "ChaveAcesso") or "").strip(),
+                    nsu=nsu,
+                    chave=chave,
                     tipo_documento=str(_get(bruto, "TipoDocumento") or ""),
                     tipo_evento=str(_get(bruto, "TipoEvento") or ""),
                     xml=xml,

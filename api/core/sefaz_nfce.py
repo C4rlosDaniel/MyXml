@@ -336,6 +336,7 @@ def baixar_chaves(
     cancelado: Callable[[], bool] | None = None,
     pular: set[str] | None = None,
     ao_baixar: Callable[[str, Path], None] | None = None,
+    ao_falhar: Callable[[str, str, str], None] | None = None,
 ) -> tuple[dict[str, int], list[str]]:
     """Baixa os XMLs (e eventos) das chaves informadas.
 
@@ -383,6 +384,8 @@ def baixar_chaves(
                 falhas_conexao += 1
                 total["erro"] += 1
                 log(f"{prefixo} ERRO ao baixar: {erro}")
+                if ao_falhar is not None:
+                    ao_falhar(chave, "comunicacao", str(erro))
                 if falhas_conexao >= 5:
                     raise SefazErro(
                         "A conexão com a SEFAZ caiu várias vezes seguidas. "
@@ -404,6 +407,8 @@ def baixar_chaves(
                         )
                 elif cstat == "203":
                     extra = MOTIVOS.get(cstat, "")
+                    if ao_falhar is not None:
+                        ao_falhar(chave, cstat, motivo)
                     raise SefazErro(
                         f"SEFAZ recusou: {cstat} - {motivo} ({extra})"
                     )
@@ -412,12 +417,16 @@ def baixar_chaves(
                     extra = MOTIVOS.get(cstat, "ver nota tecnica")
                     log(f"{prefixo} ERRO {cstat} - {motivo} ({extra})")
                     total["erro"] += 1
+                    if ao_falhar is not None:
+                        ao_falhar(chave, cstat, motivo)
                 else:
                     bloqueios = 0
                     procs = achar(raiz, "nfeProc")
                     if not procs:
                         log(f"{prefixo} ERRO: retorno sem dados da nota")
                         total["erro"] += 1
+                        if ao_falhar is not None:
+                            ao_falhar(chave, "sem_xml", "A SEFAZ não devolveu o XML completo da NFC-e.")
                     else:
                         # nfe_proc_limpo move os elementos para um novo nó, então
                         # a data precisa ser lida antes de montar o XML final.

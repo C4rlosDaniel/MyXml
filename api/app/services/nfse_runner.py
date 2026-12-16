@@ -451,6 +451,44 @@ def executar(job_id: str) -> None:
                             mensagem_log = f"[{item_nsu}] evento registrado"
                         else:
                             mensagem_log = f"[{item_nsu}] evento sem nota correspondente"
+                    elif item.eh_nfse and not item.xml:
+                        # O ADN pode informar a chave/NSU sem entregar o
+                        # ArquivoXml. Preserva o fato fiscal sem fingir que há
+                        # XML baixável e continua a fila normalmente.
+                        chave = item.chave or f"NSU-{item_nsu}"
+                        pendente = {
+                            "company_id": empresa,
+                            "nsu": item_nsu,
+                            "chave": chave,
+                            "numero": "",
+                            "serie": "",
+                            "emitida_em": item.data_geracao,
+                            "valor": 0,
+                            "situacao": "pendente_xml",
+                            "prestador_cnpj": None,
+                            "tomador_cnpj": None,
+                            "storage_path": None,
+                            "documento_nivel": "resumo",
+                            "xml_disponivel": False,
+                            "status_sefaz": "ADN - documento localizado",
+                            "motivo_sefaz": "O ADN não entregou o XML completo da NFS-e.",
+                            "updated_at": _agora(),
+                        }
+                        existente = maybe_data(
+                            client.from_("nfse_notes")
+                            .select("id")
+                            .eq("company_id", empresa)
+                            .eq("nsu", item_nsu)
+                            .maybe_single()
+                            .execute()
+                        )
+                        if existente:
+                            client.from_("nfse_notes").update(pendente).eq("id", existente["id"]).execute()
+                            ja_existiam += 1
+                        else:
+                            client.from_("nfse_notes").insert(pendente).execute()
+                            baixadas += 1
+                        mensagem_log = f"[{item_nsu}] resumo localizado; XML indisponível"
                     elif not item.eh_nfse:
                         # DPS, pedido de registro de evento, CNC etc. não são notas.
                         # Consome o NSU para a fila não travar neles.
@@ -513,6 +551,9 @@ def executar(job_id: str) -> None:
                             "prestador_cnpj": documento.prestador_cnpj,
                             "tomador_cnpj": documento.tomador_cnpj,
                             "storage_path": caminho,
+                            "documento_nivel": "completo",
+                            "xml_disponivel": True,
+                            "status_sefaz": "ADN - documento completo",
                             "updated_at": _agora(),
                         }
                         existente = maybe_data(

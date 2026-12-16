@@ -44,7 +44,6 @@ export function NfsePage() {
   const jobIdRef = useRef<string | null>(null)
   const resumingRef = useRef(false)
   const resumeCountRef = useRef(0)
-  const baselineIdsRef = useRef<Set<string> | null>(null)
 
   useEffect(() => {
     if (selectedCompanyId) setCompanyId(selectedCompanyId)
@@ -63,9 +62,7 @@ export function NfsePage() {
     nfseService
       .list(id || undefined)
       .then((rows) => {
-        const baseline = baselineIdsRef.current
-        // Mostra apenas notas baixadas na tentativa atual desta aba/sessão.
-        setNotes(baseline ? rows.filter((n) => !baseline.has(n.id)) : [])
+        setNotes(rows)
       })
       .catch(() => undefined)
   }
@@ -83,7 +80,6 @@ export function NfsePage() {
     setLog([])
     setNotes([])
     jobIdRef.current = null
-    baselineIdsRef.current = null
   }, [companyId])
 
   useEffect(() => {
@@ -132,15 +128,6 @@ export function NfsePage() {
     setNotes([])
     setLog([`[${new Date().toLocaleTimeString('pt-BR')}] Consultando o ADN (NFS-e Nacional)...`])
     beginDownload(cancelar)
-
-    // Baseline: mostra apenas o que for baixado nesta tentativa.
-    try {
-      const atuais = await nfseService.list(companyId)
-      if (runId !== runIdRef.current) return
-      baselineIdsRef.current = new Set(atuais.map((n) => n.id))
-    } catch {
-      baselineIdsRef.current = new Set()
-    }
 
     let jobId: string
     try {
@@ -234,6 +221,10 @@ export function NfsePage() {
   }
 
   const baixarXml = async (note: NfseNote) => {
+    if (!note.xmlDisponivel) {
+      showError('O XML completo ainda não foi disponibilizado pelo ADN.', 'Os metadados da NFS-e continuam disponíveis.')
+      return
+    }
     setDownloading(note.id)
     try {
       await nfseService.downloadXml(note.id)
@@ -274,7 +265,12 @@ export function NfsePage() {
     {
       key: 'situacao',
       header: 'Situação',
-      render: (row) => <StatusBadge status={row.situacao} />,
+      render: (row) => (
+        <div className="space-y-1">
+          <StatusBadge status={row.situacao} />
+          {!row.xmlDisponivel && <span className="block text-[11px] font-medium text-warning-fg">Resumo disponível · XML pendente</span>}
+        </div>
+      ),
     },
     {
       key: 'acoes',
@@ -286,6 +282,7 @@ export function NfsePage() {
             variant="ghost"
             size="icon"
             loading={downloading === row.id}
+            disabled={!row.xmlDisponivel}
             aria-label={`Baixar XML da NFS-e ${row.numero}`}
             onClick={() => void baixarXml(row)}
           >
@@ -386,7 +383,7 @@ export function NfsePage() {
           <h2 className="flex items-center gap-2 text-sm font-semibold text-txt-primary">
             <FileText className="h-4 w-4" /> NFS-e baixadas nesta tentativa
           </h2>
-          <p className="mt-1 text-xs text-txt-muted">Mostra apenas as notas baixadas agora. Para consultar o histórico, use a aba de consulta.</p>
+          <p className="mt-1 text-xs text-txt-muted">Mostra as NFS-e localizadas, inclusive quando o ADN entrega somente metadados.</p>
         </div>
         <Table
           columns={columns}
@@ -418,6 +415,9 @@ export function NfsePage() {
             <div><dt className="text-xs text-txt-muted">Tomador</dt><dd className="font-medium">{maskCnpj(selected.tomadorCnpj) || '—'}</dd></div>
             <div><dt className="text-xs text-txt-muted">Valor</dt><dd className="font-semibold">{formatCurrency(selected.valor)}</dd></div>
             <div><dt className="text-xs text-txt-muted">Situação</dt><dd><StatusBadge status={selected.situacao} /></dd></div>
+            <div><dt className="text-xs text-txt-muted">Documento</dt><dd className="font-medium">{selected.xmlDisponivel ? 'XML completo disponível' : 'Somente resumo do ADN'}</dd></div>
+            {selected.statusSefaz && <div><dt className="text-xs text-txt-muted">Status ADN</dt><dd className="font-medium">{selected.statusSefaz}</dd></div>}
+            {selected.motivoSefaz && <div className="sm:col-span-2"><dt className="text-xs text-txt-muted">Motivo</dt><dd className="font-medium">{selected.motivoSefaz}</dd></div>}
             {selected.eventos && (
               <div className="sm:col-span-2">
                 <dt className="text-xs text-txt-muted">Eventos</dt>
