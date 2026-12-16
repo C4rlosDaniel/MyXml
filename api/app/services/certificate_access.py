@@ -49,12 +49,19 @@ def _links_by_company(client: Any, user_id: str) -> dict[str, dict[str, Any]]:
     }
 
 
-def _is_authorized(cert: dict[str, Any], link: dict[str, Any] | None, user_id: str) -> bool:
+def _is_authorized(
+    cert: dict[str, Any],
+    link: dict[str, Any] | None,
+    user_id: str,
+    role: str | None = None,
+) -> bool:
     owner_id = str(cert.get("uploaded_by") or "") or None
     if owner_id and owner_id == user_id:
         return True
     if not link:
-        return False
+        # Certificados anteriores à migration 0048 não têm proprietário.
+        # ADM/GESTOR com acesso à empresa continuam podendo gerenciá-los.
+        return str(role or "").lower() in {"admin", "gestor"} and not owner_id
     if not owner_id:
         # Legado sem dono registrado: mantém quem recebeu vínculo explícito.
         return True
@@ -83,7 +90,7 @@ def authorizable_company_ids(user: dict[str, Any], client: Any) -> set[str]:
             continue
         if allowed_ids is not None and company_id not in allowed_ids:
             continue
-        if _is_authorized(cert, links.get(company_id), user_id):
+        if _is_authorized(cert, links.get(company_id), user_id, user.get("role")):
             result.add(company_id)
     return result
 

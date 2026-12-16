@@ -162,6 +162,17 @@ def test_admin_dono_do_certificado_pode_autorizar():
     assert "pirassununga" not in authorizable_company_ids(admin, client)
 
 
+def test_admin_e_gestor_gerenciam_certificado_legado_sem_proprietario():
+    store = _store()
+    store["company_certificates"].append({"company_id": "empresa-legada", "uploaded_by": None})
+    store["companies"].append({"id": "empresa-legada", "razao_social": "Empresa legada"})
+    store["company_members"].append({"company_id": "empresa-legada", "user_id": "gestor-2", "role": "gestor"})
+    client = FakeClient(store)
+
+    assert can_authorize_certificate({"id": "gestor-2", "role": "gestor"}, "empresa-legada", client)
+    assert can_authorize_certificate({"id": "admin-1", "role": "admin"}, "empresa-legada", client)
+
+
 def test_contador_so_autoriza_se_compartilhado_pelo_dono_do_certificado():
     client = FakeClient(_store())
     contador_compartilhado = {"id": "contador-1", "role": "contador"}
