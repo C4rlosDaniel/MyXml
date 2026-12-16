@@ -56,7 +56,6 @@ export function NfePage() {
   const jobIdRef = useRef<string | null>(null)
   const resumingRef = useRef(false)
   const resumeCountRef = useRef(0)
-  const baselineIdsRef = useRef<Set<string> | null>(null)
 
   useEffect(() => {
     if (selectedCompanyId) setCompanyId(selectedCompanyId)
@@ -75,9 +74,7 @@ export function NfePage() {
     nfeService
       .list(id || undefined, period)
       .then((rows) => {
-        const baseline = baselineIdsRef.current
-        // Mostra apenas notas baixadas na tentativa atual desta aba/sessão.
-        setNotes(baseline ? rows.filter((n) => !baseline.has(n.id)) : [])
+        setNotes(rows)
       })
       .catch(() => undefined)
   }
@@ -96,7 +93,6 @@ export function NfePage() {
     setLog([])
     setNotes([])
     jobIdRef.current = null
-    baselineIdsRef.current = null
 
     if (companyId) {
       nfeService.throttle(companyId).then((t) => {
@@ -110,8 +106,7 @@ export function NfePage() {
   useEffect(() => {
     if (!companyId) return
     nfeService.list(companyId, period).then((rows) => {
-      const baseline = baselineIdsRef.current
-      setNotes(baseline ? rows.filter((n) => !baseline.has(n.id)) : rows)
+      setNotes(rows)
     }).catch(() => undefined)
   }, [companyId, period])
 
@@ -161,15 +156,6 @@ export function NfePage() {
     setNotes([])
     setLog([`[${new Date().toLocaleTimeString('pt-BR')}] Consultando a SEFAZ (Ambiente Nacional)...`])
     beginDownload(cancelar)
-
-    // Baseline: mostra apenas o que for baixado nesta tentativa.
-    try {
-      const atuais = await nfeService.list(companyId)
-      if (runId !== runIdRef.current) return
-      baselineIdsRef.current = new Set(atuais.map((n) => n.id))
-    } catch {
-      baselineIdsRef.current = new Set()
-    }
 
     let jobId: string
     try {
@@ -477,7 +463,7 @@ export function NfePage() {
           <h2 className="flex items-center gap-2 text-sm font-semibold text-txt-primary">
             <FileText className="h-4 w-4" /> NF-e recebidas nesta tentativa
           </h2>
-           <p className="mt-1 text-xs text-txt-muted">Mostra as NF-e localizadas nesta tentativa, inclusive quando a SEFAZ entrega somente os metadados do resumo. Para ver o histórico completo, consulte a lista de NF-e recebidas.</p>
+             <p className="mt-1 text-xs text-txt-muted">Mostra as NF-e localizadas e armazenadas para esta empresa, inclusive quando a SEFAZ entrega somente os metadados do resumo.</p>
         </div>
         <Table
           columns={columns}
