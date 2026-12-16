@@ -18,6 +18,39 @@ router = APIRouter(prefix="/sync", tags=["sync"])
 DOC_TYPES = {"nfce", "nfe_recebida", "nfe_emitida", "nfse"}
 
 
+def _normalizar_tipos(payload: object, priority_order: list[str]) -> list[dict]:
+    if payload is None:
+        return sync_orchestration.type_preferences_for(priority_order, priority_order)
+    if not isinstance(payload, list):
+        raise HTTPException(status_code=422, detail="Tipos de nota inválidos.")
+    seen_types: set[str] = set()
+    for item in payload:
+        if not isinstance(item, dict):
+            raise HTTPException(status_code=422, detail="Cada tipo de nota deve ser um objeto.")
+        doc_type = str(item.get("type") or "").strip()
+        if doc_type not in DOC_TYPES:
+            raise HTTPException(status_code=422, detail="Tipo de nota inválido.")
+        if doc_type in seen_types:
+            raise HTTPException(status_code=422, detail="Tipos de nota duplicados.")
+        seen_types.add(doc_type)
+        if "enabled" in item and not isinstance(item["enabled"], bool):
+            raise HTTPException(status_code=422, detail="enabled deve ser booleano.")
+        if "position" in item:
+            try:
+                if int(item["position"]) < 0:
+                    raise ValueError
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=422, detail="position deve ser um inteiro válido.")
+    preferences = sync_orchestration.normalize_type_preferences(payload)
+    active = [
+        item["type"] for item in sorted(preferences, key=lambda item: item["position"])
+        if item["enabled"]
+    ]
+    if not active:
+        raise HTTPException(status_code=422, detail="Selecione pelo menos um tipo de nota.")
+    return sync_orchestration.type_preferences_for(priority_order, active)
+
+
 def _guard() -> None:
     if settings.mock_mode:
         raise HTTPException(status_code=501, detail="Configure o Supabase para usar este endpoint.")
@@ -448,6 +481,11 @@ def authorize_automatic_search(payload: dict, request: Request, user: dict = Dep
         raise HTTPException(status_code=422, detail='Consentimento obrigatorio para ativar a busca automatica.')
 
     priority_order = sync_orchestration.normalize_priority_order(payload.get('priority_order'))
+    type_preferences = _normalizar_tipos(payload.get("types"), priority_order)
+    priority_order = [
+        doc_type for doc_type in priority_order
+        if doc_type in sync_orchestration.enabled_types(type_preferences)
+    ]
     mode_default = str(payload.get('mode') or 'completa').strip() or 'completa'
     if mode_default not in {'completa', 'resumo'}:
         mode_default = 'completa'
@@ -504,6 +542,7 @@ def authorize_automatic_search(payload: dict, request: Request, user: dict = Dep
             payload={
                 'enabled': True,
                 'priority_order': priority_order,
+                'type_preferences': type_preferences,
                 'next_type_index': 0,
                 'next_run_at': now_iso,
                 'cycle_started_at': now_iso,
@@ -512,7 +551,9 @@ def authorize_automatic_search(payload: dict, request: Request, user: dict = Dep
                 'consent_at': now_iso,
                 'consent_version': sync_orchestration.CONSENT_VERSION,
                 'consent_text': sync_orchestration.consent_text(),
-                'manifestacao_ciencia_auto': True,
+                # Ciência automática continua refletindo a configuração global
+                # real; ativar a busca não habilita manifestação por si só.
+                'manifestacao_ciencia_auto': False,
             },
         )
 
@@ -578,6 +619,7 @@ def authorize_automatic_search(payload: dict, request: Request, user: dict = Dep
         'ok': True,
         'companies_count': len(empresas_alvo),
         'document_types': priority_order,
+        'types': type_preferences,
         'enqueued_count': enfileirados,
         'interval_minutes_between_types': sync_orchestration.GAP_MINUTES,
         'cycle_pause_hours': sync_orchestration.CYCLE_PAUSE_HOURS,
@@ -592,11 +634,26 @@ def get_automation_config(company_id: str = Query(..., min_length=1), user: dict
     client = get_supabase_admin()
     _acesso_empresa(company_id, user, client)
     cfg = sync_orchestration.get_config(client, owner_user_id=str(user.get('id') or ''), company_id=company_id)
+    preferences = sync_orchestration.normalize_type_preferences((cfg or {}).get("type_preferences"))
+    active_order = [
+        doc_type for doc_type in sync_orchestration.normalize_priority_order((cfg or {}).get("priority_order"))
+        if doc_type in sync_orchestration.enabled_types(preferences)
+    ]
+    jobs = (
+        client.from_("document_sync_jobs")
+        .select("document_type,status,reason,error_message,created_at,finished_at")
+        .eq("company_id", company_id)
+        .order("created_at", desc=True)
+        .limit(40)
+        .execute()
+        .data or []
+    )
     return {
         'company_id': company_id,
         'config': {
             'enabled': bool((cfg or {}).get('enabled')),
-            'priority_order': sync_orchestration.normalize_priority_order((cfg or {}).get('priority_order')),
+            'priority_order': active_order,
+            'types': preferences,
             'next_type_index': int((cfg or {}).get('next_type_index') or 0),
             'next_run_at': (cfg or {}).get('next_run_at'),
             'last_cycle_completed_at': (cfg or {}).get('last_cycle_completed_at'),
@@ -605,6 +662,7 @@ def get_automation_config(company_id: str = Query(..., min_length=1), user: dict
             'consent_at': (cfg or {}).get('consent_at'),
             'consent_version': (cfg or {}).get('consent_version'),
             'manifestacao_ciencia_auto': bool((cfg or {}).get('manifestacao_ciencia_auto')),
+            'jobs': jobs,
         },
         'defaults': {
             'priority_order': sync_orchestration.DEFAULT_ORDER,
@@ -616,7 +674,7 @@ def get_automation_config(company_id: str = Query(..., min_length=1), user: dict
     }
 
 @router.put('/automation')
-def update_automation_config(payload: dict, user: dict = Depends(get_current_user)) -> dict:
+def update_automation_config(payload: dict, request: Request, user: dict = Depends(get_current_user)) -> dict:
     _guard()
     company_id = str(payload.get('company_id') or '').strip()
     if not company_id:
@@ -625,6 +683,11 @@ def update_automation_config(payload: dict, user: dict = Depends(get_current_use
     _acesso_empresa(company_id, user, client)
     permitidos = _exige_autorizacao_certificado(company_id, user, client)
     priority_order = sync_orchestration.normalize_priority_order(payload.get('priority_order'))
+    type_preferences = _normalizar_tipos(payload.get("types"), priority_order)
+    priority_order = [
+        doc_type for doc_type in priority_order
+        if doc_type in sync_orchestration.enabled_types(type_preferences)
+    ]
     atualizadas = 0
     aplicacao = 'imediata'
     for cid in _empresas_mesmo_certificado(company_id, user, client):
@@ -641,10 +704,27 @@ def update_automation_config(payload: dict, user: dict = Depends(get_current_use
             or [None]
         )[0]
         if not cfg:
+            sync_orchestration.upsert_config(
+                client,
+                owner_user_id=str(user.get('id') or ''),
+                company_id=cid,
+                payload={
+                    'enabled': False,
+                    'priority_order': priority_order,
+                    'type_preferences': type_preferences,
+                    'next_type_index': 0,
+                    'next_run_at': None,
+                },
+            )
+            atualizadas += 1
             continue
         old_idx = int(cfg.get('next_type_index') or 0)
         mid_cycle = old_idx > 0
-        update_payload = {'updated_at': datetime.now(timezone.utc).isoformat()}
+        update_payload = {
+            'type_preferences': type_preferences,
+            'priority_order': priority_order,
+            'updated_at': datetime.now(timezone.utc).isoformat(),
+        }
         if mid_cycle:
             # Mantem o ciclo atual intacto; aplica a nova ordem apenas no proximo ciclo completo.
             update_payload['pending_priority_order'] = priority_order
@@ -674,12 +754,28 @@ def update_automation_config(payload: dict, user: dict = Depends(get_current_use
             else:
                 raise
         atualizadas += 1
+    try:
+        action_history_service.record_action(
+            client,
+            actor=user,
+            action_code='BUSCA_AUTO_PREFERENCIAS_ATUALIZADAS',
+            action_label='Atualizou tipos e ordem da busca automática',
+            module='documentos',
+            result='sucesso',
+            origin='manual',
+            company_id=company_id,
+            details={'resumo': {'tipos': priority_order, 'types': type_preferences, 'aplicacao': aplicacao}},
+            request=request,
+        )
+    except Exception:
+        pass
     return {
         'ok': True,
         'company_id': company_id,
         'priority_order': priority_order,
         'updated': atualizadas,
         'aplicacao': aplicacao,
+        'types': type_preferences,
     }
 
 

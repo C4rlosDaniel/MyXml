@@ -27,6 +27,49 @@ def normalize_priority_order(value: Any) -> list[str]:
     return out
 
 
+def normalize_type_preferences(value: Any) -> list[dict[str, Any]]:
+    """Normaliza preferências por tipo sem reintroduzir tipos desmarcados."""
+    if not isinstance(value, list):
+        return [
+            {"type": doc_type, "enabled": True, "position": index}
+            for index, doc_type in enumerate(DEFAULT_ORDER)
+        ]
+    result: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for index, item in enumerate(value):
+        if isinstance(item, dict):
+            doc_type = str(item.get("type") or "").strip()
+            enabled = bool(item.get("enabled", True))
+            position = int(item.get("position", index) or index)
+        else:
+            doc_type = str(item or "").strip()
+            enabled = True
+            position = index
+        if doc_type not in DOC_TYPES or doc_type in seen:
+            continue
+        seen.add(doc_type)
+        result.append({"type": doc_type, "enabled": enabled, "position": position})
+    return result
+
+
+def enabled_types(value: Any) -> list[str]:
+    preferences = normalize_type_preferences(value)
+    return [
+        item["type"]
+        for item in sorted(preferences, key=lambda item: int(item["position"]))
+        if item["enabled"]
+    ]
+
+
+def type_preferences_for(order: list[str], active_types: list[str]) -> list[dict[str, Any]]:
+    active = [doc_type for doc_type in order if doc_type in active_types]
+    inactive = [doc_type for doc_type in DEFAULT_ORDER if doc_type not in active]
+    return [
+        {"type": doc_type, "enabled": doc_type in active, "position": index}
+        for index, doc_type in enumerate(active + inactive)
+    ]
+
+
 def consent_text() -> str:
     return (
         "Autorizo a busca automática de documentos fiscais para os certificados/empresas selecionados, "
@@ -116,7 +159,13 @@ def _safe_upsert_config(client, *, owner_user_id: str, company_id: str, payload:
 
 
 def mark_cycle_step_success(client, config: dict) -> dict:
-    order = normalize_priority_order(config.get("priority_order"))
+    active = enabled_types(config.get("type_preferences"))
+    order = [
+        doc_type for doc_type in normalize_priority_order(config.get("priority_order"))
+        if doc_type in active
+    ]
+    if not order:
+        return config
     idx = int(config.get("next_type_index") or 0)
     next_idx = idx + 1
     now = now_utc()

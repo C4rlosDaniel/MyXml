@@ -461,7 +461,14 @@ def _enqueue_due_orchestrations(client=None) -> int:
         except Exception:
             pass
 
-        order = sync_orchestration.normalize_priority_order(cfg.get("priority_order"))
+        active_types = sync_orchestration.enabled_types(cfg.get("type_preferences"))
+        order = [
+            doc_type
+            for doc_type in sync_orchestration.normalize_priority_order(cfg.get("priority_order"))
+            if doc_type in active_types
+        ]
+        if not order:
+            continue
         idx = int(cfg.get("next_type_index") or 0)
         if idx < 0 or idx >= len(order):
             idx = 0
@@ -629,8 +636,17 @@ def _avancar_orquestracao_apos_job(client, job: dict, desfecho: dict) -> None:
     try:
         from app.services import sync_orchestration
         if bloqueado:
-            # Regra: falha/bloqueio (ex.: 656) => retoma pelo primeiro tipo após 12h.
-            sync_orchestration.mark_cycle_blocked_or_failed(client, cfg, reason=motivo or "bloqueio/falha")
+            # Falha/656 é isolado por tipo: os demais tipos continuam o ciclo.
+            # O tipo com falha volta a ser tentado no próximo ciclo de 12h.
+            cfg = dict(cfg)
+            cfg["last_error"] = motivo or "falha/bloqueio"
+            cfg["last_blocked_reason"] = motivo or "falha/bloqueio"
+            atualizado = sync_orchestration.mark_cycle_step_success(client, cfg)
+            if atualizado.get("id"):
+                client.from_("document_sync_configs").update({
+                    "last_error": cfg["last_error"],
+                    "last_blocked_reason": cfg["last_blocked_reason"],
+                }).eq("id", atualizado["id"]).execute()
         else:
             sync_orchestration.mark_cycle_step_success(client, cfg)
     except Exception:

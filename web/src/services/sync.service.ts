@@ -8,6 +8,7 @@ export interface SyncCertificate {
   nomeExibicao?: string
   fingerprintSha256: string | null
   validoAte: string | null
+  certificadoValido?: boolean
 }
 
 export interface SyncScheduleGroup {
@@ -101,17 +102,17 @@ export const syncService = {
     return apiRequest<Record<string, unknown>>(`/sync/automation?company_id=${encodeURIComponent(companyId)}`)
   },
 
-  async updateAutomation(companyId: string, priorityOrder: string[]) {
+  async updateAutomation(companyId: string, priorityOrder: string[], types?: Array<{ type: string; enabled: boolean; position: number }>) {
     return apiRequest<Record<string, unknown>>('/sync/automation', {
       method: 'PUT',
-      body: JSON.stringify({ company_id: companyId, priority_order: priorityOrder }),
+      body: JSON.stringify({ company_id: companyId, priority_order: priorityOrder, ...(types ? { types } : {}) }),
     })
   },
 
   async authorize(
     companyId: string,
     fingerprintsSha256?: string[] | null,
-    options?: { priorityOrder?: string[]; consentAccepted?: boolean },
+    options?: { priorityOrder?: string[]; types?: Array<{ type: string; enabled: boolean; position: number }>; consentAccepted?: boolean },
   ) {
     return apiRequest<Record<string, unknown>>('/sync/authorize', {
       method: 'POST',
@@ -119,6 +120,7 @@ export const syncService = {
         company_id: companyId,
         ...(fingerprintsSha256 && fingerprintsSha256.length > 0 ? { fingerprints_sha256: fingerprintsSha256 } : {}),
         ...(options?.priorityOrder ? { priority_order: options.priorityOrder } : {}),
+        ...(options?.types ? { types: options.types } : {}),
         consent: { accepted: Boolean(options?.consentAccepted) },
       }),
     })
