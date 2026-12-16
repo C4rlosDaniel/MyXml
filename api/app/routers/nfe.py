@@ -372,6 +372,42 @@ def manifestar_nfe(payload: dict, request: Request, user: dict = Depends(get_cur
     return {"ok": True, "result": res}
 
 
+@router.post("/pendencias/reconsultar")
+def reconsultar_pendencia(payload: dict, user: dict = Depends(get_current_user)) -> dict:
+    """Reabre uma pendência encerrada para nova tentativa imediata."""
+    _guard_download()
+    company_id = str(payload.get("company_id") or "").strip()
+    chave = "".join(ch for ch in str(payload.get("chave") or "") if ch.isdigit())
+    if not company_id or len(chave) != 44:
+        raise HTTPException(status_code=422, detail="Empresa e chave NF-e são obrigatórias.")
+
+    client = get_supabase_admin()
+    _acesso(company_id, user, client)
+    pendencia = maybe_data(
+        client.from_("nfe_pendencias")
+        .select("id,status")
+        .eq("company_id", company_id)
+        .eq("document_type", "nfe_recebida")
+        .eq("chave", chave)
+        .maybe_single()
+        .execute()
+    )
+    if not pendencia:
+        raise HTTPException(status_code=404, detail="Pendência NF-e não encontrada.")
+
+    agora = datetime.now(timezone.utc).isoformat()
+    client.from_("nfe_pendencias").update({
+        "status": "pendente",
+        "tentativas": 0,
+        "next_retry_at": agora,
+        "resolvido_at": None,
+        "encerrada_at": None,
+        "ultimo_erro": None,
+        "updated_at": agora,
+    }).eq("id", pendencia["id"]).execute()
+    return {"ok": True, "message": "Pendência reaberta para reconsulta."}
+
+
 @router.post("/import-xml")
 def importar_xml_nfe(payload: dict, user: dict = Depends(get_current_user)) -> dict:
     """Importa XML NF-e (upload manual) com validacao basica. Bloco 6 (base)."""

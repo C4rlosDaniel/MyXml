@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 import re
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from app.config import settings
 from app.services import cnpj as cnpj_service, document_enrichment, document_papeis, nfe_distribuicao, sefaz_throttle
@@ -53,6 +53,10 @@ def _registrar_pendencia(client, *, company_id: str, chave: str, document_type: 
         "origem": origem,
         "motivo": (motivo or "")[:500] or None,
         "ultimo_erro": (motivo or "")[:500] or None,
+        "status": "pendente",
+        "next_retry_at": (
+            datetime.now(timezone.utc) + timedelta(hours=1)
+        ).isoformat(),
         "updated_at": _agora(),
     }
     try:

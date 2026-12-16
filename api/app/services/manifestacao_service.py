@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from app.config import settings
@@ -154,7 +154,10 @@ def registrar_manifestacao(
                     "origem": "manifestacao_ciencia",
                     "motivo": "Aguardando reconsulta para XML completo apos ciencia",
                     "tentativas": 0,
-                    "next_retry_at": _now(),
+                    "next_retry_at": (
+                        datetime.now(timezone.utc) + timedelta(hours=1)
+                    ).isoformat(),
+                    "status": "pendente",
                     "resolvido_at": None,
                     "ultimo_erro": None,
                     "updated_at": _now(),

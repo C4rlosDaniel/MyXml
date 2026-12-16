@@ -220,4 +220,11 @@ export const nfeService = {
       body: JSON.stringify({ company_id: companyId, chave, tp_evento: tpEvento, justificativa: justificativa || undefined }),
     })
   },
+
+  async reconsultarPendencia(companyId: string, chave: string) {
+    return apiRequest('/nfe/pendencias/reconsultar', {
+      method: 'POST',
+      body: JSON.stringify({ company_id: companyId, chave }),
+    })
+  },
 }

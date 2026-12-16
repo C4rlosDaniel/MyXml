@@ -45,6 +45,7 @@ export function NfePage() {
   const [manifestJust, setManifestJust] = useState('')
   const [manifesting, setManifesting] = useState(false)
   const [manifestMsg, setManifestMsg] = useState<string | null>(null)
+  const [reconsulting, setReconsulting] = useState(false)
   const [downloading, setDownloading] = useState<string | null>(null)
   const [throttle, setThrottle] = useState<NfeThrottleState | null>(null)
   const timer = useRef<number | null>(null)
@@ -276,6 +277,20 @@ export function NfePage() {
     }
   }
 
+  async function handleReconsultar() {
+    if (!selected?.chave || !companyId) return
+    setReconsulting(true)
+    try {
+      await nfeService.reconsultarPendencia(companyId, selected.chave)
+      success('Reconsulta agendada', 'A pendência será consultada na próxima execução.')
+      await carregarNotas()
+    } catch (e) {
+      showError('Não foi possível reabrir a pendência', e instanceof Error ? e.message : undefined)
+    } finally {
+      setReconsulting(false)
+    }
+  }
+
   const columns: Column<NfeNote>[] = [
     {
       key: 'nsu',
@@ -501,6 +516,13 @@ export function NfePage() {
             <div><dt className="text-xs text-txt-muted">Valor</dt><dd className="font-semibold">{formatCurrency(selected.valor)}</dd></div>
             <div><dt className="text-xs text-txt-muted">Situação</dt><dd><StatusBadge status={selected.situacao} /></dd></div>
             <div><dt className="text-xs text-txt-muted">Documento</dt><dd className="font-medium">{selected.xmlDisponivel ? 'XML completo disponível' : 'Somente resumo da SEFAZ'}</dd></div>
+            {!selected.xmlDisponivel && (
+              <div className="sm:col-span-2">
+                <Button size="sm" variant="secondary" loading={reconsulting} onClick={() => void handleReconsultar()}>
+                  Reconsultar XML pendente
+                </Button>
+              </div>
+            )}
             {selected.statusSefaz && <div><dt className="text-xs text-txt-muted">Status SEFAZ</dt><dd className="font-medium">{selected.statusSefaz}</dd></div>}
             {selected.motivoSefaz && <div className="sm:col-span-2"><dt className="text-xs text-txt-muted">Motivo da SEFAZ</dt><dd className="font-medium">{selected.motivoSefaz}</dd></div>}
             {selected.protocoloSefaz && <div><dt className="text-xs text-txt-muted">Protocolo de autorização</dt><dd className="font-mono text-xs">{selected.protocoloSefaz}</dd></div>}
