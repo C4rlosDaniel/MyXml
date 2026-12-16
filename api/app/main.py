@@ -61,6 +61,47 @@ app = FastAPI(
     description="Camada de serviços da versão web — regras fiscais permanecem no backend.",
 )
 
+
+class _ErrorBoundaryMiddleware:
+    """Devolve JSON 500 em vez de derrubar a conexão sem cabeçalhos CORS.
+
+    Sem isso, uma exceção não tratada faz o navegador bloquear a resposta por
+    falta de CORS e o frontend mostrar "Não foi possível conectar ao servidor".
+    """
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+
+        started = False
+
+        async def send_wrapper(message) -> None:
+            nonlocal started
+            if message.get("type") == "http.response.start":
+                started = True
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_wrapper)
+        except Exception:
+            if started:
+                raise
+            logger.exception("Erro não tratado em %s %s", scope.get("method"), scope.get("path"))
+            response = JSONResponse(
+                status_code=500,
+                content={"detail": "Erro interno do servidor. Tente novamente em instantes."},
+            )
+            await response(scope, receive, send)
+
+
+# Registrado antes do CORS para ficar por dentro dele e herdar os cabeçalhos
+# de acesso no navegador.
+app.add_middleware(_ErrorBoundaryMiddleware)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,

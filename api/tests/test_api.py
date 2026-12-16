@@ -104,6 +104,8 @@ class _FakeDeleteQuery:
     def execute(self):
         if self.operacao == "select":
             return _FakeDeleteResponse({"id": "co-1"} if self.client.existe else None)
+        if self.client.falhar_delete:
+            raise RuntimeError("action_history is immutable")
         self.client.apagou = True
         # O PostgREST real pode devolver data vazio mesmo apagando a linha.
         return _FakeDeleteResponse(None)
@@ -121,8 +123,9 @@ class _FakeDeleteTable:
 
 
 class _FakeDeleteClient:
-    def __init__(self, existe: bool) -> None:
+    def __init__(self, existe: bool, falhar_delete: bool = False) -> None:
         self.existe = existe
+        self.falhar_delete = falhar_delete
         self.apagou = False
 
     def from_(self, _tabela: str):
@@ -142,6 +145,51 @@ def test_excluir_empresa_nao_retorna_404_depois_de_apagar(monkeypatch):
         "message": "Empresa removida."
     }
     assert fake.apagou is True
+
+
+def test_excluir_empresa_erro_no_banco_retorna_503(monkeypatch):
+    """Falha do banco vira erro tratado, sem derrubar a conexão sem CORS."""
+    from app.routers import empresas
+
+    fake = _FakeDeleteClient(existe=True, falhar_delete=True)
+    monkeypatch.setattr(empresas, "get_supabase_admin", lambda: fake)
+    monkeypatch.setattr(empresas, "_guard", lambda: None)
+    monkeypatch.setattr(empresas, "_acesso_empresa", lambda *_a, **_k: None)
+
+    try:
+        empresas.excluir_empresa("co-1", {"id": "u", "role": "admin"})
+    except HTTPException as exc:
+        assert exc.status_code == 503
+        assert "excluir a empresa" in str(exc.detail)
+    else:
+        raise AssertionError("falha do banco deveria retornar erro tratado")
+
+
+def test_erro_nao_tratado_mantem_cors_para_o_frontend():
+    from fastapi import FastAPI
+    from fastapi.middleware.cors import CORSMiddleware
+    from fastapi.testclient import TestClient
+
+    from app.main import _ErrorBoundaryMiddleware
+
+    app_teste = FastAPI()
+    app_teste.add_middleware(_ErrorBoundaryMiddleware)
+    app_teste.add_middleware(
+        CORSMiddleware,
+        allow_origins=["https://app.myfly.store"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @app_teste.get("/boom")
+    def boom():
+        raise RuntimeError("falha inesperada")
+
+    resposta = TestClient(app_teste).get("/boom", headers={"Origin": "https://app.myfly.store"})
+    assert resposta.status_code == 500
+    assert resposta.headers.get("access-control-allow-origin") == "https://app.myfly.store"
+    assert "detail" in resposta.json()
 
 
 def test_excluir_empresa_inexistente_retorna_404(monkeypatch):

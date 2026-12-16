@@ -597,7 +597,15 @@ def excluir_empresa(company_id: str, user: dict = Depends(get_current_user), req
     _limpar_arquivos_empresa(client, company_id)
     # O PostgREST pode devolver data vazio mesmo apagando a linha. A existência
     # já foi confirmada acima, então não transformamos isso em 404 falso.
-    client.from_("companies").delete().eq("id", company_id).execute()
+    try:
+        client.from_("companies").delete().eq("id", company_id).execute()
+    except Exception as exc:
+        # Sem tratamento, um erro do banco volta sem cabeçalhos CORS e o
+        # navegador mostra "Não foi possível conectar ao servidor".
+        raise HTTPException(
+            status_code=503,
+            detail="Não foi possível excluir a empresa agora. Tente novamente em instantes.",
+        ) from exc
     try:
         record_action(client, actor=user, action_code="EMPRESA_EXCLUIDA", action_label=f"Excluiu a empresa {existe.get('nome_exibicao') or existe.get('razao_social') or company_id}", module="empresas", result="sucesso", origin="manual", target_type="empresa", target_id=str(company_id), target_name=existe.get('nome_exibicao') or existe.get('razao_social'), details={"cnpj": existe.get('cnpj')}, request=request)
     except Exception:
