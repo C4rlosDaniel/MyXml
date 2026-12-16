@@ -799,6 +799,8 @@ def _normalizar_status_lista(
         permitidos = {"autorizada", "cancelada"}
         if any(t in {"nfce", "nfe_recebida", "nfe_emitida"} for t in tipos):
             permitidos.add("denegada")
+            if "nfe_recebida" in tipos:
+                permitidos.add("pendente_xml")
         if any(t == "nfse" for t in tipos):
             permitidos.add("substituida")
         permitidos.add("normal")
@@ -938,14 +940,25 @@ def _apply_index_filters(
     col = "created_at" if date_field_norm == "created_at" else "emitida_em"
     if date_field_norm in {"autorizada_em", "competencia"}:
         col = date_field_norm
-    if dt_from:
+    incluir_resumos_sem_data = (
+        date_field_norm == "emitida_em"
+        and "nfe_recebida" in tipos
+        and (not status_aplicar or "pendente_xml" in status_aplicar)
+    )
+    if dt_from and incluir_resumos_sem_data:
+        valor_inicio = dt_from.isoformat()
+        valor_fim = dt_to.isoformat() if dt_to else "9999-12-31T23:59:59+00:00"
+        query = query.or_(
+            f"and(emitida_em.gte.{valor_inicio},emitida_em.lte.{valor_fim}),emitida_em.is.null"
+        )
+    elif dt_from:
         valor_inicio = (
             dt_from.date().isoformat()
             if date_field_norm == "competencia"
             else dt_from.isoformat()
         )
         query = query.gte(col, valor_inicio)
-    if dt_to:
+    if dt_to and not incluir_resumos_sem_data:
         valor_fim = (
             dt_to.date().isoformat()
             if date_field_norm == "competencia"

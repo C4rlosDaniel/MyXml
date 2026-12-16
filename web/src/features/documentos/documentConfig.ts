@@ -207,6 +207,7 @@ const STATUS_NF = [
   { value: 'autorizada', label: 'Autorizada' },
   { value: 'cancelada', label: 'Cancelada' },
   { value: 'denegada', label: 'Denegada' },
+  { value: 'pendente_xml', label: 'XML pendente' },
 ]
 
 const STATUS_NFSE = [
