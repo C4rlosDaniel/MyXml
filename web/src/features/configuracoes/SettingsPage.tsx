@@ -441,7 +441,7 @@ export function SettingsPage({ tab = 'geral' }: { tab?: 'geral' | 'busca-automat
           </section>
         </Card>
       ) : (
-        <div className="max-w-3xl space-y-5">
+        <div className="w-full space-y-5">
           <Card className="p-5">
             <div className="flex items-center justify-between gap-2">
               <h2 className="flex items-center gap-2 text-sm font-semibold text-txt-primary"><ShieldCheck className="h-4 w-4" /> Certificado digital A1</h2>
