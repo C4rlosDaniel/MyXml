@@ -17,6 +17,7 @@ import {
 import { useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import { Button, useToast } from '@/design-system'
 import { useCompany } from '@/features/empresas/CompanyProvider'
+import { NfceViewer } from './NfceViewer'
 import { danfeService, type DanfeDados, type DanfeTipo } from '@/services/danfe.service'
 
 interface Props {
@@ -165,38 +166,6 @@ function DanfePage({ dados, items, page, totalPages }: { dados: DanfeDados; item
   )
 }
 
-function Cupom({ dados }: { dados: DanfeDados }) {
-  const emit = dados.emitente
-  const totals = dados.totais || {}
-  return (
-    <article className="mx-auto min-h-[900px] w-[302px] max-w-full bg-white p-4 font-mono text-[10px] leading-tight text-black shadow-lg">
-      <div className="text-center text-sm font-bold">{emit?.fantasia || emit?.nome || '—'}</div>
-      <div className="text-center">{emit?.nome || '—'}</div>
-      <div className="text-center">CNPJ {docFormat(emit?.cnpj)} · IE {emit?.ie || '—'}</div>
-      <div className="text-center">{valueOf(emit?.endereco) || '—'}</div>
-      <div className="my-2 border-t border-dashed border-black" />
-      <div className="text-center font-bold">DANFE NFC-e</div>
-      <div className="flex justify-between"><span>Nº {dados.numero || '—'}</span><span>SÉRIE {dados.serie || '—'}</span></div>
-      <div>EMISSÃO: {dateTime(dados.emitida_em)}</div>
-      <div className="my-2 border-t border-dashed border-black" />
-      <div>CONSUMIDOR: {dados.consumidor?.nome || 'NÃO IDENTIFICADO'}</div>
-      {dados.consumidor?.cnpj_cpf && <div>DOC: {docFormat(dados.consumidor.cnpj_cpf)}</div>}
-      <div className="mt-2 grid grid-cols-[1fr_auto_auto_auto] gap-1 border-b border-black pb-1 font-bold"><span>ITEM</span><span>QTD</span><span>UN</span><span>VALOR</span></div>
-      {(dados.itens || []).map((item, index) => <div key={index} className="grid grid-cols-[1fr_auto_auto_auto] gap-1 border-b border-dashed border-neutral-400 py-1"><span>{item.codigo} {item.descricao}</span><span>{number(item.quantidade)}</span><span>{item.unidade}</span><span>{money(item.valor_total)}</span></div>)}
-      <div className="my-2 border-t border-dashed border-black" />
-      <div className="flex justify-between"><span>SUBTOTAL</span><span>{money(totals.produtos)}</span></div>
-      <div className="flex justify-between"><span>DESCONTO</span><span>{money(totals.desconto)}</span></div>
-      <div className="flex justify-between font-bold"><span>TOTAL</span><span>{money(totals.total)}</span></div>
-      <div className="flex justify-between"><span>TRIBUTOS TOTAIS INCIDENTES</span><span>{money(totals.tributos)}</span></div>
-      {(dados.pagamentos || []).map((payment, index) => <div key={index} className="flex justify-between"><span>{payment.forma || 'PAGAMENTO'}</span><span>{money(payment.valor)}</span></div>)}
-      {dados.qr_code_image && <div className="my-3 flex justify-center"><img src={dados.qr_code_image} alt="QR Code de consulta da NFC-e" className="h-36 w-36" /></div>}
-      <div className="break-all text-center">CHAVE: {keyFormat(dados.chave || dados.documentKey)}</div>
-      <div className="mt-1 text-center">PROTOCOLO: {dados.protocolo?.numero || '—'} {dados.protocolo?.recebido_em ? `· ${dateTime(dados.protocolo.recebido_em)}` : ''}</div>
-      <div className="mt-2 text-center text-[9px]">Consulte a autenticidade pela chave de acesso no portal da SEFAZ ou pelo QR Code.</div>
-    </article>
-  )
-}
-
 function FichaNfse({ dados }: { dados: DanfeDados }) {
   return <article className="mx-auto min-h-[900px] w-[794px] max-w-full bg-white p-6 text-[12px] leading-relaxed text-black shadow-lg"><div className="border-b-2 border-black pb-3 text-center"><div className="text-lg font-bold">DANFSe</div><div>Documento Auxiliar da NFS-e</div></div><div className="mt-4 grid grid-cols-2 gap-3"><LabelValue label="Número" value={dados.numero} /><LabelValue label="Série" value={dados.serie} /><LabelValue label="Emissão" value={dateTime(dados.emitida_em)} /><LabelValue label="Competência" value={dados.competencia} /></div><div className="mt-4 grid grid-cols-2 gap-4 border-t border-black pt-3"><LabelValue label="Prestador" value={`${dados.prestador?.nome || '—'} · ${dados.prestador?.cnpj_cpf || '—'}`} /><LabelValue label="Tomador" value={`${dados.tomador?.nome || '—'} · ${dados.tomador?.cnpj_cpf || '—'}`} /></div><div className="mt-4 border-t border-black pt-3"><LabelValue label="Serviço" value={dados.servico?.descricao} /><LabelValue label="Código" value={dados.servico?.codigo} /></div><div className="mt-4 grid grid-cols-2 gap-2 border-t border-black pt-3">{Object.entries(dados.valores || {}).map(([key, value]) => <LabelValue key={key} label={key.replaceAll('_', ' ')} value={money(value)} />)}</div></article>
 }
@@ -208,6 +177,14 @@ export function DanfeViewer({ open, onOpenChange, documentType, documentKey }: P
   const [loading, setLoading] = useState(false)
   const [page, setPage] = useState(1)
   const [zoom, setZoom] = useState(100)
+  const [nfceZoom, setNfceZoomState] = useState(() => {
+    try {
+      const stored = Number(localStorage.getItem('myxml-nfce-zoom'))
+      return Number.isFinite(stored) && stored >= 0.9 && stored <= 2.2 ? stored : 1.35
+    } catch {
+      return 1.35
+    }
+  })
   const [copied, setCopied] = useState(false)
 
   const carregar = useCallback(async () => {
@@ -232,6 +209,21 @@ export function DanfeViewer({ open, onOpenChange, documentType, documentKey }: P
     document.body.style.overflow = 'hidden'
     return () => { document.body.style.overflow = previous }
   }, [open])
+  useEffect(() => {
+    if (!open) return
+    const onKey = (event: KeyboardEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return
+      if (event.key === '=' || event.key === '+') {
+        event.preventDefault()
+        setNfceZoomState((value) => Math.min(2.2, Number((value + 0.1).toFixed(2))))
+      } else if (event.key === '-') {
+        event.preventDefault()
+        setNfceZoomState((value) => Math.max(0.9, Number((value - 0.1).toFixed(2))))
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open])
 
   const items = dados?.itens || []
   const pages = useMemo(() => {
@@ -243,6 +235,16 @@ export function DanfeViewer({ open, onOpenChange, documentType, documentKey }: P
   const status = dados ? statusOf(dados) : null
   const StatusIcon = status?.icon || FileText
   const full = Boolean(dados?.disponivel !== false && dados?.estado === 'disponivel')
+  const isNfce = dados?.modelo === '65'
+
+  const setNfceZoom = (value: number | ((current: number) => number)) => {
+    setNfceZoomState((current) => {
+      const next = typeof value === 'function' ? value(current) : value
+      const bounded = Math.max(0.9, Math.min(2.2, Number(next.toFixed(2))))
+      try { localStorage.setItem('myxml-nfce-zoom', String(bounded)) } catch { /* storage opcional */ }
+      return bounded
+    })
+  }
 
   const copiar = async () => {
     await navigator.clipboard?.writeText(dados?.chave || documentKey)
@@ -260,7 +262,7 @@ export function DanfeViewer({ open, onOpenChange, documentType, documentKey }: P
   }
 
   if (!open) return null
-  const title = documentType === 'nfse' ? 'DANFSe' : dados?.modelo === '65' ? 'DANFCE' : 'DANFE'
+  const title = documentType === 'nfse' ? 'DANFSe' : isNfce ? 'DANFE NFC-e' : 'DANFE NF-e'
   const subtitle = dados?.emitente?.nome || dados?.prestador?.nome || ''
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -268,11 +270,11 @@ export function DanfeViewer({ open, onOpenChange, documentType, documentKey }: P
         <Dialog.Overlay className="fixed inset-0 z-[60] bg-slate-900/60" />
         <Dialog.Content className="surface-raised fixed inset-2 z-[61] flex flex-col overflow-hidden shadow-xl focus:outline-none md:inset-[5vh_auto_5vh_50%] md:w-[min(1000px,calc(100vw-2rem))] md:-translate-x-1/2" aria-describedby="danfe-description">
           <header className="flex shrink-0 items-start justify-between gap-3 border-b border-line px-4 py-3">
-            <div className="min-w-0"><Dialog.Title className="flex items-center gap-2 text-base font-semibold text-txt-primary"><FileText className="h-4 w-4 shrink-0" />{title}{dados?.numero ? ` NF-e nº ${Number(dados.numero).toLocaleString('pt-BR')} - Série ${dados.serie || '—'}` : ''}{status && <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] ${status.tone}`}><StatusIcon className="h-3 w-3" />{status.label}</span>}</Dialog.Title><Dialog.Description id="danfe-description" className="mt-1 truncate text-xs text-txt-secondary">{subtitle}{dados?.totais?.total ? ` · ${money(dados.totais.total)}` : ''}</Dialog.Description></div><Dialog.Close asChild><button type="button" aria-label="Fechar" className="rounded-sm p-2 text-txt-muted hover:bg-subtle"><X className="h-4 w-4" /></button></Dialog.Close>
+            <div className="min-w-0"><Dialog.Title className="flex items-center gap-2 text-base font-semibold text-txt-primary"><FileText className="h-4 w-4 shrink-0" />{title}{dados?.numero ? ` ${isNfce ? 'nº' : 'NF-e nº'} ${Number(dados.numero).toLocaleString('pt-BR')} - Série ${dados.serie || '—'}` : ''}{status && <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] ${status.tone}`}><StatusIcon className="h-3 w-3" />{status.label}</span>}</Dialog.Title><Dialog.Description id="danfe-description" className="mt-1 truncate text-xs text-txt-secondary">{subtitle}{dados?.totais?.total ? ` · ${money(dados.totais.total)}` : ''}</Dialog.Description></div><Dialog.Close asChild><button type="button" aria-label="Fechar" className="rounded-sm p-2 text-txt-muted hover:bg-subtle"><X className="h-4 w-4" /></button></Dialog.Close>
           </header>
-          {full && <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-line bg-subtle px-3 py-2 text-xs"><Button size="sm" variant="secondary" onClick={() => setZoom(100)}>Ajustar largura</Button><Button size="sm" variant="ghost" onClick={() => setZoom(85)}>Página inteira</Button><button type="button" title="Diminuir zoom" aria-label="Diminuir zoom" onClick={() => setZoom((value) => Math.max(50, value - 10))} className="rounded p-2 hover:bg-surface"><Minus className="h-4 w-4" /></button><span className="min-w-12 text-center">{zoom}%</span><button type="button" title="Aumentar zoom" aria-label="Aumentar zoom" onClick={() => setZoom((value) => Math.min(180, value + 10))} className="rounded p-2 hover:bg-surface"><Plus className="h-4 w-4" /></button>{pages.length > 1 && <><button type="button" aria-label="Página anterior" onClick={() => setPage((value) => Math.max(1, value - 1))} disabled={page === 1} className="ml-auto rounded p-2 hover:bg-surface disabled:opacity-40"><ChevronLeft className="h-4 w-4" /></button><span>Página {page}/{pages.length}</span><button type="button" aria-label="Próxima página" onClick={() => setPage((value) => Math.min(pages.length, value + 1))} disabled={page === pages.length} className="rounded p-2 hover:bg-surface disabled:opacity-40"><ChevronRight className="h-4 w-4" /></button></>}<div className="ml-auto flex items-center gap-1"><Button size="sm" variant="ghost" onClick={() => void copiar()}><Copy className="h-3.5 w-3.5" />{copied ? 'Copiado!' : 'Copiar chave'}</Button><Button size="sm" variant="ghost" onClick={() => window.print()}><Printer className="h-3.5 w-3.5" /> Imprimir</Button><Button size="sm" variant="ghost" onClick={() => void abrirNovaAba()}><ExternalLink className="h-3.5 w-3.5" /> Abrir</Button></div></div>}
+           {full && <div className="toolbar modal-chrome flex shrink-0 flex-wrap items-center gap-1 border-b border-line bg-subtle px-3 py-2 text-xs">{isNfce ? <><Button size="sm" variant="secondary" onClick={() => setNfceZoom(1.35)}>Ajustar</Button><button type="button" title="Diminuir zoom" aria-label="Diminuir zoom" onClick={() => setNfceZoom((value) => value - 0.1)} className="rounded p-2 hover:bg-surface"><Minus className="h-4 w-4" /></button><span className="min-w-12 text-center">{Math.round(nfceZoom * 100)}%</span><button type="button" title="Aumentar zoom" aria-label="Aumentar zoom" onClick={() => setNfceZoom((value) => value + 0.1)} className="rounded p-2 hover:bg-surface"><Plus className="h-4 w-4" /></button></> : <><Button size="sm" variant="secondary" onClick={() => setZoom(100)}>Ajustar largura</Button><Button size="sm" variant="ghost" onClick={() => setZoom(85)}>Página inteira</Button><button type="button" title="Diminuir zoom" aria-label="Diminuir zoom" onClick={() => setZoom((value) => Math.max(50, value - 10))} className="rounded p-2 hover:bg-surface"><Minus className="h-4 w-4" /></button><span className="min-w-12 text-center">{zoom}%</span><button type="button" title="Aumentar zoom" aria-label="Aumentar zoom" onClick={() => setZoom((value) => Math.min(180, value + 10))} className="rounded p-2 hover:bg-surface"><Plus className="h-4 w-4" /></button>{pages.length > 1 && <><button type="button" aria-label="Página anterior" onClick={() => setPage((value) => Math.max(1, value - 1))} disabled={page === 1} className="ml-auto rounded p-2 hover:bg-surface disabled:opacity-40"><ChevronLeft className="h-4 w-4" /></button><span>Página {page}/{pages.length}</span><button type="button" aria-label="Próxima página" onClick={() => setPage((value) => Math.min(pages.length, value + 1))} disabled={page === pages.length} className="rounded p-2 hover:bg-surface disabled:opacity-40"><ChevronRight className="h-4 w-4" /></button></>}</>}<div className="ml-auto flex items-center gap-1"><Button size="sm" variant="ghost" onClick={() => void copiar()}><Copy className="h-3.5 w-3.5" />{copied ? 'Copiado!' : 'Copiar chave'}</Button><Button size="sm" variant="ghost" onClick={() => window.print()}><Printer className="h-3.5 w-3.5" /> Imprimir</Button><Button size="sm" variant="ghost" onClick={() => void abrirNovaAba()}><ExternalLink className="h-3.5 w-3.5" /> Abrir</Button></div></div>}
           <main className="min-h-0 flex-1 overflow-auto bg-neutral-200 p-3 dark:bg-neutral-800">
-            {loading ? <div className="mx-auto min-h-[70vh] w-[794px] max-w-full animate-pulse bg-white p-6"><div className="h-20 bg-neutral-200" /><div className="mt-4 h-8 bg-neutral-200" /><div className="mt-4 h-64 bg-neutral-200" /></div> : !dados ? <div className="flex min-h-[50vh] items-center justify-center text-sm text-txt-secondary">Documento auxiliar indisponível.</div> : !full ? <div className="mx-auto max-w-xl rounded-sm border border-warning-border bg-warning-soft p-6 text-sm text-warning-fg"><h2 className="font-semibold">{dados.titulo_estado}</h2><p className="mt-2">{dados.mensagem_estado}</p><div className="mt-4 space-y-1 text-xs"><div>Emitente: {dados.emitente?.nome || '—'}</div><div>Valor: {money(dados.totais?.total)}</div><div>Emissão: {dateTime(dados.emitida_em)}</div><div>Chave: {keyFormat(dados.chave || documentKey)}</div></div><div className="mt-4 flex flex-wrap gap-2"><Button size="sm" variant="secondary" onClick={() => void copiar()}><Copy className="h-4 w-4" /> Copiar chave</Button><Button size="sm" variant="secondary" onClick={() => void carregar()}><RefreshCw className="h-4 w-4" /> Atualizar</Button>{dados.pode_baixar_xml && selectedCompanyId && <Button size="sm" onClick={() => void danfeService.downloadXml(selectedCompanyId, documentType, documentKey)}><Download className="h-4 w-4" /> Baixar XML</Button>}</div></div> : <div style={{ zoom: zoom / 100 } as CSSProperties}>{dados.modelo === '55' ? <DanfePage dados={dados} items={pages[page - 1]} page={page} totalPages={pages.length} /> : dados.modelo === '65' ? <Cupom dados={dados} /> : <FichaNfse dados={dados} />}</div>}
+            {loading ? <div className="mx-auto min-h-[70vh] w-[794px] max-w-full animate-pulse bg-white p-6"><div className="h-20 bg-neutral-200" /><div className="mt-4 h-8 bg-neutral-200" /><div className="mt-4 h-64 bg-neutral-200" /></div> : !dados ? <div className="flex min-h-[50vh] items-center justify-center text-sm text-txt-secondary">Documento auxiliar indisponível.</div> : !full ? <div className="mx-auto max-w-xl rounded-sm border border-warning-border bg-warning-soft p-6 text-sm text-warning-fg"><h2 className="font-semibold">{dados.titulo_estado}</h2><p className="mt-2">{dados.mensagem_estado}</p><div className="mt-4 space-y-1 text-xs"><div>Emitente: {dados.emitente?.nome || '—'}</div><div>Valor: {money(dados.totais?.total)}</div><div>Emissão: {dateTime(dados.emitida_em)}</div><div>Chave: {keyFormat(dados.chave || documentKey)}</div></div><div className="mt-4 flex flex-wrap gap-2"><Button size="sm" variant="secondary" onClick={() => void copiar()}><Copy className="h-4 w-4" /> Copiar chave</Button><Button size="sm" variant="secondary" onClick={() => void carregar()}><RefreshCw className="h-4 w-4" /> Atualizar</Button>{dados.pode_baixar_xml && selectedCompanyId && <Button size="sm" onClick={() => void danfeService.downloadXml(selectedCompanyId, documentType, documentKey)}><Download className="h-4 w-4" /> Baixar XML</Button>}</div></div> : isNfce ? <NfceViewer dados={dados} zoom={nfceZoom} onCopy={() => void copiar()} copied={copied} /> : <div style={{ zoom: zoom / 100 } as CSSProperties}>{dados.modelo === '55' ? <DanfePage dados={dados} items={pages[page - 1]} page={page} totalPages={pages.length} /> : <FichaNfse dados={dados} />}</div>}
           </main>
           <footer className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-line bg-surface px-4 py-3"><span className="mr-auto self-center text-[10px] text-txt-muted">Documento auxiliar gerado pelo MyXml a partir do XML da nota. Não substitui o XML.</span>{full && selectedCompanyId && <><Button size="sm" variant="secondary" onClick={() => void danfeService.downloadXml(selectedCompanyId, documentType, documentKey)}><Download className="h-4 w-4" /> Baixar XML</Button><Button size="sm" onClick={() => void danfeService.downloadPdf(selectedCompanyId, documentType, documentKey)}><Download className="h-4 w-4" /> Baixar PDF</Button></>}</footer>
         </Dialog.Content>

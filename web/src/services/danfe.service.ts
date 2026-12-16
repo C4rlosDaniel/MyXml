@@ -32,6 +32,7 @@ export interface DanfeDados {
     municipio?: string
     uf?: string
     cep?: string
+    endereco_completo?: string
   }
   destinatario?: {
     nome?: string
@@ -61,9 +62,12 @@ export interface DanfeDados {
     pICMS?: string
     vIPI?: string
     pIPI?: string
+    desconto?: string
   }>
   totais?: Record<string, string>
-  pagamentos?: Array<{ forma: string; valor: string }>
+  pagamentos?: Array<{ codigo?: string; forma: string; valor: string }>
+  troco?: string
+  tipo_emissao?: string
   qr_code?: string
   qr_code_image?: string | null
   barcode_image?: string | null

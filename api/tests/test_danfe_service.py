@@ -13,7 +13,7 @@ XML_NFCE = b"""<?xml version="1.0" encoding="UTF-8"?>
 <xLgr>RUA A</xLgr><nro>1</nro><xBairro>CENTRO</xBairro><xMun>CAMPOS</xMun><UF>SP</UF><CEP>12467056</CEP></emit>
 <det nItem="1"><prod><cProd>1</cProd><xProd>PRODUTO A</xProd><qCom>2</qCom><uCom>UN</uCom><vUnCom>10.00</vUnCom><vProd>20.00</vProd></prod></det>
 <total><ICMSTot><vProd>20.00</vProd><vNF>20.00</vNF><vTotTrib>5.00</vTotTrib></ICMSTot></total>
-<pag><detPag><tPag>15</tPag><vPag>20.00</vPag></detPag></pag>
+<pag><detPag><tPag>17</tPag><vPag>20.00</vPag></detPag><vTroco>1.00</vTroco></pag>
 </infNFe><infNFeSupl><qrCode>https://nfce.example/qr?p=abc</qrCode><urlChave>https://nfce.example/consulta</urlChave></infNFeSupl>
 </NFe></nfeProc>"""
 
@@ -25,6 +25,9 @@ def test_dados_cupom_nfce():
     assert len(d["itens"]) == 1
     assert d["itens"][0]["descricao"] == "PRODUTO A"
     assert d["pagamentos"][0]["valor"] == "20.00"
+    assert d["pagamentos"][0]["forma"] == "PIX"
+    assert d["troco"] == "1.00"
+    assert "RUA A, 1" in d["emitente"]["endereco_completo"]
     assert d["qr_code"].startswith("https://nfce.example/qr")
     assert d["url_chave"] == "https://nfce.example/consulta"
     assert d["consumidor"] is None

@@ -23,6 +23,20 @@ NS = {
     "nfe": "http://www.portalfiscal.inf.br/nfe",
     "nfse": "http://www.portalfiscal.inf.br/nfse",
 }
+TPAG_LABELS = {
+    "01": "Dinheiro",
+    "02": "Cheque",
+    "03": "Cartão de Crédito",
+    "04": "Cartão de Débito",
+    "05": "Crédito Loja",
+    "10": "Vale Alimentação",
+    "11": "Vale Refeição",
+    "12": "Vale Presente",
+    "13": "Vale Combustível",
+    "15": "Boleto",
+    "17": "PIX",
+    "99": "Outros",
+}
 
 
 class DanfeIndisponivel(Exception):
@@ -307,8 +321,10 @@ def dados_cupom(conteudo: bytes) -> dict[str, Any]:
 
     pagamentos = []
     for detpag in pag.findall("nfe:detPag", namespaces=NS) if pag is not None else []:
+        codigo = _local(detpag, "tPag")
         pagamentos.append({
-            "forma": _local(detpag, "tPag"),
+            "codigo": codigo,
+            "forma": TPAG_LABELS.get(codigo, codigo or "Outros"),
             "valor": _local(detpag, "vPag"),
         })
 
@@ -330,6 +346,16 @@ def dados_cupom(conteudo: bytes) -> dict[str, Any]:
             "municipio": _local(emit, "xMun"),
             "uf": _local(emit, "UF"),
             "cep": _local(emit, "CEP"),
+            "endereco_completo": ", ".join(
+                parte for parte in [
+                    _local(emit, "xLgr"),
+                    _local(emit, "nro"),
+                    _local(emit, "xCpl"),
+                    _local(emit, "xBairro"),
+                    " / ".join(parte for parte in [_local(emit, "xMun"), _local(emit, "UF")] if parte),
+                    f"CEP {_local(emit, 'CEP')}" if _local(emit, "CEP") else "",
+                ] if parte
+            ),
         },
         "consumidor": {
             "nome": _local(dest, "xNome"),
@@ -344,6 +370,10 @@ def dados_cupom(conteudo: bytes) -> dict[str, Any]:
             "tributos": _local(total, "vTotTrib"),
         },
         "pagamentos": pagamentos,
+        "troco": _local(pag, "vTroco"),
+        "tipo_emissao": _local(ide, "tpEmis"),
+        "ambiente": _local(ide, "tpAmb"),
+        "informacoes_complementares": _local(inf, "infCpl"),
         "qr_code": _local(supl, "qrCode"),
         "url_chave": _local(supl, "urlChave"),
         "qr_code_image": _qr_data_uri(_local(supl, "qrCode")),
