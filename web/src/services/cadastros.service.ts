@@ -81,10 +81,11 @@ export const cadastrosService = {
     return [...companies]
   },
 
-  /** Empresas cujo certificado o usuário cadastrou ou recebeu compartilhado pelo dono. */
+  /** Empresas acessíveis ao usuário; empresas sem certificado também precisam aparecer
+   * para permitir o primeiro cadastro do certificado. */
   async listAccessibleCompanies(): Promise<CompanyRecord[]> {
     if (isApiConfigured) {
-      const rows = await apiRequest<Record<string, unknown>[]>('/companies?scope=authorizable')
+      const rows = await apiRequest<Record<string, unknown>[]>('/companies')
       return rows.map((row) => mapCompany(row))
     }
     return this.listCompanies()
