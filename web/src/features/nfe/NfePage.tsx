@@ -286,8 +286,10 @@ export function NfePage() {
       key: 'chave',
       header: 'Chave',
       render: (row) => (
-        <div className="max-w-[240px]">
-          <p className="truncate font-mono text-xs text-txt-primary">{formatarChaveNfe(row.chave)}</p>
+          <div className="min-w-0 max-w-[220px]">
+            <p className="truncate whitespace-nowrap font-mono text-xs text-txt-primary" title={row.chave}>
+              {formatarChaveNfe(row.chave)}
+            </p>
           <p className="text-xs text-txt-muted">Nº {row.numero || '—'} • Série {row.serie || '—'}</p>
         </div>
       ),
@@ -349,7 +351,7 @@ export function NfePage() {
         </Button>
       </header>
 
-      <div className="grid gap-5 lg:grid-cols-3">
+      <div className="grid items-start gap-5 lg:grid-cols-3">
         <Card className="p-5 lg:col-span-1">
           <h2 className="text-sm font-semibold text-txt-primary">Parâmetros</h2>
           <div className="mt-4 space-y-4">
@@ -418,7 +420,8 @@ export function NfePage() {
           </div>
         </Card>
 
-        <Card className="p-5 lg:col-span-2">
+        <div className="flex min-w-0 flex-col gap-5 lg:col-span-2">
+        <Card className="p-5">
           <div className="flex items-start justify-between gap-3">
             <div>
               <h2 className="text-sm font-semibold text-txt-primary">Andamento</h2>
@@ -442,7 +445,7 @@ export function NfePage() {
           </div>
           <div
             ref={logRef}
-            className="mt-5 max-h-56 min-h-32 overflow-y-auto rounded-sm border border-line bg-subtle p-4 font-mono text-xs text-txt-secondary"
+            className="mt-5 max-h-[260px] min-h-[145px] overflow-y-auto rounded-sm border border-line bg-subtle p-4 font-mono text-xs text-txt-secondary"
           >
             {log.length === 0 ? (
               <p className="text-txt-muted">O log da execução aparecerá aqui.</p>
@@ -451,28 +454,29 @@ export function NfePage() {
             )}
           </div>
         </Card>
-      </div>
 
-      <div className="mt-4 flex justify-end">
-        <Button variant="secondary" size="sm" onClick={() => carregarNotas()}>
-          <RefreshCw className="h-4 w-4" /> Atualizar lista
-        </Button>
-      </div>
-
-      <Card className="mt-5 p-5">
-        <div className="mb-4">
-          <h2 className="flex items-center gap-2 text-sm font-semibold text-txt-primary">
-            <FileText className="h-4 w-4" /> NF-e recebidas nesta tentativa
-          </h2>
-             <p className="mt-1 text-xs text-txt-muted">Mostra as NF-e localizadas e armazenadas para esta empresa, inclusive quando a SEFAZ entrega somente os metadados do resumo.</p>
+        <Card className="min-w-0 p-5">
+          <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="flex items-center gap-2 text-sm font-semibold text-txt-primary">
+                <FileText className="h-4 w-4" /> NF-e recebidas nesta tentativa
+              </h2>
+              <p className="mt-1 text-xs text-txt-muted">Mostra as NF-e localizadas e armazenadas para esta empresa, inclusive quando a SEFAZ entrega somente os metadados do resumo.</p>
+            </div>
+            <Button variant="secondary" size="sm" onClick={() => carregarNotas()}>
+              <RefreshCw className="h-4 w-4" /> Atualizar lista
+            </Button>
+          </div>
+          <Table
+            columns={columns}
+            data={notes}
+            rowKey={(row) => row.id}
+            className="max-h-[420px] min-w-0"
+            empty={<p className="py-6 text-center text-sm text-txt-muted">Nenhuma NF-e encontrada ainda. Clique em Buscar NF-e para consultar.</p>}
+          />
+        </Card>
         </div>
-        <Table
-          columns={columns}
-          data={notes}
-          rowKey={(row) => row.id}
-           empty={<p className="py-10 text-center text-sm text-txt-muted">Nenhuma NF-e recebida localizada nesta tentativa.</p>}
-        />
-      </Card>
+      </div>
 
       <Modal
         open={selected !== null}
