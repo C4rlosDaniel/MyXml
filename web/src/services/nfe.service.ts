@@ -18,6 +18,13 @@ export interface NfeNote {
   destinatarioCnpj: string
   storagePath: string | null
   eventos: string | null
+  documentoNivel: 'completo' | 'resumo'
+  origem: string | null
+  statusSefaz: string | null
+  motivoSefaz: string | null
+  protocoloSefaz: string | null
+  contingenciaTipo: string | null
+  xmlDisponivel: boolean
 }
 
 export interface NfeJob {
@@ -68,6 +75,13 @@ function mapNote(row: NfeRow): NfeNote {
     destinatarioCnpj: String(row.destinatario_cnpj ?? ''),
     storagePath: row.storage_path ? String(row.storage_path) : null,
     eventos: row.eventos ? String(row.eventos) : null,
+    documentoNivel: String(row.documento_nivel ?? 'completo') as NfeNote['documentoNivel'],
+    origem: row.origem ? String(row.origem) : null,
+    statusSefaz: row.status_sefaz ? String(row.status_sefaz) : null,
+    motivoSefaz: row.motivo_sefaz ? String(row.motivo_sefaz) : null,
+    protocoloSefaz: row.protocolo_sefaz ? String(row.protocolo_sefaz) : null,
+    contingenciaTipo: row.contingencia_tipo ? String(row.contingencia_tipo) : null,
+    xmlDisponivel: Boolean(row.xml_disponivel ?? row.storage_path),
   }
 }
 

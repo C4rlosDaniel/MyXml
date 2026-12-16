@@ -126,6 +126,10 @@ class DocumentoNfe:
     cfops: list[str] = field(default_factory=list)
     finalidade: str = ""
     documento_nivel: str = "completo"
+    status_sefaz: str = ""
+    motivo_sefaz: str = ""
+    protocolo_sefaz: str = ""
+    contingencia_tipo: str = ""
 
 
 def _texto(elemento: etree._Element, tag: str) -> str:
@@ -268,6 +272,8 @@ def interpretar_documento(xml: bytes) -> DocumentoNfe:
         chave = _campo(prot, {"chnfe"})
 
     cstat = _campo(prot, {"cstat"}) or _campo(raiz, {"cstatsitnfe", "cstat"})
+    motivo = _campo(prot, {"xmotivo"}) or _campo(raiz, {"xmotivo"})
+    protocolo = _campo(prot, {"nprot", "nprotocolo"}) or _campo(raiz, {"nprot", "nprotocolo"})
     if eh_resumo:
         c_sit = _campo(raiz, {"csitnfe"})
         cstat = {"1": "100", "2": "110", "3": "101"}.get(c_sit, cstat)
@@ -277,6 +283,25 @@ def interpretar_documento(xml: bytes) -> DocumentoNfe:
         situacao = "denegada"
     else:
         situacao = "autorizada"
+    status_sefaz = f"{cstat} - " if cstat else ""
+    status_sefaz += {
+        "100": "Autorizada",
+        "101": "Cancelada",
+        "102": "Cancelamento homologado",
+        "110": "Denegada",
+        "135": "Evento registrado",
+        "137": "Nenhum documento localizado",
+    }.get(cstat, "Resposta recebida" if cstat else "")
+    tp_emis = _campo(ide, {"tpemis"}) or _campo(raiz, {"tpemis"})
+    contingencia = {
+        "2": "FS - Formulário de Segurança",
+        "3": "SCAN",
+        "4": "DPEC",
+        "5": "FS-DA - Formulário de Segurança",
+        "6": "SVC-AN",
+        "7": "SVC-RS",
+        "9": "Offline",
+    }.get(tp_emis, "")
 
     emit_nome = _campo(emit, {"xnome"}) or _campo(raiz, {"xnome"})
     dest_nome = _campo(dest, {"xnome"})
@@ -290,13 +315,17 @@ def interpretar_documento(xml: bytes) -> DocumentoNfe:
         emitida_em=_campo(ide, {"dhemi", "demi"}) or _campo(raiz, {"dhemi", "demi"}) or None,
         valor=_valor(_campo(total, {"vnf"}) or _campo(inf, {"vnf"}) or _campo(raiz, {"vnf"})),
         emitente_cnpj=_cnpj(emit) or _cnpj(raiz),
-        destinatario_cnpj=_cnpj(dest),
+        destinatario_cnpj=_cnpj(dest) or re.sub(r"\D", "", _campo(raiz, {"cnpjdest", "cnpjdestinatario"})),
         situacao=situacao,
         emitente_nome=emit_nome,
         destinatario_nome=dest_nome,
         cfops=cfops,
         finalidade=finalidade,
         documento_nivel="resumo" if eh_resumo else "completo",
+        status_sefaz=status_sefaz,
+        motivo_sefaz=motivo,
+        protocolo_sefaz=protocolo,
+        contingencia_tipo=contingencia,
     )
 
 class DistribuicaoClient:

@@ -655,24 +655,47 @@ def executar(job_id: str) -> None:
                         atualizar_progresso(nsu, inicio, fim)
                         continue
 
-                    # Bloco 2: validacao estrutural/assinatura/protocolo/XSD quando disponivel
+                    # resNFe é um documento oficial de metadados, não possui
+                    # infNFe/protocolo completo e não deve ir para quarentena.
+                    # A validação estrutural completa continua valendo para o XML.
                     from app.services import nfe_validation_service
-                    vr = nfe_validation_service.validar_xml_nfe(xml)
-                    if not vr.ok:
-                        erros += 1
-                        log(f"[{item_nsu}] XML em quarentena: {vr.motivo}")
-                        nfe_validation_service.registrar_quarentena(client, company_id=empresa, xml_bytes=xml, motivo=vr.motivo or 'invalid', origem="distdfe", chave=vr.chave or chave)
-                        ultimo_ok = item_nsu
-                        _salvar_estado(client, empresa, item_nsu)
-                        nsu = item_nsu + 1
-                        processados += 1
-                        atualizar_progresso(nsu, inicio, fim)
-                        continue
-                    chave = vr.chave or chave
+                    if documento_nivel == "completo":
+                        vr = nfe_validation_service.validar_xml_nfe(xml)
+                        if not vr.ok:
+                            erros += 1
+                            log(f"[{item_nsu}] XML em quarentena: {vr.motivo}")
+                            nfe_validation_service.registrar_quarentena(client, company_id=empresa, xml_bytes=xml, motivo=vr.motivo or 'invalid', origem="distdfe", chave=vr.chave or chave)
+                            ultimo_ok = item_nsu
+                            _salvar_estado(client, empresa, item_nsu)
+                            nsu = item_nsu + 1
+                            processados += 1
+                            atualizar_progresso(nsu, inicio, fim)
+                            continue
+                        chave = vr.chave or chave
 
                     papel_info = document_papeis.classificar_papeis(xml, cnpj)
                     papeis_da_empresa = list(papel_info.get("papeis") or [])
-                    if not nfe_recebida_pertence(dados, xml, cnpj, papeis_da_empresa):
+                    pertence = nfe_recebida_pertence(dados, xml, cnpj, papeis_da_empresa)
+                    # O Ambiente Nacional já filtrou o resNFe pelo CNPJ do
+                    # certificado. O resumo pode não conter o destinatário.
+                    # Alguns resNFe não trazem o destinatário; nesse caso o
+                    # próprio distDFe autenticado é a evidência de interesse.
+                    # Se o resumo trouxer CNPJ explícito de terceiro, porém,
+                    # não devemos criar uma nota para a empresa errada.
+                    resumo_texto = xml.decode("utf-8", errors="ignore")
+                    resumo_cnpjs = [
+                        re.sub(r"\D", "", valor)
+                        for valor in re.findall(
+                            r"<(?:[\w.-]+:)?(?:CNPJ|CNPJDest|CNPJEmitente|CNPJDestinatario)\b[^>]*>([^<]+)",
+                            resumo_texto,
+                            flags=re.IGNORECASE,
+                        )
+                    ]
+                    if documento_nivel == "resumo" and not pertence and (
+                        not resumo_cnpjs or cnpj in resumo_cnpjs
+                    ):
+                        pertence = True
+                    if not pertence:
                         ignoradas_pertencimento += 1
                         mensagem_log = f"[{item_nsu}] documento ignorado por não pertencer ao CNPJ da empresa"
                         log(mensagem_log)
@@ -689,28 +712,25 @@ def executar(job_id: str) -> None:
                         erros += 1
                         log(f"[{item_nsu}] XML completo indisponivel ({pendencia_motivo}); resumo salvo para complementar depois.")
                         _registrar_pendencia(client, company_id=empresa, chave=chave, document_type="nfe_recebida", origem="distdfe_resumo", motivo=pendencia_motivo)
-                    caminho = f"{empresa}/nfe/{item_nsu}.xml"
-                    try:
-                        client.storage.from_(settings.storage_bucket).upload(
-                            caminho,
-                            xml,
-                            {"upsert": "true", "content-type": "application/xml"},
-                        )
-                    except Exception as exc:  # noqa: BLE001 - Storage e infraestrutura
-                        erros += 1
-                        logger.warning(
-                            "job NF-e %s: Storage falhou no NSU %s: %s",
-                            job_id,
-                            item_nsu,
-                            exc,
-                        )
-                        log(f"[{item_nsu}] nao foi possivel guardar o XML; NSU nao avancado para retomar com seguranca")
-                        classificacao_erro = "transitorio"
-                        parou_em = item_nsu
-                        break
+                    caminho = None
+                    if documento_nivel == "completo":
+                        caminho = f"{empresa}/nfe/{item_nsu}.xml"
+                        try:
+                            client.storage.from_(settings.storage_bucket).upload(
+                                caminho,
+                                xml,
+                                {"upsert": "true", "content-type": "application/xml"},
+                            )
+                        except Exception as exc:  # noqa: BLE001 - Storage e infraestrutura
+                            erros += 1
+                            logger.warning("job NF-e %s: Storage falhou no NSU %s: %s", job_id, item_nsu, exc)
+                            log(f"[{item_nsu}] nao foi possivel guardar o XML; NSU nao avancado para retomar com seguranca")
+                            classificacao_erro = "transitorio"
+                            parou_em = item_nsu
+                            break
 
                     import hashlib
-                    xml_hash = hashlib.sha256(xml).hexdigest()
+                    xml_hash = hashlib.sha256(xml).hexdigest() if documento_nivel == "completo" else None
                     linha = {
                         "company_id": empresa,
                         "nsu": item_nsu,
@@ -726,6 +746,11 @@ def executar(job_id: str) -> None:
                         "documento_nivel": documento_nivel,
                         "origem": origem,
                         "xml_hash": xml_hash,
+                        "status_sefaz": dados.status_sefaz,
+                        "motivo_sefaz": dados.motivo_sefaz,
+                        "protocolo_sefaz": dados.protocolo_sefaz,
+                        "contingencia_tipo": dados.contingencia_tipo,
+                        "xml_disponivel": documento_nivel == "completo",
                         "updated_at": _agora(),
                     }
                     por_nsu = maybe_data(
@@ -756,7 +781,7 @@ def executar(job_id: str) -> None:
                                 client.from_("nfe_notes").insert(payload).execute()
                         except Exception:
                             payload2 = dict(payload)
-                            for _k in ("documento_nivel", "origem", "xml_hash"):
+                            for _k in ("documento_nivel", "origem", "xml_hash", "status_sefaz", "motivo_sefaz", "protocolo_sefaz", "contingencia_tipo", "xml_disponivel"):
                                 payload2.pop(_k, None)
                             if not payload2:
                                 raise
@@ -875,9 +900,10 @@ def executar(job_id: str) -> None:
                         _resolver_pendencia(client, company_id=empresa, chave=chave, document_type="nfe_recebida")
 
                     data = formatar_data(dados.emitida_em)
-                    sufixo = " (resumo)" if documento_nivel == "resumo" else ""
+                    sufixo = " (metadados; XML indisponível)" if documento_nivel == "resumo" else ""
+                    verbo = "baixada" if documento_nivel == "completo" else "localizada"
                     mensagem_log = (
-                        f"[{item_nsu}] baixada do dia {data}{sufixo}" if data else f"[{item_nsu}] baixada{sufixo}"
+                        f"[{item_nsu}] {verbo} do dia {data}{sufixo}" if data else f"[{item_nsu}] {verbo}{sufixo}"
                     )
 
                 # Só avança o último NSU depois que o item foi aplicado.

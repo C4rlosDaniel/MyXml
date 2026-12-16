@@ -24,8 +24,9 @@ from core.certificado import CertificadoInvalido, carregar as ler_certificado
 router = APIRouter(prefix="/nfe", tags=["nfe"])
 
 NOTAS = (
-    "id, company_id, nsu, chave, numero, serie, emitida_em, valor, situacao, "
-    "emitente_cnpj, destinatario_cnpj, storage_path, eventos"
+  "id, company_id, nsu, chave, numero, serie, emitida_em, valor, situacao, "
+  "emitente_cnpj, destinatario_cnpj, storage_path, eventos, documento_nivel, "
+  "origem, status_sefaz, motivo_sefaz, protocolo_sefaz, contingencia_tipo, xml_disponivel"
 )
 
 

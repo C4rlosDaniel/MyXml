@@ -260,6 +260,10 @@ export function NfePage() {
   }
 
   const baixarXml = async (note: NfeNote) => {
+    if (!note.xmlDisponivel) {
+      info('O XML completo ainda não foi disponibilizado pela SEFAZ. Os metadados permanecem disponíveis.')
+      return
+    }
     setDownloading(note.id)
     try {
       await nfeService.downloadXml(note.id)
@@ -315,7 +319,14 @@ export function NfePage() {
     {
       key: 'situacao',
       header: 'Situação',
-      render: (row) => <StatusBadge status={row.situacao} />,
+      render: (row) => (
+        <div className="space-y-1">
+          <StatusBadge status={row.situacao} />
+          {!row.xmlDisponivel && (
+            <span className="block text-[11px] font-medium text-warning-fg">Resumo disponível · XML pendente</span>
+          )}
+        </div>
+      ),
     },
     {
       key: 'acoes',
@@ -327,6 +338,7 @@ export function NfePage() {
             variant="ghost"
             size="icon"
             loading={downloading === row.id}
+            disabled={!row.xmlDisponivel}
             aria-label={`Baixar XML da NF-e ${row.numero}`}
             onClick={() => void baixarXml(row)}
           >
@@ -465,13 +477,13 @@ export function NfePage() {
           <h2 className="flex items-center gap-2 text-sm font-semibold text-txt-primary">
             <FileText className="h-4 w-4" /> NF-e recebidas nesta tentativa
           </h2>
-          <p className="mt-1 text-xs text-txt-muted">Mostra apenas as notas baixadas agora. Para consultar o histórico, use a aba de consulta.</p>
+           <p className="mt-1 text-xs text-txt-muted">Mostra as NF-e localizadas nesta tentativa, inclusive quando a SEFAZ entrega somente os metadados do resumo.</p>
         </div>
         <Table
           columns={columns}
           data={notes}
           rowKey={(row) => row.id}
-          empty={<p className="py-10 text-center text-sm text-txt-muted">Nenhuma NF-e Recebida baixada nesta tentativa.</p>}
+           empty={<p className="py-10 text-center text-sm text-txt-muted">Nenhuma NF-e recebida localizada nesta tentativa.</p>}
         />
       </Card>
 
@@ -479,7 +491,7 @@ export function NfePage() {
         open={selected !== null}
         onOpenChange={(open) => { if (!open) { setSelected(null); setManifestMsg(null); setManifestJust('') } }}
         title={`NF-e nº ${selected?.numero ?? ''}`}
-        description="Dados extraídos do XML consultado no Ambiente Nacional."
+         description={selected?.xmlDisponivel ? 'Dados extraídos do XML consultado no Ambiente Nacional.' : 'Metadados recebidos da SEFAZ. O XML completo ainda não está disponível.'}
         size="md"
         footer={
           <Button variant="secondary" onClick={() => setSelected(null)}>Fechar</Button>
@@ -497,6 +509,11 @@ export function NfePage() {
             <div><dt className="text-xs text-txt-muted">Destinatário</dt><dd className="font-medium">{maskCnpj(selected.destinatarioCnpj) || '—'}</dd></div>
             <div><dt className="text-xs text-txt-muted">Valor</dt><dd className="font-semibold">{formatCurrency(selected.valor)}</dd></div>
             <div><dt className="text-xs text-txt-muted">Situação</dt><dd><StatusBadge status={selected.situacao} /></dd></div>
+            <div><dt className="text-xs text-txt-muted">Documento</dt><dd className="font-medium">{selected.xmlDisponivel ? 'XML completo disponível' : 'Somente resumo da SEFAZ'}</dd></div>
+            {selected.statusSefaz && <div><dt className="text-xs text-txt-muted">Status SEFAZ</dt><dd className="font-medium">{selected.statusSefaz}</dd></div>}
+            {selected.motivoSefaz && <div className="sm:col-span-2"><dt className="text-xs text-txt-muted">Motivo da SEFAZ</dt><dd className="font-medium">{selected.motivoSefaz}</dd></div>}
+            {selected.protocoloSefaz && <div><dt className="text-xs text-txt-muted">Protocolo de autorização</dt><dd className="font-mono text-xs">{selected.protocoloSefaz}</dd></div>}
+            {selected.contingenciaTipo && <div><dt className="text-xs text-txt-muted">Contingência</dt><dd className="font-medium">{selected.contingenciaTipo}</dd></div>}
             {selected.eventos && (
               <div className="sm:col-span-2">
                 <dt className="text-xs text-txt-muted">Eventos</dt>

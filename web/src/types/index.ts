@@ -42,6 +42,7 @@ export type NoteStatus =
   | 'autorizada'
   | 'rejeitada'
   | 'cancelada'
+  | 'pendente_xml'
 
 export interface Note {
   id: string
