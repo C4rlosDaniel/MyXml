@@ -267,7 +267,13 @@ async def enviar_certificado(
 
     validade = dados.valido_ate.isoformat()
     certificate_vault.save(
-        company_id, content, senha, dados.cnpj, dados.razao_social, validade
+        company_id,
+        content,
+        senha,
+        dados.cnpj,
+        dados.razao_social,
+        validade,
+        uploaded_by=str(user.get("id") or "") or None,
     )
     # Certificado só autentica. Nunca alterar CNPJ/razão social da empresa
     # nem definir o CNPJ consultado a partir dos dados internos do A1.

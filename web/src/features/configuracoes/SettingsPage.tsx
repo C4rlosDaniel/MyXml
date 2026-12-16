@@ -402,7 +402,7 @@ export function SettingsPage() {
                 </label>
                 {settingsCertificados.length === 0 ? (
                   <p className="mt-1 text-xs text-[var(--ink-muted)]">
-                    Nenhum certificado cadastrado. Adicione certificados em Cadastros &gt; Empresas.
+                    Nenhum certificado disponível para seu perfil. A busca automática só pode ser ativada pelo perfil que cadastrou o certificado ou pelos perfis com quem ele foi compartilhado.
                   </p>
                 ) : (
                   <div className="space-y-1 max-h-48 overflow-y-auto rounded-sm border border-line p-2">

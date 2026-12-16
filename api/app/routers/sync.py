@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from app.config import settings
 from app.security import get_current_user
 from app.services.access import allowed_company_ids
+from app.services.certificate_access import authorizable_company_ids
 from app.services import system_settings
 from app.services.supabase_client import get_supabase_admin
 from app.services import action_history_service
@@ -26,6 +27,20 @@ def _acesso_empresa(company_id: str, user: dict, client) -> None:
     ids = allowed_company_ids(user, client)
     if ids is not None and company_id not in ids:
         raise HTTPException(status_code=403, detail="Sem acesso a esta empresa.")
+
+
+def _exige_autorizacao_certificado(company_id: str, user: dict, client) -> set[str]:
+    """Somente o dono do certificado ou quem ele compartilhou pode autorizar a busca automática."""
+    permitidos = authorizable_company_ids(user, client)
+    if str(company_id) not in permitidos:
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "Somente o perfil que cadastrou o certificado ou os perfis com quem "
+                "ele foi compartilhado podem autorizar a busca automática."
+            ),
+        )
+    return permitidos
 
 
 @router.get("/schedules")
@@ -52,6 +67,7 @@ def create_schedule(payload: dict, user: dict = Depends(get_current_user)) -> di
     if not company_id:
         raise HTTPException(status_code=422, detail="Empresa não informada.")
     _acesso_empresa(company_id, user, client)
+    _exige_autorizacao_certificado(company_id, user, client)
     doc_type = str(payload.get("document_type") or "").strip()
     if doc_type not in DOC_TYPES:
         raise HTTPException(status_code=422, detail="Tipo de documento inválido.")
@@ -269,6 +285,7 @@ def upsert_schedule_bulk(payload: dict, user: dict = Depends(get_current_user)) 
     if not company_id:
         raise HTTPException(status_code=422, detail='Empresa não informada.')
     _acesso_empresa(company_id, user, client)
+    permitidos = _exige_autorizacao_certificado(company_id, user, client)
     doc_type = str(payload.get('document_type') or '').strip()
     if doc_type not in DOC_TYPES:
         raise HTTPException(status_code=422, detail='Tipo de documento inválido.')
@@ -297,10 +314,9 @@ def upsert_schedule_bulk(payload: dict, user: dict = Depends(get_current_user)) 
             .execute()
             .data or []
         )
-        ids_permitidos = allowed_company_ids(user, client)
         for r in rows:
             cid = str(r.get('company_id') or '')
-            if cid and (ids_permitidos is None or cid in ids_permitidos):
+            if cid and cid in permitidos:
                 empresas_alvo.append(cid)
     else:
         # Sem certificados selecionados: nada é autorizado.
@@ -342,27 +358,19 @@ def upsert_schedule_bulk(payload: dict, user: dict = Depends(get_current_user)) 
 
 @router.get('/certificates')
 def list_user_certificates(user: dict = Depends(get_current_user)) -> dict:
-    """Lista certificados disponíveis para o perfil do usuário."""
+    """Lista certificados que o perfil pode autorizar/gerenciar na busca automática."""
     _guard()
     client = get_supabase_admin()
-    ids = allowed_company_ids(user, client)
-    if ids is None:
-        rows = (
-            client.from_('company_certificates')
-            .select('company_id, cnpj, razao_social, fingerprint_sha256, valido_ate')
-            .execute()
-            .data or []
-        )
-    else:
-        if not ids:
-            return {'certificates': []}
-        rows = (
-            client.from_('company_certificates')
-            .select('company_id, cnpj, razao_social, fingerprint_sha256, valido_ate')
-            .in_('company_id', ids)
-            .execute()
-            .data or []
-        )
+    ids = sorted(authorizable_company_ids(user, client))
+    if not ids:
+        return {'certificates': []}
+    rows = (
+        client.from_('company_certificates')
+        .select('company_id, cnpj, razao_social, fingerprint_sha256, valido_ate')
+        .in_('company_id', ids)
+        .execute()
+        .data or []
+    )
     # Garante fingerprint mesmo para registros legados sem o campo preenchido
     for r in rows:
         if not r.get('fingerprint_sha256'):
@@ -432,6 +440,7 @@ def authorize_automatic_search(payload: dict, request: Request, user: dict = Dep
     if not company_id:
         raise HTTPException(status_code=422, detail='Empresa nao informada.')
     _acesso_empresa(company_id, user, client)
+    permitidos = _exige_autorizacao_certificado(company_id, user, client)
 
     consent = payload.get('consent')
     consent_accepted = bool(consent is True or (isinstance(consent, dict) and consent.get('accepted')))
@@ -457,10 +466,9 @@ def authorize_automatic_search(payload: dict, request: Request, user: dict = Dep
             .execute()
             .data or []
         )
-        ids_permitidos = allowed_company_ids(user, client)
         for r in rows:
             cid = str(r.get('company_id') or '')
-            if cid and (ids_permitidos is None or cid in ids_permitidos):
+            if cid and cid in permitidos:
                 empresas_alvo.append(cid)
         if not empresas_alvo:
             fps_set = set(fingerprints)
@@ -476,12 +484,10 @@ def authorize_automatic_search(payload: dict, request: Request, user: dict = Dep
                 if not cid:
                     continue
                 real_fp = r.get('fingerprint_sha256')
-                if (cid in fps_set or (real_fp and str(real_fp) in fps_set)) and (ids_permitidos is None or cid in ids_permitidos):
+                if (cid in fps_set or (real_fp and str(real_fp) in fps_set)) and cid in permitidos:
                     empresas_alvo.append(cid)
-        if not empresas_alvo and company_id:
-            ids_permitidos = allowed_company_ids(user, client)
-            if ids_permitidos is None or company_id in ids_permitidos:
-                empresas_alvo.append(company_id)
+        if not empresas_alvo and company_id in permitidos:
+            empresas_alvo.append(company_id)
     else:
         empresas_alvo = []
 
@@ -617,12 +623,22 @@ def update_automation_config(payload: dict, user: dict = Depends(get_current_use
         raise HTTPException(status_code=422, detail='company_id obrigatorio')
     client = get_supabase_admin()
     _acesso_empresa(company_id, user, client)
+    permitidos = _exige_autorizacao_certificado(company_id, user, client)
     priority_order = sync_orchestration.normalize_priority_order(payload.get('priority_order'))
     atualizadas = 0
     aplicacao = 'imediata'
     for cid in _empresas_mesmo_certificado(company_id, user, client):
+        if cid not in permitidos:
+            continue
         cfg = (
-            client.from_('document_sync_configs').select('*').eq('company_id', cid).limit(1).execute().data or [None]
+            client.from_('document_sync_configs')
+            .select('*')
+            .eq('company_id', cid)
+            .eq('owner_user_id', user.get('id'))
+            .limit(1)
+            .execute()
+            .data
+            or [None]
         )[0]
         if not cfg:
             continue
@@ -667,6 +683,7 @@ def update_automation_config(payload: dict, user: dict = Depends(get_current_use
     }
 
 
+@router.delete('/authorize')
 def revoke_automatic_search(
     request: Request,
     company_id: str = Query(..., min_length=1),

@@ -65,6 +65,7 @@ def save(
     cnpj: str,
     razao_social: str,
     valid_until: str | None,
+    uploaded_by: str | None = None,
 ) -> dict:
     client = get_supabase_admin()
     payload = {
@@ -77,7 +78,16 @@ def save(
         "fingerprint_sha256": fingerprint(pfx_bytes),
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
-    response = client.from_("company_certificates").upsert(payload).execute()
+    if uploaded_by:
+        payload["uploaded_by"] = uploaded_by
+    try:
+        response = client.from_("company_certificates").upsert(payload).execute()
+    except Exception as exc:
+        # Compatibilidade antes da migration 0048 (coluna uploaded_by ausente).
+        if not uploaded_by or "uploaded_by" not in str(exc):
+            raise
+        payload.pop("uploaded_by", None)
+        response = client.from_("company_certificates").upsert(payload).execute()
     if not response.data:
         raise RuntimeError("Não foi possível salvar o certificado no cofre.")
     return maybe_data(response)[0]
