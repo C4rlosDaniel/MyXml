@@ -113,6 +113,10 @@ class FakeClient:
 
 def _store() -> dict[str, list[dict]]:
     return {
+        "companies": [
+            {"id": "pirassununga", "razao_social": "Clube Pirassununga"},
+            {"id": "empresa-admin", "razao_social": "Empresa do Admin"},
+        ],
         "company_certificates": [
             {"company_id": "pirassununga", "uploaded_by": "gestor-1"},
             {"company_id": "empresa-admin", "uploaded_by": "admin-1"},
@@ -190,6 +194,40 @@ def test_endpoint_authorize_bloqueia_admin_para_certificado_do_gestor(monkeypatc
     assert exc.value.status_code == 403
     assert client.store["document_sync_schedules"] == []
     assert client.store["document_sync_configs"] == []
+
+
+def test_endpoint_empresas_authorizable_respeita_dono_e_compartilhamento(monkeypatch):
+    from app.routers import empresas
+
+    client = FakeClient(_store())
+    monkeypatch.setattr(settings, "mock_mode", False)
+    monkeypatch.setattr(empresas, "get_supabase_admin", lambda: client)
+
+    admin = {"id": "admin-1", "role": "admin"}
+    gestor = {"id": "gestor-1", "role": "gestor"}
+    contador_compartilhado = {"id": "contador-1", "role": "contador"}
+    contador_negado = {"id": "contador-2", "role": "contador"}
+
+    assert [
+        row["id"] for row in empresas.listar_empresas(scope="authorizable", user=admin)
+    ] == ["empresa-admin"]
+    assert [
+        row["id"] for row in empresas.listar_empresas(scope="authorizable", user=gestor)
+    ] == ["pirassununga"]
+    assert [
+        row["id"]
+        for row in empresas.listar_empresas(scope="authorizable", user=contador_compartilhado)
+    ] == ["pirassununga"]
+    assert empresas.listar_empresas(scope="authorizable", user=contador_negado) == []
+
+
+def test_endpoint_empresas_authorizable_escopo_invalido(monkeypatch):
+    from app.routers import empresas
+
+    monkeypatch.setattr(settings, "mock_mode", False)
+    with pytest.raises(HTTPException) as exc:
+        empresas.listar_empresas(scope="outro", user={"id": "admin-1", "role": "admin"})
+    assert exc.value.status_code == 422
 
 
 def test_save_do_certificado_registra_quem_cadastrou(monkeypatch):

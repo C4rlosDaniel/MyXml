@@ -3,13 +3,14 @@
 from __future__ import annotations
 import time
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from postgrest.exceptions import APIError
 
 from app.config import settings
 from app.security import get_current_user
 from app.services import certificate_vault, cnpj as cnpj_service
 from app.services.access import allowed_company_ids
+from app.services.certificate_access import authorizable_company_ids
 from app.services.document_ownership import mesma_raiz_cnpj
 from app.services.supabase_client import get_supabase_admin, maybe_data
 from app.services.action_history_service import get_client_ip, record_action
@@ -72,14 +73,36 @@ def _invalidate_empresas_cache() -> None:
 
 
 @router.get("")
-def listar_empresas(user: dict = Depends(get_current_user)) -> list[dict]:
+def listar_empresas(
+    scope: str = Query("all"),
+    user: dict = Depends(get_current_user),
+) -> list[dict]:
     _guard()
+    if scope not in {"all", "authorizable"}:
+        raise HTTPException(status_code=422, detail="Escopo de empresas inválido.")
+    client = get_supabase_admin()
+
+    if scope == "authorizable":
+        # Empresas cujo certificado o usuário cadastrou ou recebeu
+        # compartilhado pelo dono ("Certificados liberados em perfis").
+        ids = sorted(authorizable_company_ids(user, client))
+        if not ids:
+            return []
+        return (
+            client.from_("companies")
+            .select("*")
+            .in_("id", ids)
+            .order("razao_social")
+            .execute()
+            .data
+            or []
+        )
+
     key = _empresas_cache_key(user)
     agora = time.monotonic()
     cached = _EMPRESAS_CACHE.get(key)
     if cached and (agora - cached[0]) < _EMPRESAS_CACHE_TTL:
         return cached[1]
-    client = get_supabase_admin()
     query = client.from_("companies").select("*").order("razao_social")
     ids = allowed_company_ids(user, client)
     if ids is not None:

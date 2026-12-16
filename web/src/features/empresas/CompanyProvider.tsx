@@ -31,7 +31,7 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
 
   const refreshCompanies = useCallback(async () => {
     setLoading(true)
-    const data = await cadastrosService.listCompanies()
+    const data = await cadastrosService.listAccessibleCompanies()
     setCompanies(data)
     setSelectedCompanyId((current) => {
       if (current && data.some((item) => item.id === current)) return current

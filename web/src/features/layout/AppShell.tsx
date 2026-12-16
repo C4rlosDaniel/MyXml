@@ -525,7 +525,7 @@ export function AppShell() {
                   ))}
                   {companies.length === 0 && (
                     <DropdownMenu.Item disabled className="px-3 py-2 text-xs text-txt-muted">
-                      Nenhuma empresa com certificado cadastrado
+                      Nenhuma empresa com certificado disponível para seu perfil
                     </DropdownMenu.Item>
                   )}
                   <DropdownMenu.Separator className="my-1 h-px bg-line" />

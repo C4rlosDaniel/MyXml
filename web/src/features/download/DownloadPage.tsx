@@ -55,7 +55,7 @@ export function DownloadPage() {
   }, [log])
 
   useEffect(() => {
-    cadastrosService.listCompanies().then((data) => {
+    cadastrosService.listAccessibleCompanies().then((data) => {
       setCompanies(data)
       if (!companyId && data[0]) setCompanyId(data[0].id)
     })

@@ -81,6 +81,15 @@ export const cadastrosService = {
     return [...companies]
   },
 
+  /** Empresas cujo certificado o usuário cadastrou ou recebeu compartilhado pelo dono. */
+  async listAccessibleCompanies(): Promise<CompanyRecord[]> {
+    if (isApiConfigured) {
+      const rows = await apiRequest<Record<string, unknown>[]>('/companies?scope=authorizable')
+      return rows.map((row) => mapCompany(row))
+    }
+    return this.listCompanies()
+  },
+
   async saveCompany(company: CompanyRecord, isNew = true): Promise<CompanyRecord> {
     const corpo = {
       cnpj: company.cnpj,
