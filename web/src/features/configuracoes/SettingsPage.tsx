@@ -398,7 +398,7 @@ export function SettingsPage({ tab = 'geral' }: { tab?: 'geral' | 'busca-automat
               <h3 className="text-xs font-semibold text-txt-primary">3. Ordem das buscas</h3>
               <span className="text-[11px] text-txt-muted">{savingTypes || saveIndicator === 'saving' ? 'Salvando...' : saveIndicator === 'error' ? 'Não salvo' : 'Salvo'}</span>
             </div>
-            <p className="mt-1 text-[11px] text-txt-muted">Um tipo por vez, com 30 min entre eles. No fim do ciclo, pausa de 12 h e recomeça pelo primeiro. <span title="Os limites da SEFAZ e o intervalo entre tipos são aplicados pelo worker." className="inline-flex"><Info className="h-3 w-3" /></span></p>
+            <p className="mt-1 text-[11px] text-txt-muted">Um tipo por vez, com 30 min entre eles. No fim do ciclo, pausa de 3 h e recomeça pelo primeiro. <span title="Os limites da SEFAZ e o intervalo entre tipos são aplicados pelo worker." className="inline-flex"><Info className="h-3 w-3" /></span></p>
             <div className="mt-2 space-y-1">
               {activeOrder.map((item, index) => {
                 const option = DOC_TYPES.find((entry) => entry.id === item.type)!

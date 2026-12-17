@@ -437,7 +437,7 @@ export function DashboardPage() {
         <StatCard
           label="Busca automatica"
           value={autoSync ? 'Ativa' : 'Inativa'}
-          hint={autoSync ? 'Consultas automaticas de 12 em 12h' : 'Ative em Configuracoes'}
+          hint={autoSync ? 'Consultas automaticas de 3 em 3h' : 'Ative em Configuracoes'}
           icon={RefreshCw}
           tone={autoSync ? 'success' : 'warning'}
           state={autoSyncState}

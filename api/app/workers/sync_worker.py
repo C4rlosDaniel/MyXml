@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from app.config import settings
-from app.services import download_runner, nfe_emitidas_runner, nfe_runner, nfse_runner, sefaz_throttle, system_settings
+from app.services import download_runner, nfe_emitidas_runner, nfe_runner, nfse_runner, sefaz_throttle, sync_orchestration, system_settings
 from app.services.supabase_client import get_supabase_admin
 
 logger = logging.getLogger("myxml.sync_worker")
@@ -146,7 +146,7 @@ def claim_job(client=None):
             try:
                 sefaz_throttle.check(str(job["company_id"]), tipo)
             except sefaz_throttle.ThrottleBlocked as e:
-                # Para ciclo automático, não fica preso no mesmo passo: reseta para 1º após 12h.
+                # Para ciclo automático, não fica preso no mesmo passo: reseta para 1º após a pausa do ciclo.
                 if str(job.get("reason") or "").startswith("auto_cycle"):
                     try:
                         client.from_("document_sync_jobs").update({
@@ -190,7 +190,9 @@ def _executar_nfe_recebida(job: dict, client) -> dict:
     if not run:
         return {"status": "failed", "error_message": "Nao foi possivel criar a execucao NF-e."}
     run_id = str(run[0]["id"])
-    nfe_runner.executar(run_id)
+    # Na busca automática de NF-e recebida, mantém o fluxo sem o corte de idade
+    # aplicado às buscas manuais.
+    nfe_runner.executar(run_id, aplicar_janela_emissao=False)
     reconc = None
     try:
         from app.services import nfe_reconciliacao_service
@@ -508,7 +510,7 @@ def _enqueue_due_orchestrations(client=None) -> int:
 
 
 def _enqueue_due_schedules(client=None) -> int:
-    """Reenfileira agendamentos habilitados a cada 12h (legado, sem orquestracao)."""
+    """Reenfileira agendamentos habilitados a cada pausa do ciclo (legado, sem orquestracao)."""
     client = client or get_supabase_admin()
     try:
         schedules = (
@@ -558,7 +560,7 @@ def _enqueue_due_schedules(client=None) -> int:
                 dt = datetime.fromisoformat(str(ref).replace("Z", "+00:00"))
                 if dt.tzinfo is None:
                     dt = dt.replace(tzinfo=timezone.utc)
-                if (agora - dt).total_seconds() < 12 * 3600:
+                if (agora - dt).total_seconds() < sync_orchestration.CYCLE_PAUSE_HOURS * 3600:
                     continue
             except Exception:
                 # sem data confiavel: nao reenfileira agressivamente
@@ -570,11 +572,11 @@ def _enqueue_due_schedules(client=None) -> int:
                 "mode": mode,
                 "status": "queued",
                 "requested_by": s.get("owner_user_id"),
-                "reason": "schedule_12h",
+                "reason": "schedule_3h",
             }).execute()
             enfileirados += 1
         except Exception:
-            logger.exception("falha ao enfileirar agendamento 12h %s/%s", company_id, doc_type)
+            logger.exception("falha ao enfileirar agendamento de 3h %s/%s", company_id, doc_type)
     return enfileirados
 
 
@@ -637,7 +639,7 @@ def _avancar_orquestracao_apos_job(client, job: dict, desfecho: dict) -> None:
         from app.services import sync_orchestration
         if bloqueado:
             # Falha/656 é isolado por tipo: os demais tipos continuam o ciclo.
-            # O tipo com falha volta a ser tentado no próximo ciclo de 12h.
+            # O tipo com falha volta a ser tentado no próximo ciclo após a pausa.
             cfg = dict(cfg)
             cfg["last_error"] = motivo or "falha/bloqueio"
             cfg["last_blocked_reason"] = motivo or "falha/bloqueio"
@@ -689,7 +691,7 @@ def executar_lote(max_jobs: int = MAX_JOBS_POR_CICLO, client=None, *, incluir_ag
         try:
             _enqueue_due_schedules(client)
         except Exception:
-            logger.exception("falha ao avaliar agendamentos de 12h")
+            logger.exception("falha ao avaliar agendamentos de 3h")
         try:
             _rodar_rotinas_diarias(client)
         except Exception:

@@ -6,7 +6,7 @@ from typing import Any
 DOC_TYPES = ["nfe_recebida", "nfce", "nfe_emitida", "nfse"]
 DEFAULT_ORDER = ["nfe_recebida", "nfce", "nfe_emitida", "nfse"]
 GAP_MINUTES = 30
-CYCLE_PAUSE_HOURS = 12
+CYCLE_PAUSE_HOURS = 3
 CONSENT_VERSION = "2026-12-10-v1"
 
 
@@ -81,8 +81,8 @@ def consent_text() -> str:
         "com ciência do responsável. Para NF-e emitida, a atualização automática usa apenas chaves já conhecidas/importadas no sistema "
         "(não há descoberta automática por período). Para NFC-e e NFS-e, serão usadas as consultas automáticas permitidas pelos serviços "
         "configurados. O sistema respeita limites e bloqueios da SEFAZ (ex.: erro 656): se houver bloqueio, aguarda o prazo exigido. "
-        "A execução é sequencial (um tipo por vez, com intervalo de 30 minutos entre tipos) e, ao final do ciclo, pausa por 12 horas. "
-        "Se houver falha/bloqueio durante o ciclo, o sistema retoma pelo primeiro tipo da prioridade após 12 horas. "
+        "A execução é sequencial (um tipo por vez, com intervalo de 30 minutos entre tipos) e, ao final do ciclo, pausa por 3 horas. "
+        "Se houver falha/bloqueio durante o ciclo, o sistema retoma pelo primeiro tipo da prioridade após 3 horas. "
         "Posso desativar a autorização a qualquer momento em Configurações."
     )
 

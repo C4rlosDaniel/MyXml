@@ -124,7 +124,7 @@ def _job(cliente: FakeClient, **campos) -> dict:
 
 def test_worker_desligado_nao_reenfileira_agendamentos(client, monkeypatch):
     # Jobs já enfileirados representam autorização explícita e devem ser processados;
-    # a flag controla apenas o reagendamento automático de 12 em 12h.
+    # a flag controla apenas o reagendamento automático de 3 em 3h.
     monkeypatch.setattr(settings, "auto_sync_enabled", False)
     chamadas = []
     monkeypatch.setattr(sync_worker, "_enqueue_due_schedules", lambda _client: chamadas.append(1) or 0)
@@ -192,6 +192,34 @@ def test_com_erros_sem_bloqueio_nao_pausa_o_ciclo(client):
     bloqueado, _motivo = sync_worker._resultado_bloqueado_ou_falha(client, job, desfecho)
 
     assert bloqueado is False
+
+
+def test_busca_automatica_nfe_recebida_nao_aplica_janela_manual(client, monkeypatch):
+    chamadas = []
+    monkeypatch.setattr(
+        sync_worker.nfe_runner,
+        "executar",
+        lambda run_id, **kwargs: chamadas.append((run_id, kwargs)),
+    )
+    from app.services import nfe_reconciliacao_service
+
+    monkeypatch.setattr(
+        nfe_reconciliacao_service,
+        "processar_pendencias",
+        lambda **_kwargs: {"ok": True},
+    )
+    job = {
+        "id": "job-auto",
+        "company_id": "co-1",
+        "document_type": "nfe_recebida",
+        "reason": "auto_cycle",
+        "requested_by": "user-1",
+    }
+
+    desfecho = sync_worker._executar_nfe_recebida(job, client)
+
+    assert desfecho["status"] == "completed"
+    assert chamadas == [("new-1", {"aplicar_janela_emissao": False})]
 
 
 def test_estado_do_throttle_sobrevive_a_nova_instancia_do_worker(client, monkeypatch):

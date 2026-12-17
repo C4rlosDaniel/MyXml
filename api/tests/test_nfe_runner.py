@@ -297,6 +297,31 @@ def test_resumo_fora_da_janela_avanca_nsu_sem_baixar_xml(cenario, monkeypatch):
     assert "ignorado sem consultar/armazenar o XML completo" in job["log"]
 
 
+def test_busca_automatica_nao_aplica_janela_de_emissao_manual(cenario, monkeypatch):
+    monkeypatch.setattr(settings, "nfe_max_age_days", 30)
+    monkeypatch.setattr(
+        nfe_runner,
+        "_referencia_agora",
+        lambda: datetime(2026, 12, 17, 12, 0, tzinfo=timezone.utc),
+    )
+    _job(cenario, log="Execucao automatica (worker/agendamento).")
+    FakeDistribuicaoClient.respostas = {
+        1: _resposta(_doc(1, "resNFe_v1.01.xsd", RESUMO_ANTIGO)),
+    }
+
+    nfe_runner.executar("job-1", aplicar_janela_emissao=False)
+
+    assert FakeDistribuicaoClient.chaves == [CHAVE]
+    assert len(cenario.tabelas["nfe_notes"]) == 1
+    assert cenario.storage.arquivos
+    assert cenario.tabelas["nfe_sync_state"][0]["ultimo_nsu"] == 1
+    job = cenario.tabelas["nfe_download_runs"][0]
+    assert job["status"] == "concluido"
+    assert job["baixadas"] == 1
+    assert "fora da janela" not in (job.get("log") or "")
+    assert "fora da janela" not in (job.get("mensagem") or "")
+
+
 def test_resumo_dentro_da_janela_baixa_xml_normalmente(cenario, monkeypatch):
     monkeypatch.setattr(settings, "nfe_max_age_days", 30)
     monkeypatch.setattr(

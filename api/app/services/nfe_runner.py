@@ -376,7 +376,7 @@ def _processar_evento(client, empresa: str, doc: nfe_distribuicao.DocZip) -> boo
     return True
 
 
-def executar(job_id: str) -> None:
+def executar(job_id: str, *, aplicar_janela_emissao: bool = True) -> None:
     client = get_supabase_admin()
     job = maybe_data(
         client.from_("nfe_download_runs")
@@ -537,7 +537,13 @@ def executar(job_id: str) -> None:
             return
 
         log(f"  Buscando NSU {inicio} a {fim} (ambiente {settings.nfe_env}).")
-        janela_dias = max(int(settings.nfe_max_age_days or 0), 0)
+        # A busca automática mantém o fluxo histórico sem corte de idade; a janela
+        # de emissão é aplicada somente às buscas manuais.
+        janela_dias = (
+            max(int(settings.nfe_max_age_days or 0), 0)
+            if aplicar_janela_emissao
+            else 0
+        )
         if janela_dias > 0:
             log(
                 f"  Janela de emissão: últimos {janela_dias} dias "
