@@ -65,8 +65,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const loadSession = useCallback(async () => {
     const current = await authService.getCurrentProfile()
+    const currentLicense = current ? await licenseService.getMyLicense(current.id) : null
+    // Perfil e licença são aplicados juntos para nunca renderizar a tela de
+    // validação de licença por um instante enquanto a licença ainda carrega.
     setProfile(current)
-    setLicense(current ? await licenseService.getMyLicense(current.id) : null)
+    setLicense(currentLicense)
     await loadDevice(current)
   }, [loadDevice])
 
@@ -77,8 +80,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signIn = useCallback(
     async (email: string, password: string) => {
       const logged = await authService.signIn(email, password)
+      const currentLicense = await licenseService.getMyLicense(logged.id)
       setProfile(logged)
-      setLicense(await licenseService.getMyLicense(logged.id))
+      setLicense(currentLicense)
       await loadDevice(logged)
       try {
         const { apiRequest } = await import('@/services/api.client')

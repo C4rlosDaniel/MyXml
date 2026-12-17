@@ -216,10 +216,19 @@ function presetRange(preset: PeriodPreset, defaultFrom: string): { from: string;
   return { from: iso(inicio), to: iso(fim) }
 }
 
-function initialPreset(raw: string | null): PeriodPreset {
-  if (raw === 'hoje' || raw === 'ontem' || raw === '7d' || raw === 'mes_atual' || raw === 'mes_anterior' || raw === 'personalizado') return raw
+function initialPreset(raw: string | null, hasCustomRange = false): PeriodPreset {
+  if (
+    raw === 'padrao'
+    || raw === 'hoje'
+    || raw === 'ontem'
+    || raw === '7d'
+    || raw === 'mes_atual'
+    || raw === 'mes_anterior'
+    || raw === 'personalizado'
+  ) return raw
   if (raw === '30' || raw === '60' || raw === '90' || raw === 'all') return 'personalizado'
-  return 'padrao'
+  if (hasCustomRange) return 'personalizado'
+  return 'hoje'
 }
 
 function optionLabel(options: FilterOption[] | undefined, value: string): string {
@@ -238,6 +247,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   // apareçam na Consulta assim que forem indexadas.
   const semCortePadrao = types[0] === 'nfse' || types[0] === 'nfe_recebida' || types[0] === 'nfe_emitida'
   const defaultFrom = useMemo(() => (semCortePadrao ? '' : isoDaysAgo(90)), [semCortePadrao])
+  const defaultTodayRange = useMemo(() => presetRange('hoje', defaultFrom), [defaultFrom])
   const defaultPeriodLabel = semCortePadrao ? 'Todo o período' : PRESET_LABEL.padrao
   const defaultDateField: DateFieldKey = 'emitida_em'
   const activeAba = tabs?.find((t) => t.key === activeTab)?.aba
@@ -255,9 +265,23 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
     const raw = sp.get('date_field') as DateFieldKey | null
     return raw && ['emitida_em', 'autorizada_em', 'created_at', 'competencia'].includes(raw) ? raw : defaultDateField
   })
-  const [issueFrom, setIssueFrom] = useState(sp.get('issue_from') ?? defaultFrom)
-  const [issueTo, setIssueTo] = useState(sp.get('issue_to') ?? '')
-  const [periodPreset, setPeriodPreset] = useState<PeriodPreset>(() => initialPreset(sp.get('period')))
+  const [issueFrom, setIssueFrom] = useState(() => {
+    const fromParam = sp.get('issue_from')
+    if (fromParam !== null) return fromParam
+    const period = initialPreset(sp.get('period'), Boolean(fromParam !== null || sp.get('issue_to') !== null))
+    if (period === 'padrao' || period === 'personalizado') return defaultFrom
+    return presetRange(period, defaultFrom).from
+  })
+  const [issueTo, setIssueTo] = useState(() => {
+    const toParam = sp.get('issue_to')
+    if (toParam !== null) return toParam
+    const period = initialPreset(sp.get('period'), Boolean(sp.get('issue_from') !== null || toParam !== null))
+    if (period === 'padrao' || period === 'personalizado') return ''
+    return presetRange(period, defaultFrom).to
+  })
+  const [periodPreset, setPeriodPreset] = useState<PeriodPreset>(() =>
+    initialPreset(sp.get('period'), Boolean(sp.get('issue_from') !== null || sp.get('issue_to') !== null)),
+  )
   const [page, setPage] = useState(Number(sp.get('page') ?? '1') || 1)
   const [pageSize, setPageSize] = useState(Number(sp.get('page_size') ?? '15') || 15)
   const [sort, setSort] = useState<SortState>(() => {
@@ -445,7 +469,11 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
       if (q && qField !== 'conteudo') next.set('q_field', qField)
       writeFilterValues(next, filters)
       if (dateField !== defaultDateField) next.set('date_field', dateField)
-      if (!(periodPreset === 'padrao' && issueFrom === defaultFrom && !issueTo)) {
+      const isDefaultToday =
+        periodPreset === 'hoje'
+        && issueFrom === defaultTodayRange.from
+        && issueTo === defaultTodayRange.to
+      if (!isDefaultToday) {
         if (issueFrom) next.set('issue_from', issueFrom)
         if (issueTo) next.set('issue_to', issueTo)
         if (periodPreset !== 'personalizado') next.set('period', periodPreset)
@@ -455,7 +483,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
       if (sort !== 'issue_desc') next.set('sort', sort)
       return next
     })
-  }, [q, qField, filtersKey, dateField, issueFrom, issueTo, periodPreset, page, pageSize, sort, defaultFrom, setSp])
+  }, [q, qField, filtersKey, dateField, issueFrom, issueTo, periodPreset, page, pageSize, sort, defaultTodayRange, setSp])
 
   const load = async () => {
     if (!selectedCompanyId) return
@@ -832,7 +860,11 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
     defaultFrom,
     defaultTo: '',
   })
-  const isDefaultPeriod = periodPreset === 'padrao' && issueFrom === defaultFrom && !issueTo && dateField === defaultDateField
+  const isDefaultPeriod =
+    periodPreset === 'hoje'
+    && issueFrom === defaultTodayRange.from
+    && issueTo === defaultTodayRange.to
+    && dateField === defaultDateField
   const hasNonDefault = Boolean(q) || activeCount > 0 || !isDefaultPeriod
   const dateFieldLabel = cfg.dateFields.find((d) => d.value === dateField)?.label ?? 'Emissão'
 
@@ -888,11 +920,13 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
     })
   }
   if (filters.untagged) chips.push({ label: 'Sem etiqueta', clear: () => setFilters((f) => ({ ...f, untagged: false })) })
-  if (!isDefaultPeriod && (issueFrom || issueTo)) {
-    const label = issueFrom && issueTo
-      ? `${dateFieldLabel}: ${formatDateBR(issueFrom)} a ${formatDateBR(issueTo)}`
-      : issueFrom ? `${dateFieldLabel}: a partir de ${formatDateBR(issueFrom)}` : `${dateFieldLabel}: até ${formatDateBR(issueTo)}`
-    chips.push({ label, clear: () => applyPeriod('padrao') })
+  if (!isDefaultPeriod) {
+    const label = issueFrom || issueTo
+      ? issueFrom && issueTo
+        ? `${dateFieldLabel}: ${formatDateBR(issueFrom)} a ${formatDateBR(issueTo)}`
+        : issueFrom ? `${dateFieldLabel}: a partir de ${formatDateBR(issueFrom)}` : `${dateFieldLabel}: até ${formatDateBR(issueTo)}`
+      : `${dateFieldLabel}: ${periodPreset === 'padrao' ? defaultPeriodLabel : PRESET_LABEL[periodPreset]}`
+    chips.push({ label, clear: () => applyPeriod('hoje') })
   }
 
   function applyPeriod(preset: PeriodPreset) {
@@ -908,9 +942,9 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
     setQField('conteudo')
     setFilters({ ...EMPTY_FILTERS })
     setDateField(defaultDateField)
-    setPeriodPreset('padrao')
-    setIssueFrom(defaultFrom)
-    setIssueTo('')
+    setPeriodPreset('hoje')
+    setIssueFrom(defaultTodayRange.from)
+    setIssueTo(defaultTodayRange.to)
     setPage(1)
   }
 
@@ -935,9 +969,9 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   function clearDrawer() {
     setDraft({ ...EMPTY_FILTERS })
     setDraftDateField(defaultDateField)
-    setDraftFrom(defaultFrom)
-    setDraftTo('')
-    setDraftPreset('padrao')
+    setDraftFrom(defaultTodayRange.from)
+    setDraftTo(defaultTodayRange.to)
+    setDraftPreset('hoje')
   }
 
   function draftPresetChange(preset: PeriodPreset) {

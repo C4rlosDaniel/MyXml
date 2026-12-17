@@ -249,6 +249,7 @@ describe('DocumentExplorer — pacote (a)', () => {
     expect(filtros).toHaveTextContent('Filtros')
     expect(filtros).not.toHaveTextContent('·')
     fireEvent.change(screen.getByLabelText('Período de emissão'), { target: { value: 'personalizado' } })
+    fireEvent.change(screen.getByLabelText('Emissão até'), { target: { value: '' } })
     fireEvent.change(screen.getByLabelText('Emissão de'), { target: { value: '2026-01-01' } })
     await waitFor(() => expect(screen.getByText(/Emissão: a partir de/)).toBeInTheDocument())
     expect(filtros).not.toHaveTextContent('·')
@@ -414,32 +415,68 @@ describe('NF-e — abas Transporte e Citadas', () => {
 })
 
 describe('Período padrão na Consulta', () => {
-  it.each<[string, 'nfce' | 'nfe_recebida' | 'nfe_emitida']>([
-    ['nfe_recebida', 'nfe_recebida'],
-    ['nfe_emitida', 'nfe_emitida'],
-  ])('NF-e (%s) abre em Todo o período sem corte de 90 dias', async (_label, tipo) => {
+  function todayIso() {
+    const hoje = new Date()
+    hoje.setHours(12, 0, 0, 0)
+    return hoje.toISOString().slice(0, 10)
+  }
+
+  it.each<[string, 'nfce' | 'nfe_recebida' | 'nfe_emitida' | 'nfse']>([
+    ['NFC-e', 'nfce'],
+    ['NF-e recebida', 'nfe_recebida'],
+    ['NF-e emitida', 'nfe_emitida'],
+    ['NFS-e', 'nfse'],
+  ])('%s abre com o período Hoje e mantém as demais opções', async (_label, tipo) => {
     listQueryMock.mockResolvedValue({
       items: [], total: 0, page: 1, pageSize: 15, valorTotal: 0, source: 'document_index',
     })
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
       <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={['/documentos/nfe']}>
-          <DocumentExplorer title="NF-e" types={[tipo]} />
+        <MemoryRouter initialEntries={['/documentos']}>
+          <UrlProbe />
+          <DocumentExplorer title="Consulta" types={[tipo]} />
         </MemoryRouter>
       </QueryClientProvider>,
     )
     await waitFor(() => expect(listQueryMock).toHaveBeenCalled())
-    expect(screen.getByRole('option', { name: 'Todo o período' })).toBeInTheDocument()
-    expect(listQueryMock.mock.calls[0][0].issueFrom).toBeUndefined()
-    expect(listQueryMock.mock.calls[0][0].dateField).toBe('emitida_em')
+    expect(screen.getByLabelText('Período de emissão')).toHaveValue('hoje')
+    expect(
+      screen.getByRole('option', { name: tipo === 'nfce' ? 'Últimos 90 dias' : 'Todo o período' }),
+    ).toBeInTheDocument()
+    const filtros = listQueryMock.mock.calls[0][0]
+    expect(filtros.issueFrom).toBe(todayIso())
+    expect(filtros.issueTo).toBe(todayIso())
+    expect(filtros.dateField).toBe('emitida_em')
+    expect(screen.getByTestId('url').textContent).not.toContain('period=')
   })
 
-  it('NFC-e mantém o período padrão de 90 dias', async () => {
-    renderExplorer()
-    await waitFor(() => expect(listMock).toHaveBeenCalled())
-    expect(screen.getByRole('option', { name: 'Últimos 90 dias' })).toBeInTheDocument()
-    expect(listMock.mock.calls[0][0].issueFrom).toBeTruthy()
+  it('trocar para Todo o período remove o corte e limpar o filtro volta para Hoje', async () => {
+    listQueryMock.mockResolvedValue({
+      items: [], total: 0, page: 1, pageSize: 15, valorTotal: 0, source: 'document_index',
+    })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/documentos']}>
+          <UrlProbe />
+          <DocumentExplorer title="Consulta" types={['nfe_recebida']} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    await waitFor(() => expect(listQueryMock).toHaveBeenCalled())
+
+    fireEvent.change(screen.getByLabelText('Período de emissão'), { target: { value: 'padrao' } })
+    await waitFor(() => expect(listQueryMock.mock.calls.at(-1)?.[0].issueFrom).toBeUndefined())
+    expect(screen.getByTestId('url').textContent).toContain('period=padrao')
+
+    await userEvent.click(screen.getByRole('button', { name: /Emissão:/ }))
+    await waitFor(() => {
+      const ultimo = listQueryMock.mock.calls.at(-1)?.[0]
+      expect(ultimo.issueFrom).toBe(todayIso())
+      expect(ultimo.issueTo).toBe(todayIso())
+    })
+    expect(screen.getByLabelText('Período de emissão')).toHaveValue('hoje')
   })
 })
 
