@@ -22,16 +22,19 @@ import {
   type NfeThrottleState,
 } from '@/services/nfe.service'
 
+function periodoAtual(): string {
+  const now = new Date()
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+}
+
 export function NfePage() {
   const navigate = useNavigate()
   const { success, error: showError, info } = useToast()
   const { companies, selectedCompanyId, selectCompany } = useCompany()
   const { beginDownload, endDownload } = useDownloadGuard()
   const [companyId, setCompanyId] = useState(selectedCompanyId ?? '')
-  const [period, setPeriod] = useState(() => {
-    const now = new Date()
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
-  })
+  // '' = todos os meses (sem filtro de período na listagem).
+  const [period, setPeriod] = useState(periodoAtual)
   // Otimista: libera o botão imediatamente; o config só desabilita se o recurso estiver desligado.
   const [habilitado, setHabilitado] = useState(true)
   const [running, setRunning] = useState(false)
@@ -429,13 +432,31 @@ export function NfePage() {
               <label className="mb-1.5 block text-xs font-medium text-txt-secondary" htmlFor="periodo-nfe">
                 Mês das NF-e já baixadas
               </label>
-              <input
-                id="periodo-nfe"
-                type="month"
-                className="field h-10 w-full px-3 text-sm focus:border-accent focus:ring-2 focus:ring-accent focus:outline-none"
-                value={period}
-                onChange={(event) => setPeriod(event.target.value)}
-              />
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  id="periodo-nfe"
+                  type="month"
+                  aria-label="Mês das NF-e já baixadas"
+                  className="field h-10 min-w-0 flex-1 px-3 text-sm focus:border-accent focus:ring-2 focus:ring-accent focus:outline-none disabled:opacity-60"
+                  value={period}
+                  disabled={!period}
+                  onChange={(event) => setPeriod(event.target.value)}
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  className="h-10 shrink-0"
+                  onClick={() => setPeriod(period ? '' : periodoAtual())}
+                >
+                  {period ? 'Todos os meses' : 'Escolher mês'}
+                </Button>
+              </div>
+              <p className="mt-1.5 text-[11px] text-txt-muted">
+                {period
+                  ? 'Filtra apenas a listagem; a busca continua por NSU.'
+                  : 'Exibindo NF-e armazenadas de todos os meses.'}
+              </p>
             </div>
             <div className="rounded-sm border border-line bg-subtle p-3">
               <p className="text-xs font-medium text-txt-secondary">
@@ -521,10 +542,10 @@ export function NfePage() {
                 <FileText className="h-4 w-4" /> NF-e recebidas
               </h2>
               <p className="mt-1 text-xs text-txt-muted">
-                Mostra as NF-e armazenadas para esta empresa no mês selecionado
-                {period ? ` (${period})` : ''}, inclusive quando a SEFAZ entrega somente os
-                metadados do resumo. A consulta à SEFAZ é por NSU e pode baixar documentos de
-                outros meses.
+                {period
+                  ? `Mostra as NF-e armazenadas para esta empresa no mês selecionado (${period}), inclusive quando a SEFAZ entrega somente os metadados do resumo.`
+                  : 'Mostra as NF-e armazenadas para esta empresa em todos os meses, inclusive quando a SEFAZ entrega somente os metadados do resumo.'}{' '}
+                A consulta à SEFAZ é por NSU e pode baixar documentos de outros meses.
               </p>
             </div>
             <Button variant="secondary" size="sm" onClick={() => carregarNotas()}>
@@ -537,11 +558,28 @@ export function NfePage() {
             rowKey={(row) => row.id}
             className="max-h-[420px] min-w-0"
             empty={
-              <p className="py-6 text-center text-sm text-txt-muted">
-                Nenhuma NF-e encontrada no mês selecionado{period ? ` (${period})` : ''}. A
-                consulta à SEFAZ é por NSU e pode baixar notas de outros meses; ajuste o
-                filtro “Mês das NF-e já baixadas” para consultá-las.
-              </p>
+              <div className="py-6 text-center text-sm text-txt-muted">
+                {period ? (
+                  <>
+                    <p>
+                      Nenhuma NF-e encontrada no mês selecionado ({period}). A consulta à
+                      SEFAZ é por NSU e pode baixar notas de outros meses.
+                    </p>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      className="mt-3"
+                      onClick={() => setPeriod('')}
+                    >
+                      Ver todos os meses
+                    </Button>
+                  </>
+                ) : (
+                  <p>
+                    Nenhuma NF-e encontrada ainda. Clique em Buscar NF-e para consultar.
+                  </p>
+                )}
+              </div>
             }
           />
         </Card>

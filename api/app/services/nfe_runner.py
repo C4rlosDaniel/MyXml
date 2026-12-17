@@ -43,6 +43,23 @@ def _agora() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _referencia_agora() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _fora_da_janela_emissao(emitida_em: str | None, max_dias: int) -> bool:
+    """True quando a data de emissão antecede a janela configurada (0 desativa)."""
+    if max_dias <= 0 or not emitida_em:
+        return False
+    try:
+        emitida = datetime.fromisoformat(str(emitida_em).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if emitida.tzinfo is None:
+        emitida = emitida.replace(tzinfo=timezone.utc)
+    return (_referencia_agora() - emitida) > timedelta(days=max_dias)
+
+
 def _registrar_pendencia(client, *, company_id: str, chave: str, document_type: str = "nfe_recebida", origem: str | None = None, motivo: str | None = None) -> None:
     if not chave:
         return
@@ -416,6 +433,7 @@ def executar(job_id: str) -> None:
     ja_existiam = 0
     erros = 0
     ignoradas_pertencimento = 0
+    ignoradas_janela = 0
 
     def _cancelado() -> bool:
         nonlocal ultima_verificacao, ultimo_heartbeat, cancelado_cache
@@ -519,6 +537,12 @@ def executar(job_id: str) -> None:
             return
 
         log(f"  Buscando NSU {inicio} a {fim} (ambiente {settings.nfe_env}).")
+        janela_dias = max(int(settings.nfe_max_age_days or 0), 0)
+        if janela_dias > 0:
+            log(
+                f"  Janela de emissão: últimos {janela_dias} dias "
+                "(documentos mais antigos avançam o NSU sem baixar o XML completo)."
+            )
         if nsu_fim_solicitado and nsu_fim_solicitado > fim:
             log(f"  Limite de {MAX_NSU_POR_EXECUCAO} NSUs por busca; paramos no {fim}.")
 
@@ -536,6 +560,25 @@ def executar(job_id: str) -> None:
         parou_em: int | None = None
         classificacao_erro = ""
         nsu = inicio
+
+        def _pular_por_janela(item_nsu: int, emitida_em: str | None) -> bool:
+            nonlocal ultimo_ok, nsu, processados, ignoradas_janela
+            if not _fora_da_janela_emissao(emitida_em, janela_dias):
+                return False
+            ignoradas_janela += 1
+            data = formatar_data(emitida_em)
+            quando = f"do dia {data}" if data else "sem data de emissão"
+            log(
+                f"[{item_nsu}] documento {quando} fora da janela de {janela_dias} dias; "
+                "ignorado sem consultar/armazenar o XML completo"
+            )
+            # Avança o cursor para não ficar preso no documento antigo.
+            ultimo_ok = item_nsu
+            _salvar_estado(client, empresa, item_nsu)
+            nsu = item_nsu + 1
+            processados += 1
+            atualizar_progresso(nsu, inicio, fim)
+            return True
 
         while nsu <= fim:
             if _cancelado():
@@ -643,6 +686,12 @@ def executar(job_id: str) -> None:
                             atualizar_progresso(nsu, inicio, fim)
                             continue
                         try:
+                            emitida_resumo = nfe_distribuicao.interpretar_documento(doc.xml).emitida_em
+                        except nfe_distribuicao.DistribuicaoError:
+                            emitida_resumo = None
+                        if _pular_por_janela(item_nsu, emitida_resumo):
+                            continue
+                        try:
                             xml = _buscar_xml(cliente, chave, _cancelado, empresa)
                             documento_nivel = "completo"
                         except nfe_distribuicao.DistribuicaoError as exc:
@@ -667,6 +716,11 @@ def executar(job_id: str) -> None:
                         nsu = item_nsu + 1
                         processados += 1
                         atualizar_progresso(nsu, inicio, fim)
+                        continue
+
+                    # Cobre XMLs completos entregues diretamente e resumos sem dhEmi
+                    # cujo XML completo tenha data antiga.
+                    if _pular_por_janela(item_nsu, dados.emitida_em):
                         continue
 
                     # resNFe é um documento oficial de metadados, não possui
@@ -942,6 +996,11 @@ def executar(job_id: str) -> None:
         mensagem = f"{baixadas} nota(s) nova(s) até o NSU {ultimo_ok}."
         if ignoradas_pertencimento:
             mensagem += f" {ignoradas_pertencimento} documento(s) ignorado(s) por não pertencer(em) ao CNPJ."
+        if ignoradas_janela:
+            mensagem += (
+                f" {ignoradas_janela} documento(s) ignorado(s) por estarem fora da janela de "
+                f"{janela_dias} dias de emissão."
+            )
         if erros > 0 and parou_em is None:
             mensagem += f" Houve {erros} item(ns) com erro, mas o NSU avançou até {ultimo_ok}; a próxima busca continua do próximo NSU."
         if parou_em is not None:

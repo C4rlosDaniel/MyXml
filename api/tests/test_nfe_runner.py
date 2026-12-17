@@ -219,6 +219,9 @@ def cenario(monkeypatch):
     monkeypatch.setattr(dist, "DistribuicaoClient", FakeDistribuicaoClient)
     monkeypatch.setattr(settings, "nfe_enabled", True)
     monkeypatch.setattr(settings, "sefaz_throttle_enabled", False)
+    # Mantém os testes existentes independentes da data corrente; os testes da
+    # janela de emissão ajustam explicitamente o valor.
+    monkeypatch.setattr(settings, "nfe_max_age_days", 0)
     monkeypatch.setattr(nfe_runner, "_dormir", lambda *_args: None)
     return fake
 
@@ -259,6 +262,84 @@ def test_resumo_gera_consulta_por_chave_e_grava_nota(cenario):
     assert job["status"] == "concluido"
     assert job["baixadas"] == 1
     assert "baixada do dia 18/11/26" in job["log"]
+
+
+RESUMO_ANTIGO = f"""<resNFe xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.01">
+<chNFe>{CHAVE}</chNFe><dhEmi>2026-09-18T10:00:00-03:00</dhEmi><vNF>258.90</vNF>
+<CNPJDest>30720420000294</CNPJDest>
+</resNFe>""".encode("utf-8")
+
+
+def test_resumo_fora_da_janela_avanca_nsu_sem_baixar_xml(cenario, monkeypatch):
+    monkeypatch.setattr(settings, "nfe_max_age_days", 30)
+    monkeypatch.setattr(
+        nfe_runner,
+        "_referencia_agora",
+        lambda: datetime(2026, 12, 17, 12, 0, tzinfo=timezone.utc),
+    )
+    _job(cenario)
+    FakeDistribuicaoClient.respostas = {
+        1: _resposta(_doc(1, "resNFe_v1.01.xsd", RESUMO_ANTIGO)),
+    }
+
+    nfe_runner.executar("job-1")
+
+    assert FakeDistribuicaoClient.chaves == []
+    assert cenario.tabelas.get("nfe_notes", []) == []
+    assert cenario.storage.arquivos == {}
+    assert cenario.tabelas["nfe_sync_state"][0]["ultimo_nsu"] == 1
+    assert FakeDistribuicaoClient.chamadas == [1, 2]
+    job = cenario.tabelas["nfe_download_runs"][0]
+    assert job["status"] == "concluido"
+    assert job["baixadas"] == 0
+    assert "1 documento(s) ignorado(s) por estarem fora da janela de 30 dias" in job["mensagem"]
+    assert "fora da janela de 30 dias" in job["log"]
+    assert "ignorado sem consultar/armazenar o XML completo" in job["log"]
+
+
+def test_resumo_dentro_da_janela_baixa_xml_normalmente(cenario, monkeypatch):
+    monkeypatch.setattr(settings, "nfe_max_age_days", 30)
+    monkeypatch.setattr(
+        nfe_runner,
+        "_referencia_agora",
+        lambda: datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc),
+    )
+    _job(cenario)
+    FakeDistribuicaoClient.respostas = {
+        1: _resposta(_doc(1, "resNFe_v1.01.xsd", RESUMO)),
+    }
+
+    nfe_runner.executar("job-1")
+
+    assert FakeDistribuicaoClient.chaves == [CHAVE]
+    assert len(cenario.tabelas["nfe_notes"]) == 1
+    job = cenario.tabelas["nfe_download_runs"][0]
+    assert job["status"] == "concluido"
+    assert job["baixadas"] == 1
+    assert "fora da janela" not in job["log"]
+
+
+def test_xml_completo_antigo_entregue_direto_tambem_e_ignorado(cenario, monkeypatch):
+    monkeypatch.setattr(settings, "nfe_max_age_days", 30)
+    monkeypatch.setattr(
+        nfe_runner,
+        "_referencia_agora",
+        lambda: datetime(2026, 12, 17, 12, 0, tzinfo=timezone.utc),
+    )
+    _job(cenario)
+    nfe_antiga = NFE_COMPLETA.replace(b"2026-11-18", b"2026-09-18")
+    FakeDistribuicaoClient.respostas = {
+        1: _resposta(_doc(1, "procNFe_v4.00.xsd", nfe_antiga)),
+    }
+
+    nfe_runner.executar("job-1")
+
+    assert cenario.tabelas.get("nfe_notes", []) == []
+    assert cenario.storage.arquivos == {}
+    assert cenario.tabelas["nfe_sync_state"][0]["ultimo_nsu"] == 1
+    job = cenario.tabelas["nfe_download_runs"][0]
+    assert job["status"] == "concluido"
+    assert "1 documento(s) ignorado(s) por estarem fora da janela de 30 dias" in job["mensagem"]
 
 
 def test_primeira_consulta_usa_ult_nsu_zero_e_nao_gera_656(cenario):

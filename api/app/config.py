@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     nfe_enabled: bool = True
     nfe_env: str = "producao"  # homologacao | producao
     nfe_cuf_autor: str = "35"  # UF do autor (35 = SP)
+    # Janela de emissão (dias) para baixar o XML completo de NF-e recebida.
+    # Documentos mais antigos continuam avançando o NSU, mas não baixam XML. 0 desativa.
+    nfe_max_age_days: int = 30
     # Consulta de NF-e emitida (autorizador da UF) â€” por chave de acesso.
     nfe_consulta_url_homologacao: str = (
         "https://homologacao.nfe.fazenda.sp.gov.br/ws/nfeconsultaprotocolo4.asmx"

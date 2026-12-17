@@ -134,6 +134,38 @@ describe('NfePage — andamento da busca', () => {
     expect(screen.getByText(/Falha: O CNPJ cadastrado/)).toBeInTheDocument()
   })
 
+  it('permite ver todos os meses e voltar ao filtro mensal', async () => {
+    render(
+      <MemoryRouter>
+        <NfePage />
+      </MemoryRouter>,
+    )
+    await flushPromises()
+
+    expect(mocks.list).toHaveBeenCalledWith(
+      'empresa-a',
+      expect.stringMatching(/^\d{4}-\d{2}$/),
+    )
+    expect(screen.getByText(/Nenhuma NF-e encontrada no mês selecionado/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Todos os meses' }))
+    await flushPromises()
+
+    expect(mocks.list).toHaveBeenLastCalledWith('empresa-a', '')
+    expect(
+      screen.getByText('Nenhuma NF-e encontrada ainda. Clique em Buscar NF-e para consultar.'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Exibindo NF-e armazenadas de todos os meses.')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Escolher mês' }))
+    await flushPromises()
+
+    expect(mocks.list).toHaveBeenLastCalledWith(
+      'empresa-a',
+      expect.stringMatching(/^\d{4}-\d{2}$/),
+    )
+  })
+
   it('distingue busca concluída com erros de falha e explica o filtro de mês vazio', async () => {
     mocks.getJob.mockResolvedValue({
       ...jobBase,
