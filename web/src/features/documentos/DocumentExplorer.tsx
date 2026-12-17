@@ -123,18 +123,18 @@ function formatCnpjCpf(value: string | null | undefined) {
 
 const COLUMN_DEFAULT_WIDTHS: Record<string, number> = {
   sel: 48,
-  ver: 64,
-  emissao: 112,
+  ver: 110,
+  emissao: 138,
   numero: 140,
-  valor: 124,
-  chave: 330,
-  situacao: 132,
-  etiquetas: 190,
-  emitente: 210,
-  destinatario: 210,
-  nome: 230,
-  tipo: 120,
-  tagAction: 92,
+  valor: 132,
+  chave: 400,
+  situacao: 144,
+  etiquetas: 200,
+  emitente: 220,
+  destinatario: 220,
+  nome: 250,
+  tipo: 130,
+  tagAction: 104,
 }
 
 const COLUMN_ORDER_KEYS = new Set(['ver', 'tagAction', ...Object.keys(COLUMN_LABELS)])

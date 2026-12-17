@@ -90,7 +90,7 @@ function TableRowsComponent<T>({ columns, data, rowKey }: TableRowsProps<T>) {
             <td
               key={column.key}
               data-col-key={column.key}
-              className={cn('h-11 px-4 align-middle text-txt-secondary', column.cellClassName)}
+              className={cn('h-11 overflow-hidden px-4 align-middle text-txt-secondary', column.cellClassName)}
             >
               {column.render(row)}
             </td>
@@ -526,7 +526,7 @@ export function Table<T>({
                       column.headerClassName,
                     )}
                   >
-                    <div className="flex items-center gap-1">
+                    <div className="flex min-w-0 items-center gap-1 overflow-hidden">
                       {dragEnabled && (
                         <GripVertical
                           aria-hidden="true"
@@ -537,7 +537,7 @@ export function Table<T>({
                           )}
                         />
                       )}
-                      <span className="min-w-0 flex-1">
+                      <span className="min-w-0 flex-1 overflow-hidden">
                         {column.headerRender ? column.headerRender() : column.header}
                       </span>
                     </div>
