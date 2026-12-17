@@ -5,16 +5,17 @@ import {
   Download,
   Eye,
   FileText,
+  Info,
   RefreshCw,
   Search,
   SlidersHorizontal,
   Tag as TagIcon,
   X,
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
-import { Button, Card, Input, Modal, StatusBadge, Table, useToast, type Column } from '@/design-system'
+import { Button, Card, Input, Modal, StatusBadge, Table, useToast, type Column, type ColumnDropSide } from '@/design-system'
 import {
   TagChip,
   TagDropdown,
@@ -118,6 +119,60 @@ function formatCnpjCpf(value: string | null | undefined) {
   if (digits.length === 14) return digits.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5')
   if (digits.length === 11) return digits.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4')
   return String(value ?? '') || '-'
+}
+
+const COLUMN_DEFAULT_WIDTHS: Record<string, number> = {
+  sel: 48,
+  ver: 64,
+  emissao: 112,
+  numero: 140,
+  valor: 124,
+  chave: 330,
+  situacao: 132,
+  etiquetas: 190,
+  emitente: 210,
+  destinatario: 210,
+  nome: 230,
+  tipo: 120,
+  tagAction: 92,
+}
+
+const COLUMN_ORDER_KEYS = new Set(['ver', 'tagAction', ...Object.keys(COLUMN_LABELS)])
+
+function normalizeColumnOrder(raw: unknown, defaultOrder: string[]): string[] {
+  const fromStorage = Array.isArray(raw)
+    ? raw.filter((key): key is string => typeof key === 'string' && COLUMN_ORDER_KEYS.has(key))
+    : []
+  const base = fromStorage.length ? fromStorage : defaultOrder
+  const next = base.filter((key, index) => base.indexOf(key) === index)
+  if (!next.includes('ver')) next.unshift('ver')
+  if (!next.includes('tagAction')) next.push('tagAction')
+  return next
+}
+
+function loadSavedColumns(storageKey: string, defaultOrder: string[]): string[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(storageKey) || 'null')
+    return normalizeColumnOrder(raw, defaultOrder)
+  } catch {
+    return normalizeColumnOrder(null, defaultOrder)
+  }
+}
+
+function loadSavedWidths(storageKey: string): Record<string, number> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(`${storageKey}:widths`) || 'null')
+    if (!raw || typeof raw !== 'object') return {}
+    const next: Record<string, number> = {}
+    for (const [key, value] of Object.entries(raw)) {
+      if (key in COLUMN_DEFAULT_WIDTHS && typeof value === 'number' && Number.isFinite(value) && value >= 40) {
+        next[key] = value
+      }
+    }
+    return next
+  } catch {
+    return {}
+  }
 }
 
 type SortState = 'issue_desc' | 'issue_asc' | 'valor_desc' | 'valor_asc'
@@ -248,28 +303,28 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   const [selectionVersion, setSelectionVersion] = useState(0)
   const { data: job } = useTagJob(jobId)
 
+  const defaultColumnOrder = useMemo(
+    () => normalizeColumnOrder(null, ['ver', ...cfg.defaultColumns, 'tagAction']),
+    [cfg],
+  )
   const colStorageKey = `myxml-cols-v3-${profile?.id ?? 'anon'}-${types.join('-')}-${activeTab ?? 'all'}`
-  const [visibleCols, setVisibleCols] = useState<string[]>(() => {
-    try {
-      const raw = JSON.parse(localStorage.getItem(colStorageKey) || 'null')
-      return Array.isArray(raw) && raw.length ? raw : cfg.defaultColumns
-    } catch {
-      return cfg.defaultColumns
-    }
-  })
-  const [colWidths, setColWidths] = useState<Record<string, number>>(() => {
-    try {
-      const raw = JSON.parse(localStorage.getItem(`${colStorageKey}:widths`) || 'null')
-      return raw && typeof raw === 'object' ? (raw as Record<string, number>) : {}
-    } catch {
-      return {}
-    }
-  })
+  const columnStorageKeyRef = useRef(colStorageKey)
+  const skipColumnSaveRef = useRef(false)
+  const skipWidthSaveRef = useRef(false)
+  const [visibleCols, setVisibleCols] = useState<string[]>(() => loadSavedColumns(colStorageKey, defaultColumnOrder))
+  const [colWidths, setColWidths] = useState<Record<string, number>>(() => loadSavedWidths(colStorageKey))
   const [colManagerOpen, setColManagerOpen] = useState(false)
   const [colSearch, setColSearch] = useState('')
   const colManagerRef = useRef<HTMLDivElement | null>(null)
   const filtrosBtnRef = useRef<HTMLButtonElement | null>(null)
-  const [dragColKey, setDragColKey] = useState<string | null>(null)
+  const columnHintStorageKey = `myxml-col-hint-dismissed-${profile?.id ?? 'anon'}`
+  const [columnHintDismissed, setColumnHintDismissed] = useState(() => {
+    try {
+      return localStorage.getItem(columnHintStorageKey) === '1'
+    } catch {
+      return false
+    }
+  })
 
   const filtersKey = JSON.stringify(filters)
   const manifestacaoEnabled = Boolean(facets?.manifestacao_enabled)
@@ -324,10 +379,33 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   }, [colManagerOpen])
 
   useEffect(() => {
-    localStorage.setItem(colStorageKey, JSON.stringify(visibleCols))
+    if (columnStorageKeyRef.current === colStorageKey) return
+    columnStorageKeyRef.current = colStorageKey
+    skipColumnSaveRef.current = true
+    skipWidthSaveRef.current = true
+    setVisibleCols(loadSavedColumns(colStorageKey, defaultColumnOrder))
+    setColWidths(loadSavedWidths(colStorageKey))
+  }, [colStorageKey, defaultColumnOrder])
+
+  useEffect(() => {
+    if (skipColumnSaveRef.current) {
+      skipColumnSaveRef.current = false
+      return
+    }
+    if (columnStorageKeyRef.current !== colStorageKey) return
+    try {
+      localStorage.setItem(colStorageKey, JSON.stringify(visibleCols))
+    } catch {
+      // storage indisponível: ignora
+    }
   }, [colStorageKey, visibleCols])
 
   useEffect(() => {
+    if (skipWidthSaveRef.current) {
+      skipWidthSaveRef.current = false
+      return
+    }
+    if (columnStorageKeyRef.current !== colStorageKey) return
     try {
       localStorage.setItem(`${colStorageKey}:widths`, JSON.stringify(colWidths))
     } catch {
@@ -887,21 +965,42 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
 
   function toggleColumn(key: string, show: boolean) {
     setVisibleCols((prev) => {
-      if (show) return prev.includes(key) ? prev : [...prev, key]
+      if (show) {
+        if (prev.includes(key)) return prev
+        const next = [...prev]
+        const tagActionIndex = next.indexOf('tagAction')
+        if (tagActionIndex >= 0) next.splice(tagActionIndex, 0, key)
+        else next.push(key)
+        return next
+      }
       return prev.filter((k) => k !== key)
     })
   }
 
-  function moveColumn(from: string, to: string) {
+  function moveColumn(from: string, to: string, side: ColumnDropSide) {
     setVisibleCols((prev) => {
-      const fromIdx = prev.indexOf(from)
-      const toIdx = prev.indexOf(to)
-      if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return prev
-      const next = [...prev]
-      next.splice(fromIdx, 1)
-      next.splice(toIdx, 0, from)
+      if (from === to || !prev.includes(from) || !prev.includes(to)) return prev
+      const next = prev.filter((key) => key !== from)
+      const targetIndex = next.indexOf(to)
+      if (targetIndex < 0) return prev
+      next.splice(side === 'before' ? targetIndex : targetIndex + 1, 0, from)
+      if (next.length === prev.length && next.every((key, index) => key === prev[index])) return prev
       return next
     })
+  }
+
+  function restoreDefaultColumns() {
+    setVisibleCols(defaultColumnOrder)
+    setColWidths({})
+  }
+
+  function dismissColumnHint() {
+    setColumnHintDismissed(true)
+    try {
+      localStorage.setItem(columnHintStorageKey, '1')
+    } catch {
+      // storage indisponível: ignora
+    }
   }
 
   function cycleSort(key: 'emissao' | 'valor') {
@@ -909,49 +1008,6 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
     const atual = fluxo.indexOf(sort)
     const proximo = fluxo[(atual + 1) % fluxo.length]
     setSort(proximo || 'issue_desc')
-  }
-
-  function iniciarResize(key: string, event: ReactPointerEvent<HTMLSpanElement>) {
-    event.preventDefault()
-    event.stopPropagation()
-    const inicioX = event.clientX
-    const larguraInicial = colWidths[key] ?? 160
-    const aoMover = (e: PointerEvent) => {
-      const largura = Math.max(80, Math.min(640, larguraInicial + (e.clientX - inicioX)))
-      setColWidths((prev) => ({ ...prev, [key]: largura }))
-    }
-    const aoSoltar = () => {
-      window.removeEventListener('pointermove', aoMover)
-      window.removeEventListener('pointerup', aoSoltar)
-    }
-    window.addEventListener('pointermove', aoMover)
-    window.addEventListener('pointerup', aoSoltar)
-  }
-
-  function dragStartColumn(key: string) {
-    return (event: ReactDragEvent<HTMLTableCellElement>) => {
-      setDragColKey(key)
-      event.dataTransfer.effectAllowed = 'move'
-      try {
-        event.dataTransfer.setData('text/plain', key)
-      } catch {
-        // alguns navegadores bloqueiam setData fora de dragstart confiável
-      }
-    }
-  }
-
-  function dragOverColumn(event: ReactDragEvent<HTMLTableCellElement>) {
-    event.preventDefault()
-    event.dataTransfer.dropEffect = 'move'
-  }
-
-  function dropOnColumn(key: string) {
-    return (event: ReactDragEvent<HTMLTableCellElement>) => {
-      event.preventDefault()
-      const origem = dragColKey ?? event.dataTransfer.getData('text/plain')
-      if (origem) moveColumn(origem, key)
-      setDragColKey(null)
-    }
   }
 
   const columns = useMemo<Column<DocumentItem>[]>(() => {
@@ -990,8 +1046,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
       header: 'Emissão',
       headerRender: () => (
         <button type="button" className="font-semibold focus-ring"
-          onClick={() => cycleSort('emissao')}
-          title="Ordenar por emissão">
+          onClick={() => cycleSort('emissao')}>
           {sort === 'issue_desc' ? 'Emissão ↓' : sort === 'issue_asc' ? 'Emissão ↑' : 'Emissão'}
         </button>
       ),
@@ -1006,7 +1061,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
       headerRender: () => (
         <button type="button" className="font-semibold focus-ring"
           disabled={source !== 'document_index'}
-          title="Ordenação por valor requer a consulta indexada"
+          aria-description={source !== 'document_index' ? 'Ordenação por valor requer a consulta indexada' : undefined}
           onClick={() => cycleSort('valor')}>
           {sort === 'valor_desc' ? 'Valor ↓' : sort === 'valor_asc' ? 'Valor ↑' : 'Valor'}
         </button>
@@ -1142,39 +1197,31 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
         )
       },
     })
-    const fixasIniciais = cols.filter((col) => col.key === 'sel' || col.key === 'ver')
-    const acaoFinal = cols.filter((col) => col.key === 'tagAction')
-    const usuario = cols
-      .filter((col) => col.key in COLUMN_LABELS)
-      .sort((a, b) => visibleCols.indexOf(a.key) - visibleCols.indexOf(b.key))
-    return [...fixasIniciais, ...usuario, ...acaoFinal].map((col) => {
-      if (!(col.key in COLUMN_LABELS)) return col
-      const label = COLUMN_LABELS[col.key]
-      return {
-        ...col,
-        size: colWidths[col.key],
-        draggable: true,
-        onDragStart: dragStartColumn(col.key),
-        onDragOver: dragOverColumn,
-        onDrop: dropOnColumn(col.key),
-        onDragEnd: () => setDragColKey(null),
-        headerClassName: `relative ${col.headerClassName ?? ''}`.trim(),
-        headerRender: () => (
-          <div className="flex items-center gap-1 pr-2">
-            {col.headerRender ? col.headerRender() : col.header}
-            <span
-              role="separator"
-              aria-orientation="vertical"
-              aria-label={`Redimensionar coluna ${label}`}
-              title="Arraste para redimensionar"
-              onPointerDown={(e) => iniciarResize(col.key, e)}
-              className="absolute right-0 top-0 h-full w-1.5 cursor-col-resize select-none hover:bg-accent/40"
-            />
-          </div>
-        ),
-      }
+    const orderIndex = (key: string) => {
+      const index = visibleCols.indexOf(key)
+      return index < 0 ? Number.MAX_SAFE_INTEGER : index
+    }
+    const ordenadas = [...cols].sort((a, b) => {
+      if (a.key === 'sel') return -1
+      if (b.key === 'sel') return 1
+      return orderIndex(a.key) - orderIndex(b.key)
     })
-  }, [items, selecao.state, visibleCols, colWidths, sort, compactKey, tags, tagOverlay, source, dragColKey, tagMenuOpen, total, allSelected, someSelected])
+    return ordenadas.map((col) => ({
+      ...col,
+      ariaLabel: col.key === 'sel'
+        ? 'Seleção'
+        : col.key === 'ver'
+          ? 'Ver nota'
+          : col.key === 'tagAction'
+            ? 'Etiquetar'
+            : COLUMN_LABELS[col.key] ?? col.header,
+      size: colWidths[col.key] ?? COLUMN_DEFAULT_WIDTHS[col.key],
+      minSize: col.key === 'sel' ? 48 : 80,
+      maxSize: 640,
+      draggable: col.key !== 'sel',
+      resizable: true,
+    }))
+  }, [items, selecao.state, visibleCols, colWidths, sort, compactKey, tags, tagOverlay, source, tagMenuOpen, total, allSelected, someSelected])
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
   const tagsAtuaisDetalhe = detailItem
@@ -1376,8 +1423,8 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
                   )}
                   <div className="mt-3 flex items-center justify-between border-t pt-2">
                     <button type="button" className="text-xs underline focus-ring"
-                      onClick={() => setVisibleCols(cfg.defaultColumns)}>
-                      Restaurar padrões
+                      onClick={restoreDefaultColumns}>
+                      Restaurar colunas padrão
                     </button>
                     <Button variant="secondary" size="sm" onClick={() => setColManagerOpen(false)}>Fechar</Button>
                   </div>
@@ -1463,6 +1510,25 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
           </div>
         </div>
 
+        {!columnHintDismissed && (
+          <div
+            role="note"
+            className="flex items-center gap-2 rounded-sm border border-line bg-subtle px-3 py-1.5 text-xs text-txt-muted"
+          >
+            <Info className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 flex-1">Arraste os títulos das colunas para reorganizá-las.</span>
+            <button
+              type="button"
+              onClick={dismissColumnHint}
+              aria-label="Fechar dica"
+              title="Fechar dica"
+              className="rounded-sm px-1 text-sm leading-none text-txt-muted hover:bg-hover hover:text-txt-primary focus-ring"
+            >
+              <span aria-hidden="true">×</span>
+            </button>
+          </div>
+        )}
+
         {error ? (
           <Card className="p-8 text-center">
             <p className="text-sm font-medium text-txt-primary">Não foi possível carregar os documentos.</p>
@@ -1473,7 +1539,13 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
           </Card>
         ) : (
           <Card className="overflow-hidden p-0">
-            <Table<DocumentItem> columns={columns} data={items} rowKey={keyOf} isLoading={loading}
+            <Table<DocumentItem>
+              columns={columns}
+              data={items}
+              rowKey={keyOf}
+              isLoading={loading}
+              onColumnReorder={moveColumn}
+              onColumnResize={(key, width) => setColWidths((prev) => ({ ...prev, [key]: width }))}
               empty={
                 <div className="p-8 text-center text-sm text-[var(--ink-muted)]">
                   <p>Nenhum documento no período.</p>
@@ -1481,7 +1553,8 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
                     <Link to={consultaHref} className="mt-2 inline-block underline">Usar Consulta completa para buscar na SEFAZ</Link>
                   )}
                 </div>
-              } />
+              }
+            />
           </Card>
         )}
 

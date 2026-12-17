@@ -141,6 +141,7 @@ function renderExplorer(entry = '/documentos/nfce') {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  localStorage.clear()
   listQueryMock.mockRejectedValue(new Error('index off'))
   listMock.mockResolvedValue({ items: [doc('1000', 100), doc('1001', 200)], total: 2, page: 1, pageSize: 15, valorTotal: null, source: 'legacy' })
   tagsListMock.mockResolvedValue([
@@ -458,7 +459,137 @@ describe('Gerenciador de colunas', () => {
     await userEvent.click(within(painel).getByRole('checkbox', { name: 'Valor' }))
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Valor' })).not.toBeInTheDocument())
 
-    await userEvent.click(within(painel).getByRole('button', { name: 'Restaurar padrões' }))
+    await userEvent.click(within(painel).getByRole('button', { name: 'Restaurar colunas padrão' }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Valor' })).toBeInTheDocument())
+  })
+})
+
+describe('Cabeçalho interativo da tabela', () => {
+  function headerKeys() {
+    return Array.from(document.querySelectorAll('thead th[data-col-key]')).map((th) => th.getAttribute('data-col-key'))
+  }
+
+  function bodyRowKeys() {
+    const firstRow = document.querySelector('tbody tr')
+    return firstRow
+      ? Array.from(firstRow.querySelectorAll('td[data-col-key]')).map((td) => td.getAttribute('data-col-key'))
+      : []
+  }
+
+  it('mostra dica de reorganização, fecha e lembra a escolha no localStorage', async () => {
+    const { unmount } = renderExplorer()
+    await screen.findAllByText('1000 / 1')
+
+    const dica = screen.getByRole('note')
+    expect(dica).toHaveTextContent('Arraste os títulos das colunas para reorganizá-las.')
+    await userEvent.click(screen.getByRole('button', { name: 'Fechar dica' }))
+    expect(screen.queryByRole('note')).not.toBeInTheDocument()
+    expect(localStorage.getItem('myxml-col-hint-dismissed-user-1')).toBe('1')
+
+    unmount()
+    renderExplorer()
+    await screen.findAllByText('1000 / 1')
+    expect(screen.queryByRole('note')).not.toBeInTheDocument()
+  })
+
+  it('exibe alças, tooltips, divisores e mantém a seleção fixa na primeira coluna', async () => {
+    renderExplorer()
+    await screen.findAllByText('1000 / 1')
+
+    expect(headerKeys()[0]).toBe('sel')
+    expect(screen.queryByTestId('drag-handle-sel')).not.toBeInTheDocument()
+    expect(screen.getByTestId('drag-handle-emissao')).toBeInTheDocument()
+
+    const selHeader = document.querySelector('th[data-col-key="sel"]')
+    expect(selHeader).not.toHaveAttribute('aria-grabbed')
+    expect(selHeader).not.toHaveAttribute('title', 'Arraste para mover')
+
+    const emissao = screen.getByRole('columnheader', { name: /Emissão/ })
+    expect(emissao).toHaveAttribute('title', 'Arraste para mover')
+    expect(emissao).toHaveAttribute('aria-grabbed', 'false')
+    expect(emissao).toHaveAttribute('tabindex', '0')
+
+    const divisor = screen.getByRole('separator', { name: 'Redimensionar coluna Emissão' })
+    expect(divisor).toHaveAttribute('title', 'Arraste para redimensionar')
+  })
+
+  it('reordena com Alt + setas, alinha linhas e persiste a ordem', async () => {
+    renderExplorer()
+    await screen.findAllByText('1000 / 1')
+    expect(headerKeys().slice(0, 4)).toEqual(['sel', 'ver', 'emissao', 'numero'])
+
+    const emissao = screen.getByRole('columnheader', { name: /Emissão/ })
+    emissao.focus()
+    fireEvent.keyDown(emissao, { key: 'ArrowRight', altKey: true })
+
+    await waitFor(() => expect(headerKeys().slice(0, 4)).toEqual(['sel', 'ver', 'numero', 'emissao']))
+    expect(bodyRowKeys().slice(0, 4)).toEqual(['sel', 'ver', 'numero', 'emissao'])
+    const salvo = JSON.parse(localStorage.getItem('myxml-cols-v3-user-1-nfce-all') || '[]') as string[]
+    expect(salvo.indexOf('numero')).toBeLessThan(salvo.indexOf('emissao'))
+  })
+
+  it('arrasta coluna com indicador visual e aplica a nova ordem ao soltar', async () => {
+    renderExplorer()
+    await screen.findAllByText('1000 / 1')
+
+    const emissao = document.querySelector('th[data-col-key="emissao"]') as HTMLTableCellElement
+    const numero = document.querySelector('th[data-col-key="numero"]') as HTMLTableCellElement
+    emissao.getBoundingClientRect = () => ({ left: 200, right: 312, top: 0, bottom: 40, width: 112, height: 40, x: 200, y: 0, toJSON: () => ({}) })
+    numero.getBoundingClientRect = () => ({ left: 312, right: 452, top: 0, bottom: 40, width: 140, height: 40, x: 312, y: 0, toJSON: () => ({}) })
+
+    fireEvent.pointerDown(emissao, { clientX: 240, clientY: 10, pointerId: 1, button: 0, pointerType: 'mouse' })
+    fireEvent.pointerMove(window, { clientX: 430, clientY: 10, pointerId: 1, pointerType: 'mouse' })
+
+    await waitFor(() => expect(screen.getByTestId('column-drop-indicator')).toBeInTheDocument())
+    expect(emissao.className).toContain('opacity-60')
+
+    fireEvent.pointerUp(window, { clientX: 430, clientY: 10, pointerId: 1, pointerType: 'mouse' })
+    await waitFor(() => expect(headerKeys().slice(0, 4)).toEqual(['sel', 'ver', 'numero', 'emissao']))
+    expect(bodyRowKeys().slice(0, 4)).toEqual(['sel', 'ver', 'numero', 'emissao'])
+  })
+
+  it('redimensiona coluna pelo divisor respeitando o mínimo e persiste a largura', async () => {
+    renderExplorer()
+    await screen.findAllByText('1000 / 1')
+
+    const divisor = screen.getByRole('separator', { name: 'Redimensionar coluna Número' })
+    fireEvent.pointerDown(divisor, { clientX: 300, clientY: 10, pointerId: 1, button: 0, pointerType: 'mouse' })
+    fireEvent.pointerMove(window, { clientX: 380, clientY: 10, pointerId: 1, pointerType: 'mouse' })
+    fireEvent.pointerUp(window, { clientX: 380, clientY: 10, pointerId: 1, pointerType: 'mouse' })
+
+    await waitFor(() => {
+      const larguras = JSON.parse(localStorage.getItem('myxml-cols-v3-user-1-nfce-all:widths') || '{}') as Record<string, number>
+      expect(larguras.numero).toBe(220)
+    })
+    const col = document.querySelector('colgroup col') as HTMLTableColElement
+    expect(col).toBeTruthy()
+
+    const divisor2 = screen.getByRole('separator', { name: 'Redimensionar coluna Número' })
+    fireEvent.pointerDown(divisor2, { clientX: 300, clientY: 10, pointerId: 2, button: 0, pointerType: 'mouse' })
+    fireEvent.pointerMove(window, { clientX: -100, clientY: 10, pointerId: 2, pointerType: 'mouse' })
+    fireEvent.pointerUp(window, { clientX: -100, clientY: 10, pointerId: 2, pointerType: 'mouse' })
+
+    await waitFor(() => {
+      const larguras = JSON.parse(localStorage.getItem('myxml-cols-v3-user-1-nfce-all:widths') || '{}') as Record<string, number>
+      expect(larguras.numero).toBe(80)
+    })
+  })
+
+  it('restaura colunas padrão e limpa larguras personalizadas', async () => {
+    localStorage.setItem('myxml-cols-v3-user-1-nfce-all', JSON.stringify(['ver', 'numero', 'emissao', 'tagAction']))
+    localStorage.setItem('myxml-cols-v3-user-1-nfce-all:widths', JSON.stringify({ numero: 260 }))
+    renderExplorer()
+    await screen.findAllByText('1000 / 1')
+    expect(headerKeys().slice(0, 4)).toEqual(['sel', 'ver', 'numero', 'emissao'])
+
+    await userEvent.click(screen.getByRole('button', { name: 'Colunas' }))
+    const painel = await screen.findByRole('dialog', { name: 'Colunas' })
+    await userEvent.click(within(painel).getByRole('button', { name: 'Restaurar colunas padrão' }))
+
+    await waitFor(() => expect(headerKeys().slice(0, 4)).toEqual(['sel', 'ver', 'emissao', 'numero']))
+    await waitFor(() => {
+      const larguras = JSON.parse(localStorage.getItem('myxml-cols-v3-user-1-nfce-all:widths') || '{}') as Record<string, number>
+      expect(larguras).toEqual({})
+    })
   })
 })
