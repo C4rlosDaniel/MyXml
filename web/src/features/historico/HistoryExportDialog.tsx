@@ -1,5 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog'
-import { AlertCircle, AlertTriangle, Download, X } from 'lucide-react'
+import { AlertCircle, AlertTriangle, Download, Loader2, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button, useToast } from '@/design-system'
 import {
@@ -437,10 +437,21 @@ export function HistoryExportDialog({
                           disabled={exporting}
                           className="h-4 w-4 flex-none accent-accent"
                         />
-                        <span className="min-w-0 truncate">
-                          {category.label || moduleLabel(category.module)} (
-                          {countsLoading ? '...' : (Number(category.count) || 0).toLocaleString('pt-BR')})
-                        </span>
+                        {countsLoading ? (
+                          <>
+                            <span className="min-w-0 truncate">
+                              {category.label || moduleLabel(category.module)}
+                            </span>
+                            <Loader2
+                              className="ml-auto h-3.5 w-3.5 flex-none animate-spin text-txt-muted"
+                              aria-hidden="true"
+                            />
+                          </>
+                        ) : (
+                          <span className="min-w-0 truncate">
+                            {`${category.label || moduleLabel(category.module)} (${(Number(category.count) || 0).toLocaleString('pt-BR')})`}
+                          </span>
+                        )}
                       </label>
                     )
                   })}
