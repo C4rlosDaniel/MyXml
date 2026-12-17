@@ -4,7 +4,6 @@ import { useNavigate } from 'react-router-dom'
 import {
   Button,
   Card,
-  Input,
   Modal,
   StatusBadge,
   Table,
@@ -38,6 +37,7 @@ export function NfePage() {
   const [running, setRunning] = useState(false)
   const [progress, setProgress] = useState(0)
   const [jobStatus, setJobStatus] = useState('')
+  const [jobMessage, setJobMessage] = useState<string | null>(null)
   const [log, setLog] = useState<string[]>([])
   const [notes, setNotes] = useState<NfeNote[]>([])
   const [selected, setSelected] = useState<NfeNote | null>(null)
@@ -91,6 +91,7 @@ export function NfePage() {
     setRunning(false)
     setProgress(0)
     setJobStatus('')
+    setJobMessage(null)
     setLog([])
     setNotes([])
     jobIdRef.current = null
@@ -154,6 +155,8 @@ export function NfePage() {
     const runId = ++runIdRef.current
     setRunning(true)
     setProgress(0)
+    setJobStatus('')
+    setJobMessage(null)
     setNotes([])
     setLog([`[${new Date().toLocaleTimeString('pt-BR')}] Consultando a SEFAZ (Ambiente Nacional)...`])
     beginDownload(cancelar)
@@ -180,6 +183,7 @@ export function NfePage() {
         if (runId !== runIdRef.current) return
         setProgress(job.progresso ?? 0)
         setJobStatus(String(job.status ?? ''))
+        setJobMessage(job.mensagem?.trim() || null)
         if (job.log) setLog(String(job.log).split('\n').filter(Boolean))
 
         // O servidor pausa a etapa para não estourar limites da plataforma.
@@ -352,6 +356,36 @@ export function NfePage() {
     },
   ]
 
+  const jobFailed = jobStatus === 'falhou'
+  const jobWarning = jobStatus === 'com_erros' || jobStatus === 'interrompido'
+  const jobStatusLabel =
+    jobStatus === 'falhou'
+      ? 'falhou'
+      : jobStatus === 'com_erros'
+        ? 'concluída com erros'
+        : jobStatus === 'interrompido'
+          ? 'pausada'
+          : jobStatus === 'concluido'
+            ? 'concluída'
+            : ''
+  const progressBarClass = jobFailed
+    ? 'bg-danger'
+    : jobWarning
+      ? 'bg-warning'
+      : 'bg-accent'
+  const jobMessageTitle = jobFailed
+    ? 'Busca não concluída'
+    : jobStatus === 'com_erros'
+      ? 'Busca concluída com erros'
+      : jobStatus === 'interrompido'
+        ? 'Busca pausada para continuar'
+        : 'Resumo da busca'
+  const jobMessageClass = jobFailed
+    ? 'border-danger-border bg-danger-soft text-danger-fg'
+    : jobWarning
+      ? 'border-warning-border bg-warning-soft text-warning-fg'
+      : 'border-info-border bg-info-soft text-info-fg'
+
   return (
     <div>
       <header className="mb-6 flex flex-wrap items-start justify-between gap-3">
@@ -445,19 +479,29 @@ export function NfePage() {
               </p>
             </div>
             <span className="tabular text-xs text-txt-muted">
-              {progress}%{(jobStatus === 'com_erros' || jobStatus === 'falhou') ? ' · falhou' : ''}
+              {progress}%{jobStatusLabel ? ` · ${jobStatusLabel}` : ''}
             </span>
           </div>
           <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-line">
             <div
-              className={`h-full rounded-full transition-[width] duration-150 ${jobStatus === 'com_erros' || jobStatus === 'falhou' ? 'bg-danger' : 'bg-accent'}`}
+              className={`h-full rounded-full transition-[width] duration-150 ${progressBarClass}`}
               style={{ width: `${progress}%` }}
               role="progressbar"
               aria-valuenow={progress}
               aria-valuemin={0}
               aria-valuemax={100}
+              aria-label="Progresso da busca de NF-e"
             />
           </div>
+          {jobMessage && (
+            <div
+              role={jobFailed ? 'alert' : 'status'}
+              className={`mt-3 rounded-sm border px-3 py-2 text-xs ${jobMessageClass}`}
+            >
+              <p className="font-semibold">{jobMessageTitle}</p>
+              <p className="mt-1 break-words leading-snug opacity-90">{jobMessage}</p>
+            </div>
+          )}
           <div
             ref={logRef}
             className="mt-5 max-h-[260px] min-h-[145px] overflow-y-auto rounded-sm border border-line bg-subtle p-4 font-mono text-xs text-txt-secondary"
@@ -474,9 +518,14 @@ export function NfePage() {
           <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
             <div>
               <h2 className="flex items-center gap-2 text-sm font-semibold text-txt-primary">
-                <FileText className="h-4 w-4" /> NF-e recebidas nesta tentativa
+                <FileText className="h-4 w-4" /> NF-e recebidas
               </h2>
-              <p className="mt-1 text-xs text-txt-muted">Mostra as NF-e localizadas e armazenadas para esta empresa, inclusive quando a SEFAZ entrega somente os metadados do resumo.</p>
+              <p className="mt-1 text-xs text-txt-muted">
+                Mostra as NF-e armazenadas para esta empresa no mês selecionado
+                {period ? ` (${period})` : ''}, inclusive quando a SEFAZ entrega somente os
+                metadados do resumo. A consulta à SEFAZ é por NSU e pode baixar documentos de
+                outros meses.
+              </p>
             </div>
             <Button variant="secondary" size="sm" onClick={() => carregarNotas()}>
               <RefreshCw className="h-4 w-4" /> Atualizar lista
@@ -487,7 +536,13 @@ export function NfePage() {
             data={notes}
             rowKey={(row) => row.id}
             className="max-h-[420px] min-w-0"
-            empty={<p className="py-6 text-center text-sm text-txt-muted">Nenhuma NF-e encontrada ainda. Clique em Buscar NF-e para consultar.</p>}
+            empty={
+              <p className="py-6 text-center text-sm text-txt-muted">
+                Nenhuma NF-e encontrada no mês selecionado{period ? ` (${period})` : ''}. A
+                consulta à SEFAZ é por NSU e pode baixar notas de outros meses; ajuste o
+                filtro “Mês das NF-e já baixadas” para consultá-las.
+              </p>
+            }
           />
         </Card>
         </div>

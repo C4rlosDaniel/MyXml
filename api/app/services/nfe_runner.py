@@ -371,8 +371,19 @@ def executar(job_id: str) -> None:
     if not job or job.get("status") != "executando":
         return
 
+    linhas: list[str] = []
+
     def falhar(mensagem: str) -> None:
-        _atualizar(job_id, status="falhou", mensagem=mensagem, finished_at=_agora())
+        linha_falha = f"Falha: {mensagem}"
+        if not linhas or linhas[-1] != linha_falha:
+            linhas.append(linha_falha)
+        _atualizar(
+            job_id,
+            status="falhou",
+            mensagem=mensagem,
+            log="\n".join(linhas[-150:]),
+            finished_at=_agora(),
+        )
         logger.error("job NF-e %s falhou: %s", job_id, mensagem)
 
     if not settings.nfe_enabled:
@@ -405,7 +416,6 @@ def executar(job_id: str) -> None:
     ja_existiam = 0
     erros = 0
     ignoradas_pertencimento = 0
-    linhas: list[str] = []
 
     def _cancelado() -> bool:
         nonlocal ultima_verificacao, ultimo_heartbeat, cancelado_cache
@@ -933,7 +943,7 @@ def executar(job_id: str) -> None:
         if ignoradas_pertencimento:
             mensagem += f" {ignoradas_pertencimento} documento(s) ignorado(s) por não pertencer(em) ao CNPJ."
         if erros > 0 and parou_em is None:
-            mensagem += f" Houve erro(s) em item(ns), mas o NSU avan?ou at? {ultimo_ok}; a pr?xima busca continua do pr?ximo NSU."
+            mensagem += f" Houve {erros} item(ns) com erro, mas o NSU avançou até {ultimo_ok}; a próxima busca continua do próximo NSU."
         if parou_em is not None:
             if classificacao_erro == "rejeicao_cadastro":
                 mensagem += (
@@ -949,8 +959,9 @@ def executar(job_id: str) -> None:
                 mensagem += (
                     f" A busca parou no NSU {parou_em}; inicie novamente para continuar."
                 )
-        # Em erro, a barra NAO pode mostrar 100% de sucesso.
-        progresso_final = 100 if status_final == "concluido" else progresso_atual
+        # Item com erro (quarentena, resumo pendente etc.) encerra a fila com alerta:
+        # a barra só chega a 100% quando o loop percorreu toda a fila sem parar em falha.
+        progresso_final = 100 if parou_em is None else progresso_atual
         _atualizar_sync_state(
             client,
             company_id=empresa,
@@ -994,8 +1005,16 @@ def executar(job_id: str) -> None:
         logger.info("job NF-e %s pausado para continuar", job_id)
     except ExecucaoCancelada:
         logger.info("job NF-e %s encerrado pelo usuário", job_id)
-    except Exception:  # noqa: BLE001 - traduz falha para o usuario
+    except Exception as exc:  # noqa: BLE001 - traduz falha para o usuario
         logger.exception("job NF-e %s falhou", job_id)
+        detalhe = f"{type(exc).__name__}: {str(exc).strip()}"[:300]
+        mensagem = "Não foi possível concluir a busca."
+        if baixadas:
+            mensagem += f" {baixadas} nota(s) já baixada(s) foram preservadas."
+        mensagem += " Tente novamente em instantes."
+        linha_falha = f"Falha inesperada: {detalhe}"
+        if not linhas or linhas[-1] != linha_falha:
+            linhas.append(linha_falha)
         try:
             _atualizar_sync_state(
                 client,
@@ -1013,7 +1032,7 @@ def executar(job_id: str) -> None:
             baixadas=baixadas,
             ja_existiam=ja_existiam,
             erros=erros,
-            mensagem="N?o foi poss?vel concluir a busca. Tente novamente em instantes.",
+            mensagem=mensagem,
             log="\n".join(linhas[-150:]),
             finished_at=_agora(),
         )

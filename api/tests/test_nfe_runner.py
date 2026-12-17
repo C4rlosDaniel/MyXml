@@ -320,7 +320,9 @@ def test_falha_no_xml_completo_para_no_nsu_e_preserva_o_salvo(cenario):
     assert cenario.tabelas["nfe_sync_state"][0]["ultimo_nsu"] == 1  # resumo confirmado
     job = cenario.tabelas["nfe_download_runs"][0]
     assert job["status"] == "com_erros"
-    assert "NSU avan?ou at? 1" in job["mensagem"]
+    assert "NSU avançou até 1" in job["mensagem"]
+    assert "1 item(ns) com erro" in job["mensagem"]
+    assert job["progresso"] == 100
     assert "resumo salvo para complementar depois" in job["log"]
     # pendencia registrada so porque o resumo pertence a empresa
     pend = cenario.tabelas.get("nfe_pendencias", [])
@@ -419,6 +421,37 @@ def test_sem_cnpj_nao_chama_a_sefaz(cenario):
     job = cenario.tabelas["nfe_download_runs"][0]
     assert job["status"] == "falhou"
     assert "CNPJ" in job["mensagem"]
+    assert "Falha: " in job["log"] and "CNPJ" in job["log"]
+
+
+def test_falha_inesperada_preserva_nota_e_registra_causa_no_log(cenario, monkeypatch):
+    _job(cenario, nsu_fim=2)
+    FakeDistribuicaoClient.respostas = {
+        1: _resposta(
+            _doc(1, "resNFe_v1.01.xsd", RESUMO),
+            _doc(2, "resNFe_v1.01.xsd", RESUMO),
+        ),
+    }
+    original = nfe_runner._salvar_estado
+    chamadas = {"n": 0}
+
+    def salvar_com_falha(*args, **kwargs):
+        chamadas["n"] += 1
+        if chamadas["n"] >= 2:
+            raise RuntimeError("banco indisponível na gravação do cursor")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(nfe_runner, "_salvar_estado", salvar_com_falha)
+
+    nfe_runner.executar("job-1")
+
+    assert len(cenario.tabelas["nfe_notes"]) == 1
+    job = cenario.tabelas["nfe_download_runs"][0]
+    assert job["status"] == "falhou"
+    assert job["baixadas"] == 1
+    assert "1 nota(s) já baixada(s) foram preservadas" in job["mensagem"]
+    assert "baixada do dia 18/11/26" in job["log"]
+    assert "Falha inesperada: RuntimeError: banco indisponível" in job["log"]
 
 
 def test_cnpj_com_dv_invalido_nao_chama_sefaz_nem_avança_nsu(cenario):

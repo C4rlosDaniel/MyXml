@@ -328,9 +328,17 @@ def cancelar_busca(job_id: str, user: dict = Depends(get_current_user)) -> dict:
     job = status_busca(job_id, user)
     if job.get("status") != "executando":
         return {"message": "Esta execução já havia terminado."}
+    mensagem_cancelamento = "Busca encerrada. O que já foi baixado está salvo."
+    log_atual = str(job.get("log") or "").strip()
+    log_cancelamento = (
+        f"{log_atual}\nBusca encerrada pelo usuário: o que já foi baixado está salvo."
+        if log_atual
+        else "Busca encerrada pelo usuário: o que já foi baixado está salvo."
+    )
     get_supabase_admin().from_("nfe_download_runs").update({
         "status": "falhou",
-        "mensagem": "Busca encerrada. O que já foi baixado está salvo.",
+        "mensagem": mensagem_cancelamento,
+        "log": log_cancelamento[-4000:],
         "finished_at": datetime.now(timezone.utc).isoformat(),
         "atualizado_em": datetime.now(timezone.utc).isoformat(),
     }).eq("id", job_id).execute()
