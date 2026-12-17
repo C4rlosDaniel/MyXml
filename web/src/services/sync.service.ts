@@ -25,6 +25,79 @@ export interface SyncConfig {
   sefazThrottleEnabled: boolean
 }
 
+export type SyncHealthStatus = 'ok' | 'warning' | 'error' | 'running' | 'idle' | 'disabled'
+export type SyncHealthSeverity = 'error' | 'warning' | 'info'
+
+export interface SyncHealthAction {
+  code: string
+  severity: SyncHealthSeverity
+  title: string
+  description: string
+}
+
+export interface SyncHealthError {
+  code: string
+  message: string
+  technical: string | null
+  severity: SyncHealthSeverity
+  document_type?: string
+}
+
+export interface SyncHealthCertificate {
+  cadastrado: boolean
+  status: 'ausente' | 'sem_validade' | 'vencido' | 'vencendo' | 'valido'
+  valido_ate: string | null
+  dias_restantes: number | null
+  label: string
+  message: string
+}
+
+export interface SyncHealthThrottle {
+  paused: boolean
+  blocked: boolean
+  next_allowed_at: string | null
+  last_cstat: string | null
+  consecutive_656: number
+}
+
+export interface SyncHealthItem {
+  document_type: string
+  enabled: boolean
+  status: SyncHealthStatus
+  last_attempt_at: string | null
+  last_success_at: string | null
+  last_job_status: string | null
+  last_error: SyncHealthError | null
+  recommended_action: SyncHealthAction | null
+  throttle: SyncHealthThrottle
+}
+
+export interface SyncHealthSummary {
+  enabled: boolean
+  status: SyncHealthStatus
+  next_run_at: string | null
+  next_type: string | null
+  next_type_index: number
+  active_type_count: number
+  last_cycle_completed_at: string | null
+  manifestacao_ciencia_auto: boolean
+  last_attempt_at: string | null
+  last_success_at: string | null
+  last_error: SyncHealthError | null
+  recommended_action: SyncHealthAction | null
+  certificate: SyncHealthCertificate
+  counts: Record<SyncHealthStatus, number>
+  overdue: boolean
+}
+
+export interface SyncHealth {
+  company_id: string
+  generated_at: string
+  can_authorize: boolean
+  summary: SyncHealthSummary
+  items: SyncHealthItem[]
+}
+
 export const syncService = {
   async config(): Promise<SyncConfig> {
     if (!isApiConfigured) return { manifestacaoEnabled: false, autoSyncEnabled: false, sefazThrottleEnabled: false }
@@ -100,6 +173,10 @@ export const syncService = {
 
   async getAutomation(companyId: string) {
     return apiRequest<Record<string, unknown>>(`/sync/automation?company_id=${encodeURIComponent(companyId)}`)
+  },
+
+  async getHealth(companyId: string): Promise<SyncHealth> {
+    return apiRequest<SyncHealth>(`/sync/health?company_id=${encodeURIComponent(companyId)}`)
   },
 
   async updateAutomation(companyId: string, priorityOrder: string[], types?: Array<{ type: string; enabled: boolean; position: number }>) {

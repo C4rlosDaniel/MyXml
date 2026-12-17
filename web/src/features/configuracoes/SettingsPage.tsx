@@ -22,7 +22,12 @@ import { useAuth } from '@/features/auth/AuthProvider'
 import { useCompany } from '@/features/empresas/CompanyProvider'
 import { formatDate, maskCnpj } from '@/lib/masks'
 import { cadastrosService } from '@/services/cadastros.service'
-import { syncService, type SyncCertificate } from '@/services/sync.service'
+import {
+  syncService,
+  type SyncCertificate,
+  type SyncHealth,
+} from '@/services/sync.service'
+import { SyncHealthPanel } from './SyncHealthPanel'
 
 interface CertificateStatus {
   cadastrado: boolean
@@ -59,15 +64,6 @@ function normalizePreferences(value: unknown): TypePreference[] {
   return result.sort((a, b) => a.position - b.position)
 }
 
-function localDate(value: unknown): string {
-  if (!value) return '—'
-  return new Intl.DateTimeFormat('pt-BR', {
-    dateStyle: 'short',
-    timeStyle: 'medium',
-    timeZone: 'America/Sao_Paulo',
-  }).format(new Date(String(value)))
-}
-
 function certificateState(status: CertificateStatus | null): { label: string; className: string; icon: typeof CheckCircle2 } {
   if (!status?.cadastrado) return { label: 'Não enviado', className: 'border-line bg-subtle text-txt-muted', icon: Info }
   if (!status.validade) return { label: 'Cadastrado no cofre', className: 'border-success-border bg-success-soft text-success-fg', icon: CheckCircle2 }
@@ -96,6 +92,8 @@ export function SettingsPage({ tab = 'geral' }: { tab?: 'geral' | 'busca-automat
   const [preferences, setPreferences] = useState<TypePreference[]>(normalizePreferences(null))
   const [automationStatus, setAutomationStatus] = useState<Record<string, unknown> | null>(null)
   const [automationLoading, setAutomationLoading] = useState(false)
+  const [health, setHealth] = useState<SyncHealth | null>(null)
+  const [healthError, setHealthError] = useState<string | null>(null)
   const [toggleLoading, setToggleLoading] = useState(false)
   const [savingTypes, setSavingTypes] = useState(false)
   const [saveIndicator, setSaveIndicator] = useState<'saved' | 'saving' | 'error'>('saved')
@@ -115,12 +113,8 @@ export function SettingsPage({ tab = 'geral' }: { tab?: 'geral' | 'busca-automat
   const certificateIsValid = (cert: SyncCertificate) => Boolean(cert.validoAte && new Date(cert.validoAte).getTime() > Date.now())
   const selectedCompanies = certificates.filter((cert) => selectedCompanyIds.includes(cert.companyId) && certificateIsValid(cert))
   const statusCompany = certificates.find((cert) => cert.companyId === statusCompanyId) ?? selectedCompanies[0]
-  const statusJobs = Array.isArray(config?.jobs) ? config?.jobs as Array<Record<string, unknown>> : []
   const nextRun = config?.next_run_at ? new Date(String(config.next_run_at)) : null
   const overdue = Boolean(isEnabled && nextRun && nextRun.getTime() < Date.now())
-  const statusLabel = overdue ? 'Atrasada' : isEnabled ? 'Ativa' : 'Desativada'
-  const statusClass = overdue ? 'text-warning-fg bg-warning-soft border-warning-border' : isEnabled ? 'text-success-fg bg-success-soft border-success-border' : 'text-txt-muted bg-subtle border-line'
-  const StatusIcon = overdue ? AlertTriangle : isEnabled ? CheckCircle2 : Info
 
   const loadCertificate = async (companyId: string) => {
     setCertLoading(true)
@@ -135,19 +129,39 @@ export function SettingsPage({ tab = 'geral' }: { tab?: 'geral' | 'busca-automat
 
   const loadAutomation = async (companyId: string) => {
     setAutomationLoading(true)
-    try {
-      const result = await syncService.getAutomation(companyId)
+    setHealthError(null)
+    if (health && health.company_id !== companyId) setHealth(null)
+
+    const [automationResult, healthResult] = await Promise.allSettled([
+      syncService.getAutomation(companyId),
+      syncService.getHealth(companyId),
+    ])
+
+    if (automationResult.status === 'fulfilled') {
+      const result = automationResult.value
       setAutomationStatus(result)
       const loadedConfig = (result.config as Record<string, unknown> | undefined) ?? {}
       const loaded = normalizePreferences(loadedConfig.types)
       setPreferences(loaded)
       setSelectedCompanyIds((prev) => prev.length ? prev : loadedConfig.enabled ? [companyId] : [])
-    } catch {
+    } else {
       setAutomationStatus(null)
       setPreferences(normalizePreferences(null))
-    } finally {
-      setAutomationLoading(false)
     }
+
+    if (healthResult.status === 'fulfilled') {
+      setHealth(healthResult.value)
+    } else {
+      setHealth(null)
+      const reason = healthResult.reason
+      setHealthError(
+        reason instanceof Error
+          ? reason.message
+          : 'Não foi possível consultar a saúde da busca automática.',
+      )
+    }
+
+    setAutomationLoading(false)
   }
 
   useEffect(() => {
@@ -155,6 +169,8 @@ export function SettingsPage({ tab = 'geral' }: { tab?: 'geral' | 'busca-automat
       setCertStatus(null)
       setCertLoading(false)
       setAutomationStatus(null)
+      setHealth(null)
+      setHealthError(null)
       setSelectedCompanyIds([])
       return
     }
@@ -405,40 +421,39 @@ export function SettingsPage({ tab = 'geral' }: { tab?: 'geral' | 'busca-automat
             <p className="mt-2 text-[11px] text-txt-muted">A alteração vale a partir do próximo ciclo completo.</p>
           </section>
 
-          <section className="mt-5 border-t border-line pt-4" aria-live="polite">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-xs font-semibold text-txt-primary">Situação{statusCompany ? ` - ${statusCompany.nomeExibicao || statusCompany.razaoSocial}` : ''}</h3>
-                {selectedCompanies.length > 1 && (
-                  <select aria-label="Empresa do status" value={statusCompany?.companyId ?? ''} onChange={(event) => { setStatusCompanyId(event.target.value); void loadAutomation(event.target.value) }} className="mt-1 h-8 max-w-full rounded border border-line bg-surface px-2 text-xs">
-                    {selectedCompanies.map((company) => <option key={company.companyId} value={company.companyId}>{company.nomeExibicao || company.razaoSocial}</option>)}
-                  </select>
-                )}
-                <span className={`mt-1 inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] ${statusClass}`}><StatusIcon className="h-3.5 w-3.5" />{statusLabel}</span>
-              </div>
-              <button type="button" onClick={() => statusCompanyId && void loadAutomation(statusCompanyId)} disabled={!statusCompanyId || automationLoading} className="inline-flex min-h-10 items-center gap-1 rounded-sm border border-line bg-surface px-2 text-[11px] text-txt-secondary hover:bg-subtle disabled:opacity-50"><RefreshCw className={`h-3.5 w-3.5 ${automationLoading ? 'animate-spin' : ''}`} /> Atualizar</button>
-            </div>
-            {automationLoading ? (
-              <div className="mt-3 flex items-center gap-2 text-xs text-txt-secondary"><Loader2 className="h-4 w-4 animate-spin" /> Carregando status...</div>
-            ) : (
-              <>
-                <div className="mt-3 grid gap-2 text-xs text-txt-secondary sm:grid-cols-2">
-                  <p><span className="text-txt-muted">Etapa atual:</span> {activeOrder.length ? `${Math.min(Number(config?.next_type_index ?? 0) + 1, activeOrder.length)} de ${activeOrder.length} - ${DOC_TYPES.find((item) => item.id === activeOrder[Number(config?.next_type_index ?? 0)]?.type)?.label ?? '—'}` : '—'}</p>
-                  <p><span className="text-txt-muted">Próxima execução:</span> {overdue ? <strong className="text-warning-fg">Atrasada ({localDate(config?.next_run_at)})</strong> : `${localDate(config?.next_run_at)}${nextRun ? ` (${Math.max(0, Math.round((nextRun.getTime() - Date.now()) / 60000))} min)` : ''}`}</p>
-                  <p><span className="text-txt-muted">Próximo tipo:</span> {activeOrder[Number(config?.next_type_index ?? 0)] ? DOC_TYPES.find((item) => item.id === activeOrder[Number(config?.next_type_index ?? 0)].type)?.label : '—'}</p>
-                  <p><span className="text-txt-muted">Último ciclo concluído:</span> {localDate(config?.last_cycle_completed_at)}</p>
-                  {preferences.some((item) => item.type === 'nfe_recebida' && item.enabled) && <p><span className="text-txt-muted">Ciência automática:</span> {config?.manifestacao_ciencia_auto ? 'Ativa' : 'Inativa'}</p>}
-                </div>
-                <div className="mt-3 space-y-1">
-                  <p className="text-[11px] font-medium text-txt-secondary">Por tipo</p>
-                  {activeOrder.map((item) => {
-                    const job = statusJobs.find((entry) => entry.document_type === item.type)
-                    return <div key={item.type} className="flex items-center justify-between gap-2 rounded-sm bg-subtle px-2 py-1.5 text-[11px]"><span>{DOC_TYPES.find((entry) => entry.id === item.type)?.label}</span><span className="text-right text-txt-muted">{job ? `${localDate(job.finished_at || job.created_at)} · ${job.status === 'completed' ? 'concluído' : job.error_message || job.status}` : 'sem execução registrada'}</span></div>
-                  })}
-                </div>
-              </>
-            )}
-          </section>
+          <SyncHealthPanel
+            health={health}
+            loading={automationLoading}
+            error={healthError}
+            onRefresh={() => {
+              const companyId = statusCompany?.companyId
+              if (companyId) void loadAutomation(companyId)
+            }}
+            companyName={
+              statusCompany
+                ? statusCompany.nomeExibicao || statusCompany.razaoSocial
+                : undefined
+            }
+            companySelector={
+              selectedCompanies.length > 1 ? (
+                <select
+                  aria-label="Empresa do painel de saúde"
+                  value={statusCompany?.companyId ?? ''}
+                  onChange={(event) => {
+                    setStatusCompanyId(event.target.value)
+                    void loadAutomation(event.target.value)
+                  }}
+                  className="h-8 max-w-full rounded-sm border border-line bg-surface px-2 text-xs text-txt-primary"
+                >
+                  {selectedCompanies.map((company) => (
+                    <option key={company.companyId} value={company.companyId}>
+                      {company.nomeExibicao || company.razaoSocial}
+                    </option>
+                  ))}
+                </select>
+              ) : undefined
+            }
+          />
         </Card>
       ) : (
         <div className="w-full space-y-5">

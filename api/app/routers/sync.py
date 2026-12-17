@@ -12,7 +12,7 @@ from app.services.certificate_access import authorizable_company_ids
 from app.services import system_settings
 from app.services.supabase_client import get_supabase_admin
 from app.services import action_history_service
-from app.services import sync_orchestration
+from app.services import sync_health, sync_orchestration
 
 router = APIRouter(prefix="/sync", tags=["sync"])
 DOC_TYPES = {"nfce", "nfe_recebida", "nfe_emitida", "nfse"}
@@ -683,6 +683,24 @@ def get_automation_config(company_id: str = Query(..., min_length=1), user: dict
             'consent_text': sync_orchestration.consent_text(),
         },
     }
+
+
+@router.get('/health')
+def get_sync_health(
+    company_id: str = Query(..., min_length=1),
+    user: dict = Depends(get_current_user),
+) -> dict:
+    """Saúde da busca automática por empresa/tipo com próxima ação recomendada."""
+    _guard()
+    client = get_supabase_admin()
+    _acesso_empresa(company_id, user, client)
+    return sync_health.load_health(
+        client,
+        company_id=company_id,
+        owner_user_id=str(user.get('id') or ''),
+        user=user,
+    )
+
 
 @router.put('/automation')
 def update_automation_config(payload: dict, request: Request, user: dict = Depends(get_current_user)) -> dict:
