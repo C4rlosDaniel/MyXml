@@ -19,26 +19,9 @@ import {
   Info,
 } from 'lucide-react'
 import { Card, Button } from '@/design-system'
-import { apiDownload } from '@/services/api.client'
 import { historyService, type ActionHistoryItem, type HistoryFilters } from '@/services/history.service'
-
-type Period = 'today' | '7d' | '30d' | 'custom'
-
-const MODULE_LABELS: Record<string, string> = {
-  perfis: 'Perfis',
-  acesso: 'Acesso',
-  historico: 'Histórico',
-  licencas: 'Licenças',
-  empresas: 'Empresas',
-  certificados: 'Certificados',
-  documentos: 'Documentos',
-  sped: 'SPED',
-  sistema: 'Sistema',
-}
-
-function moduleLabel(m: string) {
-  return MODULE_LABELS[m] || m || 'Sistema'
-}
+import { HistoryExportDialog, type HistoryExportActiveFilters } from './HistoryExportDialog'
+import { moduleLabel, type Period } from './historyShared'
 
 function moduleIcon(module: string) {
   const m = (module || '').toLowerCase()
@@ -326,6 +309,7 @@ export function HistoryPage() {
   const [error, setError] = useState<string | null>(null)
   const [selected, setSelected] = useState<ActionHistoryItem | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
+  const [exportOpen, setExportOpen] = useState(false)
 
   const [period, setPeriod] = useState<Period>('7d')
   const [q, setQ] = useState('')
@@ -422,20 +406,6 @@ export function HistoryPage() {
   const groups = useMemo(() => groupByDay(items), [items])
   const canLoadMore = items.length < total
 
-  const handleExport = async () => {
-    const params = new URLSearchParams()
-    const f = { ...filters }
-    delete (f as any).limit
-    delete (f as any).offset
-    Object.entries(f).forEach(([k, v]) => { if (v) params.set(k, String(v)) })
-    const qs = params.toString()
-    try {
-      await apiDownload(`/history/actions/export.xlsx${qs ? `?${qs}` : ''}`, 'historico-acoes.xlsx')
-    } catch (e: any) {
-      setError(e?.message || 'Não foi possível exportar o histórico.')
-    }
-  }
-
   // distinct modules from loaded items for filter dropdown
   const moduleOptions = useMemo(() => {
     const s = new Set<string>()
@@ -456,6 +426,17 @@ export function HistoryPage() {
     return () => { alive = false }
   }, [])
 
+  const activeExportFilters = useMemo<HistoryExportActiveFilters>(
+    () => ({
+      q: q || undefined,
+      result: resultFilter || undefined,
+      module: moduleFilter || undefined,
+      actorUserId: actorFilter || undefined,
+      actorLabel: actorOptions.find((a) => a.id === actorFilter)?.name,
+    }),
+    [q, resultFilter, moduleFilter, actorFilter, actorOptions],
+  )
+
   return (
     <div>
       <header className="mb-5 flex flex-wrap items-start justify-between gap-3">
@@ -468,7 +449,12 @@ export function HistoryPage() {
             <p className="mt-1 text-sm text-txt-secondary">Acompanhe o que aconteceu no sistema, com clareza.</p>
           </div>
         </div>
-        <Button variant="secondary" size="sm" onClick={handleExport} title="Exportar Excel (resumo)">
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => setExportOpen(true)}
+          title="Exportar histórico de ações"
+        >
           <Download className="h-4 w-4" /> Exportar
         </Button>
       </header>
@@ -658,6 +644,16 @@ export function HistoryPage() {
           </div>
         </div>
       </Card>
+
+      {exportOpen && (
+        <HistoryExportDialog
+          onClose={() => setExportOpen(false)}
+          defaultPeriod={period}
+          defaultDateFrom={dateFrom}
+          defaultDateTo={dateTo}
+          activeFilters={activeExportFilters}
+        />
+      )}
     </div>
   )
 }

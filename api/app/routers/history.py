@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 BR_TZ = ZoneInfo("America/Sao_Paulo")
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 
 from app.security import get_current_user
@@ -27,9 +27,16 @@ def _parse_period(period: Optional[str], date_from: Optional[str], date_to: Opti
         df = inicio.astimezone(timezone.utc).isoformat()
         dt = fim.astimezone(timezone.utc).isoformat()
     elif period == "7d":
-        df = (now_utc - timedelta(days=7)).isoformat()
+        # Intervalo por dia no fuso de Brasília para bater com o rótulo/filtro de datas.
+        inicio = (now_br - timedelta(days=7)).replace(hour=0, minute=0, second=0, microsecond=0)
+        fim = now_br.replace(hour=23, minute=59, second=59, microsecond=999000)
+        df = inicio.astimezone(timezone.utc).isoformat()
+        dt = fim.astimezone(timezone.utc).isoformat()
     elif period == "30d":
-        df = (now_utc - timedelta(days=30)).isoformat()
+        inicio = (now_br - timedelta(days=30)).replace(hour=0, minute=0, second=0, microsecond=0)
+        fim = now_br.replace(hour=23, minute=59, second=59, microsecond=999000)
+        df = inicio.astimezone(timezone.utc).isoformat()
+        dt = fim.astimezone(timezone.utc).isoformat()
     elif period == "custom":
         df = _parse_date_bound(date_from, end=False)
         dt = _parse_date_bound(date_to, end=True)
@@ -137,6 +144,143 @@ def export_actions(
         content=content,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": "attachment; filename=historico-acoes.xlsx"},
+    )
+
+
+def _export_date_br(value: Optional[str], fallback: str) -> str:
+    if not value:
+        return fallback
+    v = str(value).strip()
+    if not v:
+        return fallback
+    if len(v) == 10:
+        return v
+    try:
+        dt = datetime.fromisoformat(v.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=BR_TZ)
+        return dt.astimezone(BR_TZ).date().isoformat()
+    except ValueError:
+        return fallback
+
+
+def _export_range_dates(period: Optional[str], date_from: Optional[str], date_to: Optional[str]) -> tuple[str, str]:
+    today = datetime.now(timezone.utc).astimezone(BR_TZ).date()
+    today_iso = today.isoformat()
+    if period == "today":
+        return today_iso, today_iso
+    if period == "7d":
+        return (today - timedelta(days=7)).isoformat(), today_iso
+    if period == "30d":
+        return (today - timedelta(days=30)).isoformat(), today_iso
+    if period == "custom" or date_from or date_to:
+        start = _export_date_br(date_from, _export_date_br(date_to, today_iso))
+        end = _export_date_br(date_to, start)
+        return start, end
+    return today_iso, today_iso
+
+
+def _normalized_period(period: Optional[str], date_from: Optional[str], date_to: Optional[str]) -> Optional[str]:
+    if not period and (date_from or date_to):
+        return "custom"
+    return period
+
+
+@router.get("/actions/export-categories")
+def export_categories(
+    period: Optional[str] = Query(None),
+    date_from: Optional[str] = Query(None),
+    date_to: Optional[str] = Query(None),
+    q: Optional[str] = Query(None),
+    result: Optional[str] = Query(None),
+    module: Optional[str] = Query(None),
+    actor_user_id: Optional[str] = Query(None),
+    action_code: Optional[str] = Query(None),
+    origin: Optional[str] = Query(None),
+    user=Depends(get_current_user),
+):
+    client = get_supabase_admin()
+    period = _normalized_period(period, date_from, date_to)
+    df, dt = _parse_period(period, date_from, date_to)
+    filters = {
+        "date_from": df,
+        "date_to": dt,
+        "q": q,
+        "result": result,
+        "module": module,
+        "actor_user_id": actor_user_id,
+        "action_code": action_code,
+        "origin": origin,
+    }
+    return action_history_service.count_actions_by_module(client, actor=user, filters=filters)
+
+
+@router.get("/actions/export")
+def export_actions_file(
+    format: str = Query("xlsx"),
+    modules: Optional[str] = Query(None),
+    period: Optional[str] = Query(None),
+    date_from: Optional[str] = Query(None),
+    date_to: Optional[str] = Query(None),
+    q: Optional[str] = Query(None),
+    result: Optional[str] = Query(None),
+    module: Optional[str] = Query(None),
+    actor_user_id: Optional[str] = Query(None),
+    action_code: Optional[str] = Query(None),
+    origin: Optional[str] = Query(None),
+    user=Depends(get_current_user),
+):
+    fmt = (format or "xlsx").lower().strip()
+    if fmt not in {"xlsx", "csv", "pdf"}:
+        raise HTTPException(status_code=422, detail="Formato de exportação inválido.")
+    selected_modules = list(dict.fromkeys(
+        part.strip() for part in (modules or "").split(",") if part.strip()
+    ))
+    if not selected_modules:
+        raise HTTPException(status_code=422, detail="Selecione ao menos uma categoria para exportar.")
+
+    client = get_supabase_admin()
+    period = _normalized_period(period, date_from, date_to)
+    df, dt = _parse_period(period, date_from, date_to)
+    filters = {
+        "date_from": df,
+        "date_to": dt,
+        "q": q,
+        "result": result,
+        "module": module,
+        "actor_user_id": actor_user_id,
+        "action_code": action_code,
+        "origin": origin,
+    }
+    content, total = action_history_service.export_actions_file(
+        client, actor=user, filters=filters, modules=selected_modules, fmt=fmt,
+    )
+    if total == 0:
+        raise HTTPException(status_code=422, detail="Nenhum registro encontrado com essas opções.")
+
+    action_history_service.record_action(
+        client,
+        actor=user,
+        action_code="HISTORICO_EXPORTADO",
+        action_label=f"Exportou histórico de ações ({total} registros)",
+        module="historico",
+        result="sucesso",
+        origin="manual",
+        request=None,
+        ip_address=None,
+    )
+
+    start, end = _export_range_dates(period, date_from, date_to)
+    filename = f"historico-acoes_{start}_a_{end}.{fmt}"
+    media_types = {
+        "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "csv": "text/csv; charset=utf-8",
+        "pdf": "application/pdf",
+    }
+    return Response(
+        content=content,
+        media_type=media_types[fmt],
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
 

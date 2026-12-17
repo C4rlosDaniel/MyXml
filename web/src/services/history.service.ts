@@ -1,4 +1,4 @@
-﻿import { apiRequest } from './api.client'
+﻿import { apiDownload, apiRequest } from './api.client'
 
 export type ActionResult = 'sucesso' | 'falha' | 'alerta'
 export type ActionOrigin = 'manual' | 'automatica' | 'sistema'
@@ -84,6 +84,31 @@ export interface HistoryActorOption {
   role?: string | null
 }
 
+export type HistoryExportFormat = 'xlsx' | 'csv' | 'pdf'
+
+export interface HistoryCategoryCount {
+  module: string
+  label: string
+  count: number
+}
+
+export interface HistoryExportCategories {
+  categories: HistoryCategoryCount[]
+  total: number
+}
+
+export interface HistoryExportRequest {
+  period: 'today' | '7d' | '30d' | 'custom'
+  date_from?: string
+  date_to?: string
+  modules: string[]
+  format: HistoryExportFormat
+  q?: string
+  result?: string
+  module?: string
+  actor_user_id?: string
+}
+
 export const historyService = {
   list(filters: HistoryFilters): Promise<ActionHistoryList> {
     return apiRequest<ActionHistoryList>(`/history/actions${qs(filters)}`)
@@ -93,6 +118,24 @@ export const historyService = {
   },
   get(id: string): Promise<ActionHistoryItem> {
     return apiRequest<ActionHistoryItem>(`/history/actions/${encodeURIComponent(id)}`)
+  },
+  exportCategories(filters: HistoryFilters): Promise<HistoryExportCategories> {
+    return apiRequest<HistoryExportCategories>(`/history/actions/export-categories${qs(filters)}`)
+  },
+  exportFile(params: HistoryExportRequest, filename: string): Promise<void> {
+    const p = new URLSearchParams()
+    p.set('format', params.format)
+    p.set('modules', params.modules.join(','))
+    p.set('period', params.period)
+    if (params.period === 'custom') {
+      if (params.date_from) p.set('date_from', params.date_from)
+      if (params.date_to) p.set('date_to', params.date_to)
+    }
+    if (params.q) p.set('q', params.q)
+    if (params.result) p.set('result', params.result)
+    if (params.module) p.set('module', params.module)
+    if (params.actor_user_id) p.set('actor_user_id', params.actor_user_id)
+    return apiDownload(`/history/actions/export?${p.toString()}`, filename)
   },
   listNotifications(limit = 20): Promise<NotificationsResponse> {
     return apiRequest<NotificationsResponse>(`/history/notifications?limit=${limit}`)

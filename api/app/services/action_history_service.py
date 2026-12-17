@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import csv
 import io
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 from app.services.supabase_client import get_supabase_admin
@@ -489,3 +491,289 @@ def export_actions_xlsx(client, *, actor: dict[str, Any], filters: dict[str, Any
     bio = io.BytesIO()
     wb.save(bio)
     return bio.getvalue(), total
+
+
+# ---------------------------------------------------------------------------
+# Exportação configurável do histórico de ações
+# ---------------------------------------------------------------------------
+
+BR_TZ = ZoneInfo("America/Sao_Paulo")
+
+SYSTEM_MODULES = [
+    "acesso",
+    "documentos",
+    "empresas",
+    "certificados",
+    "perfis",
+    "licencas",
+    "sped",
+    "historico",
+    "termos",
+    "configuracoes",
+    "sistema",
+]
+
+MODULE_LABELS = {
+    "acesso": "Acesso",
+    "documentos": "Documentos",
+    "empresas": "Empresas",
+    "certificados": "Certificados",
+    "perfis": "Perfis",
+    "licencas": "Licenças",
+    "sped": "SPED",
+    "historico": "Histórico",
+    "termos": "Termos",
+    "configuracoes": "Configurações",
+    "sistema": "Sistema",
+}
+
+EXPORT_HEADERS = ["Data/hora", "Categoria", "Ação", "Usuário", "Perfil", "Empresa", "Status"]
+
+
+def module_label(module: str | None) -> str:
+    key = str(module or "").strip()
+    if not key:
+        return "Sistema"
+    return MODULE_LABELS.get(key.lower(), key[:1].upper() + key[1:])
+
+
+def _status_export(row: dict[str, Any]) -> str:
+    result = str(row.get("result") or "").lower()
+    if result in {"falha", "erro"}:
+        return "Falha"
+    if result == "alerta":
+        return "Alerta"
+    return "Sucesso"
+
+
+def _fmt_dt_br_sp(iso: str | None) -> str:
+    """Data/hora no fuso de Brasília no formato brasileiro dd/mm/aaaa HH:mm."""
+    if not iso:
+        return ""
+    try:
+        dt = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(BR_TZ).strftime("%d/%m/%Y %H:%M")
+    except Exception:
+        return str(iso)
+
+
+def _export_row_values(row: dict[str, Any]) -> list[Any]:
+    actor_name = row.get("actor_name") or ("Sistema" if str(row.get("actor_role") or "").lower() == "sistema" else "")
+    return [
+        _fmt_dt_br_sp(row.get("created_at")),
+        module_label(row.get("module")),
+        row.get("action_label") or row.get("action_code") or "",
+        actor_name,
+        _role_label(row.get("actor_role")),
+        row.get("company_name") or "",
+        _status_export(row),
+    ]
+
+
+def _fetch_all_actions(
+    client,
+    *,
+    actor: dict[str, Any],
+    filters: dict[str, Any],
+    modules: list[str] | None = None,
+    page_size: int = 1000,
+) -> list[dict[str, Any]]:
+    effective = dict(filters or {})
+    module_filter = str(effective.pop("module", None) or "").strip()
+    selected_modules: list[str] | None = None
+    if modules is not None:
+        selected_modules = [str(m).strip() for m in modules if str(m).strip()]
+        if module_filter:
+            selected_modules = [m for m in selected_modules if m == module_filter]
+        if not selected_modules:
+            return []
+    rows: list[dict[str, Any]] = []
+    offset = 0
+    while True:
+        q = client.table("action_history").select("*")
+        q = _apply_filters(q, actor=actor, filters=effective)
+        if selected_modules is not None:
+            q = q.in_("module", selected_modules)
+        elif module_filter:
+            q = q.eq("module", module_filter)
+        q = q.order("created_at", desc=True).range(offset, offset + page_size - 1)
+        res = q.execute()
+        batch = res.data or []
+        rows.extend(batch)
+        if len(batch) < page_size:
+            break
+        offset += page_size
+    return rows
+
+
+def count_actions_by_module(client, *, actor: dict[str, Any], filters: dict[str, Any]) -> dict[str, Any]:
+    """Conta registros por categoria respeitando visibilidade e filtros ativos."""
+    filters = dict(filters or {})
+    module_filter = str(filters.get("module") or "").strip()
+    counts: dict[str, int] = {}
+    for module in SYSTEM_MODULES:
+        if module_filter and module != module_filter:
+            counts[module] = 0
+            continue
+        f = dict(filters)
+        f["module"] = module
+        q = client.table("action_history").select("id", count="exact")
+        q = _apply_filters(q, actor=actor, filters=f).limit(1)
+        res = q.execute()
+        counts[module] = int(res.count or 0)
+
+    if module_filter and module_filter not in counts:
+        q = client.table("action_history").select("id", count="exact")
+        q = _apply_filters(q, actor=actor, filters=filters).limit(1)
+        res = q.execute()
+        unknown_total = int(res.count or 0)
+        if unknown_total:
+            counts[module_filter] = unknown_total
+    elif not module_filter:
+        q = client.table("action_history").select("id", count="exact")
+        q = _apply_filters(q, actor=actor, filters=filters).limit(1)
+        res = q.execute()
+        overall = int(res.count or 0)
+        if overall > sum(counts.values()):
+            # Categorias novas/customizadas que ainda não estão na lista fixa.
+            rows = _fetch_all_actions(client, actor=actor, filters=filters)
+            for row in rows:
+                m = str(row.get("module") or "sistema").strip().lower() or "sistema"
+                if m not in counts:
+                    counts[m] = counts.get(m, 0) + 1
+
+    ordered = list(SYSTEM_MODULES)
+    for extra in sorted(k for k in counts if k not in ordered):
+        ordered.append(extra)
+    categories = [
+        {"module": m, "label": module_label(m), "count": int(counts.get(m, 0))}
+        for m in ordered
+        if m in counts or m in SYSTEM_MODULES
+    ]
+    return {"categories": categories, "total": sum(c["count"] for c in categories)}
+
+
+def _build_actions_xlsx_export(rows: list[list[Any]]) -> bytes:
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Histórico de Ações"
+    ws.append(EXPORT_HEADERS)
+    header_font = Font(bold=True, color="FFFFFF")
+    header_fill = PatternFill("solid", fgColor="F26522")
+    alt_fill = PatternFill("solid", fgColor="FFF7F2")
+    for col, _ in enumerate(EXPORT_HEADERS, start=1):
+        cell = ws.cell(row=1, column=col)
+        cell.font = header_font
+        cell.fill = header_fill
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    for row in rows:
+        ws.append([_safe_cell(v) for v in row])
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = f"A1:G{max(ws.max_row, 1)}"
+    widths = [20, 18, 50, 24, 12, 28, 14]
+    for i, width in enumerate(widths, start=1):
+        ws.column_dimensions[get_column_letter(i)].width = width
+    for row_idx, row in enumerate(ws.iter_rows(min_row=2), start=2):
+        for cell in row:
+            cell.alignment = Alignment(vertical="top", wrap_text=True)
+            if row_idx % 2 == 0:
+                cell.fill = alt_fill
+    bio = io.BytesIO()
+    wb.save(bio)
+    return bio.getvalue()
+
+
+def _build_actions_csv_export(rows: list[list[Any]]) -> bytes:
+    out = io.StringIO(newline="")
+    writer = csv.writer(out, delimiter=",", lineterminator="\r\n")
+    writer.writerow(EXPORT_HEADERS)
+    for row in rows:
+        writer.writerow([_safe_cell(v) for v in row])
+    # BOM para o Excel reconhecer UTF-8 corretamente.
+    return ("\ufeff" + out.getvalue()).encode("utf-8")
+
+
+def _build_actions_pdf_export(rows: list[list[Any]]) -> bytes:
+    from fpdf import FPDF
+
+    widths = [31, 25, 90, 43, 20, 44, 28]
+    pdf = FPDF(orientation="L", unit="mm", format="A4")
+    pdf.set_auto_page_break(auto=False)
+    pdf.set_margins(8, 8, 8)
+    pdf.add_page()
+
+    def txt(value: Any) -> str:
+        return str(value if value is not None else "").encode("latin-1", "replace").decode("latin-1")
+
+    def draw_header() -> None:
+        pdf.set_font("Helvetica", "B", 8)
+        pdf.set_fill_color(242, 101, 34)
+        pdf.set_text_color(255, 255, 255)
+        pdf.set_draw_color(229, 231, 235)
+        x = pdf.l_margin
+        y = pdf.get_y()
+        for title, width in zip(EXPORT_HEADERS, widths):
+            pdf.set_xy(x, y)
+            pdf.cell(width, 7, txt(title), border=1, fill=True, align="L")
+            x += width
+        pdf.set_xy(pdf.l_margin, y + 7)
+
+    draw_header()
+    line_h = 3.6
+    pdf.set_font("Helvetica", "", 7.5)
+    for idx, row in enumerate(rows):
+        normalized = [txt(c) for c in row]
+        all_lines: list[list[str]] = []
+        max_lines = 1
+        for value, width in zip(normalized, widths):
+            lines = pdf.multi_cell(width - 2, line_h, value, dry_run=True, output="LINES")
+            all_lines.append(lines)
+            max_lines = max(max_lines, len(lines))
+        row_h = max(6.0, max_lines * line_h + 1.8)
+        if pdf.get_y() + row_h > pdf.h - pdf.b_margin:
+            pdf.add_page()
+            draw_header()
+            pdf.set_font("Helvetica", "", 7.5)
+        x = pdf.l_margin
+        y = pdf.get_y()
+        fill = idx % 2 == 0
+        pdf.set_fill_color(255, 247, 242)
+        pdf.set_text_color(17, 24, 39)
+        pdf.set_draw_color(229, 231, 235)
+        for lines, width in zip(all_lines, widths):
+            pdf.rect(x, y, width, row_h, style="DF" if fill else "D")
+            for line_idx, line in enumerate(lines):
+                pdf.set_xy(x + 1, y + 0.9 + line_idx * line_h)
+                pdf.cell(width - 2, line_h, line)
+            x += width
+        pdf.set_xy(pdf.l_margin, y + row_h)
+    return bytes(pdf.output())
+
+
+def export_actions_file(
+    client,
+    *,
+    actor: dict[str, Any],
+    filters: dict[str, Any],
+    modules: list[str],
+    fmt: str = "xlsx",
+) -> tuple[bytes, int]:
+    """Gera o arquivo do histórico (xlsx/csv/pdf) com as categorias selecionadas."""
+    fmt = (fmt or "xlsx").lower().strip()
+    if fmt not in {"xlsx", "csv", "pdf"}:
+        raise HTTPException(status_code=422, detail="Formato de exportação inválido.")
+    rows = _fetch_all_actions(client, actor=actor, filters=filters, modules=modules)
+    export_rows = [_export_row_values(r) for r in rows]
+    if fmt == "xlsx":
+        content = _build_actions_xlsx_export(export_rows)
+    elif fmt == "csv":
+        content = _build_actions_csv_export(export_rows)
+    else:
+        content = _build_actions_pdf_export(export_rows)
+    return content, len(rows)
