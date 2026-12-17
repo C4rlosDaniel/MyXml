@@ -412,6 +412,36 @@ describe('NF-e — abas Transporte e Citadas', () => {
   })
 })
 
+describe('Período padrão na Consulta', () => {
+  it.each<[string, 'nfce' | 'nfe_recebida' | 'nfe_emitida']>([
+    ['nfe_recebida', 'nfe_recebida'],
+    ['nfe_emitida', 'nfe_emitida'],
+  ])('NF-e (%s) abre em Todo o período sem corte de 90 dias', async (_label, tipo) => {
+    listQueryMock.mockResolvedValue({
+      items: [], total: 0, page: 1, pageSize: 15, valorTotal: 0, source: 'document_index',
+    })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/documentos/nfe']}>
+          <DocumentExplorer title="NF-e" types={[tipo]} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    await waitFor(() => expect(listQueryMock).toHaveBeenCalled())
+    expect(screen.getByRole('option', { name: 'Todo o período' })).toBeInTheDocument()
+    expect(listQueryMock.mock.calls[0][0].issueFrom).toBeUndefined()
+    expect(listQueryMock.mock.calls[0][0].dateField).toBe('emitida_em')
+  })
+
+  it('NFC-e mantém o período padrão de 90 dias', async () => {
+    renderExplorer()
+    await waitFor(() => expect(listMock).toHaveBeenCalled())
+    expect(screen.getByRole('option', { name: 'Últimos 90 dias' })).toBeInTheDocument()
+    expect(listMock.mock.calls[0][0].issueFrom).toBeTruthy()
+  })
+})
+
 describe('Gerenciador de colunas', () => {
   it('busca, oculta e restaura colunas', async () => {
     renderExplorer()

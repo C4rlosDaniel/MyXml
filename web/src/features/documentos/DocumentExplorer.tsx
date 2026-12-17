@@ -177,11 +177,13 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   const toast = useToast()
   const [sp, setSp] = useSearchParams()
   const cfg = documentConfig[types[0] ?? 'nfce']
-  const isNfse = types[0] === 'nfse'
-  // NFS-e do ADN é um acervo histórico: abrir sem corte de 90 dias para
-  // que as notas baixadas apareçam na Consulta assim que forem indexadas.
-  const defaultFrom = useMemo(() => (isNfse ? '' : isoDaysAgo(90)), [isNfse])
-  const defaultPeriodLabel = isNfse ? 'Todo o período' : PRESET_LABEL.padrao
+  // NFS-e do ADN é um acervo histórico e a NF-e pode ser baixada/importada com
+  // emissão anterior à janela de 90 dias (ex.: primeiro retorno do NSU traz
+  // notas com mais de 90 dias). Abrir sem corte para que as notas baixadas
+  // apareçam na Consulta assim que forem indexadas.
+  const semCortePadrao = types[0] === 'nfse' || types[0] === 'nfe_recebida' || types[0] === 'nfe_emitida'
+  const defaultFrom = useMemo(() => (semCortePadrao ? '' : isoDaysAgo(90)), [semCortePadrao])
+  const defaultPeriodLabel = semCortePadrao ? 'Todo o período' : PRESET_LABEL.padrao
   const defaultDateField: DateFieldKey = 'emitida_em'
   const activeAba = tabs?.find((t) => t.key === activeTab)?.aba
     ?? (types[0] === 'nfe_recebida' ? 'recebida' : types[0] === 'nfe_emitida' ? 'emitida' : undefined)
