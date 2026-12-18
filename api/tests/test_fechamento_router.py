@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.routers import fechamento as router
 from app.services import fechamento_service as svc
+import pytest
 
 
 TZ = ZoneInfo("America/Sao_Paulo")
@@ -193,5 +194,132 @@ def test_download_nao_chama_sefaz_nem_jobs(monkeypatch):
         client = TestClient(app)
         resp = client.post("/fechamento/download", json={"ano": 2026, "mes": 3, "empresas": ["c1"], "tipos": [{"tipo": "nfe", "categoria": "emitidas"}], "incluir_pdf": False})
         assert resp.status_code == 200
+    finally:
+        app.dependency_overrides.clear()
+
+
+def _preparar_mes_atual(tables):
+    agora = datetime.now(TZ)
+    for row in tables["document_index"]:
+        row["emitida_em"] = f"{agora.year:04d}-{agora.month:02d}-10T12:00:00-03:00"
+    return agora.year, agora.month
+
+
+def test_download_inclui_relatorio_pdf_no_zip_por_padrao(monkeypatch):
+    tables = _base_tables()
+    ano, mes = _preparar_mes_atual(tables)
+    fake = _FakeClient(tables, {"xml/chave1.xml": b"<nfe>ok</nfe>"})
+    monkeypatch.setattr(router, "get_supabase_admin", lambda: fake)
+    monkeypatch.setattr(svc, "guard_mock", lambda: None)
+    monkeypatch.setattr(svc, "settings", type("S", (), {"storage_bucket": "docs"})())
+    monkeypatch.setattr(router, "allowed_company_ids", lambda user, client: ["c1"])
+    app.dependency_overrides[router.get_current_user] = lambda: {"id": "u1", "role": "user"}
+    try:
+        client = TestClient(app)
+        resp = client.post("/fechamento/download", json={
+            "ano": ano, "mes": mes, "empresas": ["c1"],
+            "tipos": [{"tipo": "nfe", "categoria": "emitidas"}],
+            "incluir_pdf": False,
+        })
+        assert resp.status_code == 200
+        z = zipfile.ZipFile(io.BytesIO(resp.content))
+        pdf_names = [n for n in z.namelist() if n.endswith("/_relatorio_fechamento.pdf")]
+        assert len(pdf_names) == 1
+        assert z.read(pdf_names[0]).startswith(b"%PDF")
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_download_omite_relatorio_pdf_quando_desmarcado(monkeypatch):
+    tables = _base_tables()
+    ano, mes = _preparar_mes_atual(tables)
+    fake = _FakeClient(tables, {"xml/chave1.xml": b"<nfe>ok</nfe>"})
+    monkeypatch.setattr(router, "get_supabase_admin", lambda: fake)
+    monkeypatch.setattr(svc, "guard_mock", lambda: None)
+    monkeypatch.setattr(svc, "settings", type("S", (), {"storage_bucket": "docs"})())
+    monkeypatch.setattr(router, "allowed_company_ids", lambda user, client: ["c1"])
+    app.dependency_overrides[router.get_current_user] = lambda: {"id": "u1", "role": "user"}
+    try:
+        client = TestClient(app)
+        resp = client.post("/fechamento/download", json={
+            "ano": ano, "mes": mes, "empresas": ["c1"],
+            "tipos": [{"tipo": "nfe", "categoria": "emitidas"}],
+            "incluir_pdf": False, "incluir_relatorio_pdf": False,
+        })
+        assert resp.status_code == 200
+        z = zipfile.ZipFile(io.BytesIO(resp.content))
+        names = z.namelist()
+        assert any(n.endswith("/_relatorio_fechamento.xlsx") for n in names)
+        assert not any(n.endswith("/_relatorio_fechamento.pdf") for n in names)
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_download_continua_sem_pdf_se_gerador_falhar(monkeypatch):
+    tables = _base_tables()
+    ano, mes = _preparar_mes_atual(tables)
+    fake = _FakeClient(tables, {"xml/chave1.xml": b"<nfe>ok</nfe>"})
+    monkeypatch.setattr(router, "get_supabase_admin", lambda: fake)
+    monkeypatch.setattr(svc, "guard_mock", lambda: None)
+    monkeypatch.setattr(svc, "settings", type("S", (), {"storage_bucket": "docs"})())
+    monkeypatch.setattr(router, "allowed_company_ids", lambda user, client: ["c1"])
+    monkeypatch.setattr(router.fechamento_pdf_service, "montar_relatorio_pdf", lambda **kwargs: (_ for _ in ()).throw(RuntimeError("boom")))
+    app.dependency_overrides[router.get_current_user] = lambda: {"id": "u1", "role": "user"}
+    try:
+        client = TestClient(app)
+        resp = client.post("/fechamento/download", json={
+            "ano": ano, "mes": mes, "empresas": ["c1"],
+            "tipos": [{"tipo": "nfe", "categoria": "emitidas"}],
+            "incluir_pdf": False,
+        })
+        assert resp.status_code == 200
+        z = zipfile.ZipFile(io.BytesIO(resp.content))
+        names = z.namelist()
+        assert any(n.endswith("/_relatorio_fechamento.xlsx") for n in names)
+        assert not any(n.endswith("/_relatorio_fechamento.pdf") for n in names)
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_relatorio_pdf_endpoint_funciona_fora_da_retencao(monkeypatch):
+    tables = _base_tables()
+    tables["document_index"][0]["emitida_em"] = "2024-01-10T12:00:00-03:00"
+    tables["document_index"][1]["emitida_em"] = "2024-01-11T12:00:00-03:00"
+    fake = _FakeClient(tables)
+    monkeypatch.setattr(router, "get_supabase_admin", lambda: fake)
+    monkeypatch.setattr(svc, "guard_mock", lambda: None)
+    monkeypatch.setattr(router, "allowed_company_ids", lambda user, client: ["c1"])
+    app.dependency_overrides[router.get_current_user] = lambda: {"id": "u1", "role": "user"}
+    try:
+        client = TestClient(app)
+        resp = client.post("/fechamento/relatorio-pdf", json={
+            "ano": 2024, "mes": 1, "empresas": ["c1"],
+            "tipos": [{"tipo": "nfe", "categoria": "emitidas"}],
+            "incluir_pdf": True,
+        })
+        assert resp.status_code == 200
+        assert resp.headers["content-type"].startswith("application/pdf")
+        assert "relatorio_fechamento_2024-01.pdf" in resp.headers["content-disposition"]
+        assert resp.content.startswith(b"%PDF")
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_relatorio_pdf_endpoint_limite_erros_500_amigavel(monkeypatch):
+    tables = _base_tables()
+    fake = _FakeClient(tables)
+    monkeypatch.setattr(router, "get_supabase_admin", lambda: fake)
+    monkeypatch.setattr(svc, "guard_mock", lambda: None)
+    monkeypatch.setattr(router, "allowed_company_ids", lambda user, client: ["c1"])
+    monkeypatch.setattr(router.fechamento_pdf_service, "montar_relatorio_pdf", lambda **kwargs: (_ for _ in ()).throw(RuntimeError("boom")))
+    app.dependency_overrides[router.get_current_user] = lambda: {"id": "u1", "role": "user"}
+    try:
+        client = TestClient(app)
+        resp = client.post("/fechamento/relatorio-pdf", json={
+            "ano": 2024, "mes": 1, "empresas": ["c1"],
+            "tipos": [{"tipo": "nfe", "categoria": "emitidas"}],
+        })
+        assert resp.status_code == 500
+        assert "relatório PDF" in resp.json()["detail"]
     finally:
         app.dependency_overrides.clear()

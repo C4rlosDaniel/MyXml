@@ -24,6 +24,7 @@ MAX_EMPRESAS = int(os.getenv("FECHAMENTO_MAX_EMPRESAS", "5"))
 MAX_DOCS = int(os.getenv("FECHAMENTO_MAX_DOCS", "2000"))
 MAX_DOCS_COM_PDF = int(os.getenv("FECHAMENTO_MAX_DOCS_COM_PDF", "200"))
 MAX_LINHAS_RELATORIO = int(os.getenv("FECHAMENTO_MAX_LINHAS_RELATORIO", "20000"))
+MAX_LINHAS_PDF = int(os.getenv("FECHAMENTO_MAX_LINHAS_PDF", "5000"))
 PAGE_SIZE = 300
 
 TIPOS_CATEGORIAS: dict[str, set[str]] = {
@@ -161,6 +162,7 @@ def validar_payload(payload: dict) -> dict:
         "ano": ano, "mes": mes, "inicio": inicio, "fim": fim, "corte": corte,
         "fora_retencao": fora_retencao, "empresas": empresas, "tipos": tipos,
         "incluir_pdf": bool(payload.get("incluir_pdf")),
+        "incluir_relatorio_pdf": bool(payload.get("incluir_relatorio_pdf", True)),
     }
 
 

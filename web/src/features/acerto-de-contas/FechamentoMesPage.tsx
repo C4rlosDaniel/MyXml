@@ -1,4 +1,4 @@
-import { CalendarRange, ChevronLeft, ChevronRight, Download } from 'lucide-react'
+import { CalendarRange, ChevronLeft, ChevronRight, Download, FileText } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Button, Card, Input, useToast } from '@/design-system'
 import { useCompany } from '@/features/empresas/CompanyProvider'
@@ -57,9 +57,11 @@ export function FechamentoMesPage() {
     'nfe:emitidas': true,
   })
   const [incluirPdf, setIncluirPdf] = useState<Record<GrupoTipo, boolean>>({ nfe: false, nfse: false, nfce: false })
+  const [incluirRelatorioPdf, setIncluirRelatorioPdf] = useState(true)
   const [resumo, setResumo] = useState<FechamentoResumo | null>(null)
   const [confirmando, setConfirmando] = useState(false)
   const [baixando, setBaixando] = useState(false)
+  const [baixandoRelatorioPdf, setBaixandoRelatorioPdf] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
 
   useEffect(() => {
@@ -84,7 +86,7 @@ export function FechamentoMesPage() {
   }, [selectedCompanyId])
 
   // Ao trocar filtros, limpa resumo/confirmação
-  useEffect(() => { setResumo(null); setConfirmando(false); setErro(null) }, [ano, mes, selecionadas, tiposSelecionados, incluirPdf])
+  useEffect(() => { setResumo(null); setConfirmando(false); setErro(null) }, [ano, mes, selecionadas, tiposSelecionados, incluirPdf, incluirRelatorioPdf])
 
   const empresasFiltradas = useMemo(() => {
     const q = buscaEmpresa.trim().toLowerCase()
@@ -125,6 +127,7 @@ export function FechamentoMesPage() {
 
   const periodoSelecionado = mes !== null
   const podeBaixar = periodoSelecionado && empresasSelecionadas.length > 0 && tiposPayload.length > 0 && !baixando
+  const podeBaixarRelatorioPdf = podeBaixar && !baixandoRelatorioPdf
 
   function toggleEmpresa(id: string, apta: boolean) {
     if (!apta) return
@@ -161,7 +164,8 @@ export function FechamentoMesPage() {
     if (!confirmando) {
       setBaixando(true)
       try {
-        const r = await fechamentoService.resumo({ ano, mes, empresas: empresasSelecionadas, tipos: tiposPayload, incluir_pdf: incluirPdfPayload })
+        const payload = { ano, mes, empresas: empresasSelecionadas, tipos: tiposPayload, incluir_pdf: incluirPdfPayload, incluir_relatorio_pdf: incluirRelatorioPdf }
+        const r = await fechamentoService.resumo(payload)
         setResumo(r)
         if (r.total === 0) {
           setErro('Nenhum documento encontrado neste período.')
@@ -181,13 +185,31 @@ export function FechamentoMesPage() {
     setBaixando(true)
     try {
       const nome = `fechamento_${ano}-${String(mes).padStart(2, '0')}.zip`
-      await fechamentoService.download({ ano, mes, empresas: empresasSelecionadas, tipos: tiposPayload, incluir_pdf: incluirPdfPayload }, nome)
+      await fechamentoService.download({ ano, mes, empresas: empresasSelecionadas, tipos: tiposPayload, incluir_pdf: incluirPdfPayload, incluir_relatorio_pdf: incluirRelatorioPdf }, nome)
       toast.success('Fechamento gerado. O download foi iniciado.')
       setConfirmando(false)
     } catch (e: any) {
       setErro(e?.message || 'Não foi possível gerar o fechamento. Tente novamente.')
     } finally {
       setBaixando(false)
+    }
+  }
+
+  async function handleBaixarRelatorioPdf() {
+    setErro(null)
+    if (!podeBaixarRelatorioPdf || !mes) return
+    setBaixandoRelatorioPdf(true)
+    try {
+      const nome = `relatorio_fechamento_${ano}-${String(mes).padStart(2, '0')}.pdf`
+      await fechamentoService.relatorioPdf(
+        { ano, mes, empresas: empresasSelecionadas, tipos: tiposPayload, incluir_pdf: incluirPdfPayload, incluir_relatorio_pdf: incluirRelatorioPdf },
+        nome,
+      )
+      toast.success('Relatório PDF do fechamento gerado. O download foi iniciado.')
+    } catch (e: any) {
+      setErro(e?.message || 'Não foi possível gerar o relatório PDF do fechamento. Tente novamente.')
+    } finally {
+      setBaixandoRelatorioPdf(false)
     }
   }
 
@@ -355,15 +377,31 @@ export function FechamentoMesPage() {
                         disabled={!algum || foraRetencao}
                         onChange={(e) => setIncluirPdf((p) => ({ ...p, [grupo.tipo]: e.target.checked }))}
                       />
-                      <span>Incluir PDF</span>
+                      <span>Incluir DANFEs em PDF</span>
                     </label>
                     {!algum && <p className="mt-1 text-[11px] text-txt-muted">Marque um tipo do grupo para habilitar.</p>}
-                    {foraRetencao && <p className="mt-1 text-[11px] text-txt-muted">Mês fora da retenção de 100 dias: PDF indisponível.</p>}
+                    {foraRetencao && <p className="mt-1 text-[11px] text-txt-muted">Mês fora da retenção de 100 dias: XML e DANFEs em PDF indisponíveis.</p>}
                   </div>
                 </div>
               </div>
             )
           })}
+        </div>
+        <div className="mt-4 rounded-md border border-line bg-bg-subtle px-4 py-3">
+          <label className="flex items-start gap-2.5">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={incluirRelatorioPdf}
+              onChange={(e) => setIncluirRelatorioPdf(e.target.checked)}
+            />
+            <span>
+              <span className="block text-sm font-medium text-txt-primary">Relatório PDF do fechamento</span>
+              <span className="mt-1 block text-xs text-txt-secondary">
+                Inclui no pacote ZIP um relatório consolidado com resumo e detalhamento dos documentos. O mesmo relatório também pode ser baixado separadamente, mesmo em meses fora da retenção.
+              </span>
+            </span>
+          </label>
         </div>
       </Card>
 
@@ -386,19 +424,33 @@ export function FechamentoMesPage() {
                   {resumoLinhas.map((l, i) => <li key={i}>{l}</li>)}
                 </ul>
                 <p className="mt-2 text-xs text-txt-muted">Total: {resumo.total} documento(s). {resumo.total_com_arquivos} com arquivos, {resumo.total_somente_metadados} somente metadados.</p>
+                {resumo.incluir_relatorio_pdf && (
+                  <p className="mt-1 text-xs text-txt-muted">O pacote incluirá também o relatório consolidado em PDF (resumo e detalhamento dos documentos).</p>
+                )}
               </div>
             )}
 
             {erro && <div className="mt-3 rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-sm text-danger-fg">{erro}</div>}
 
             {baixando && <p className="mt-3 text-xs text-txt-muted">A primeira geração pode demorar um pouco (inicialização do serviço). Aguarde...</p>}
+            {baixandoRelatorioPdf && <p className="mt-3 text-xs text-txt-muted">Gerando o relatório PDF do fechamento. Aguarde...</p>}
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             {confirmando && !baixando && (
               <Button variant="secondary" onClick={() => { setConfirmando(false); setResumo(null) }}>Cancelar</Button>
             )}
-            <Button onClick={handleBaixar} disabled={!podeBaixar} loading={baixando} aria-label={confirmando ? 'Confirmar e baixar fechamento' : 'Calcular fechamento'}>
+            <Button
+              variant="secondary"
+              onClick={handleBaixarRelatorioPdf}
+              disabled={!podeBaixarRelatorioPdf}
+              loading={baixandoRelatorioPdf}
+              aria-label="Baixar relatório PDF do fechamento"
+            >
+              {!baixandoRelatorioPdf && <FileText className="h-4 w-4" />}
+              Relatório PDF
+            </Button>
+            <Button onClick={handleBaixar} disabled={!podeBaixar || baixandoRelatorioPdf} loading={baixando} aria-label={confirmando ? 'Confirmar e baixar fechamento' : 'Calcular fechamento'}>
               {!baixando && <Download className="h-4 w-4" />}
               {confirmando ? 'Confirmar e baixar' : 'Baixar'}
             </Button>

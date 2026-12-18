@@ -37,11 +37,21 @@ export interface FechamentoResumo {
   mes: number
   fora_retencao: boolean
   incluir_pdf: boolean
+  incluir_relatorio_pdf: boolean
   empresas: FechamentoEmpresaResumo[]
   total: number
   total_com_arquivos: number
   total_somente_metadados: number
   aviso_retencao: string | null
+}
+
+export interface FechamentoPayload {
+  ano: number
+  mes: number
+  empresas: string[]
+  tipos: FechamentoTipo[]
+  incluir_pdf: boolean
+  incluir_relatorio_pdf?: boolean
 }
 
 import { apiDownload, apiRequest } from './api.client'
@@ -52,15 +62,22 @@ export const fechamentoService = {
     return res.items ?? []
   },
 
-  async resumo(payload: { ano: number; mes: number; empresas: string[]; tipos: FechamentoTipo[]; incluir_pdf: boolean }): Promise<FechamentoResumo> {
+  async resumo(payload: FechamentoPayload): Promise<FechamentoResumo> {
     return apiRequest<FechamentoResumo>('/fechamento/resumo', {
       method: 'POST',
       body: JSON.stringify(payload),
     })
   },
 
-  async download(payload: { ano: number; mes: number; empresas: string[]; tipos: FechamentoTipo[]; incluir_pdf: boolean }, filename: string): Promise<void> {
+  async download(payload: FechamentoPayload, filename: string): Promise<void> {
     await apiDownload('/fechamento/download', filename, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+  },
+
+  async relatorioPdf(payload: FechamentoPayload, filename: string): Promise<void> {
+    await apiDownload('/fechamento/relatorio-pdf', filename, {
       method: 'POST',
       body: JSON.stringify(payload),
     })
