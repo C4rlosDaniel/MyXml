@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import os
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from app.config import settings
@@ -21,6 +21,9 @@ logger = logging.getLogger("myxml.sync_worker")
 STATUS_TERMINAIS = {"completed", "failed", "cancelled"}
 INTERVALO_POLL_SEGUNDOS = int(os.getenv('WORKER_POLL_SECONDS', '120'))
 MAX_JOBS_POR_CICLO = 10
+# Um job `running` sem conclusão após este tempo é tratado como órfão
+# (processo reiniciado/deploy/queda). As etapas têm orçamento de 9 minutos.
+JOB_ORFAO_MINUTOS = 30
 # A consulta por chave tem orcamento de ~9 min. Limitamos o lote automatico
 # para ele terminar dentro da janela; as chaves mais antigas (updated_at asc)
 # sao atualizadas primeiro, entao o proximo ciclo continua de onde parou.
@@ -100,6 +103,55 @@ def _jobs_em_andamento(client) -> list[dict]:
         )
     except Exception:
         return []
+
+
+def _encerrar_jobs_orfaos(client, agora: datetime | None = None) -> int:
+    """Libera jobs `running` abandonados por reinício/queda do worker."""
+    agora = agora or datetime.now(timezone.utc)
+    limite = agora - timedelta(minutes=JOB_ORFAO_MINUTOS)
+    try:
+        rows = (
+            client.from_("document_sync_jobs")
+            .select("id,started_at,created_at")
+            .eq("status", "running")
+            .execute()
+            .data
+            or []
+        )
+    except Exception:
+        return 0
+    encerrados = 0
+    for row in rows:
+        ref = row.get("started_at") or row.get("created_at")
+        if not ref:
+            continue
+        try:
+            dt = datetime.fromisoformat(str(ref).replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        if dt >= limite:
+            continue
+        try:
+            atualizados = (
+                client.from_("document_sync_jobs")
+                .update({
+                    "status": "failed",
+                    "error_message": "Execução interrompida (worker reiniciado ou sem sinal).",
+                    "finished_at": _agora(),
+                })
+                .eq("id", row["id"])
+                .eq("status", "running")
+                .execute()
+                .data
+                or []
+            )
+            if atualizados:
+                encerrados += 1
+        except Exception:
+            logger.exception("falha ao encerrar job orfao %s", row.get("id"))
+    return encerrados
 
 
 def _bloqueado_por_certificado_compartilhado(
@@ -680,6 +732,7 @@ def _rodar_rotinas_diarias(client) -> None:
 def executar_lote(max_jobs: int = MAX_JOBS_POR_CICLO, client=None, *, incluir_agendamentos: bool = False) -> int:
     """Executa ate ``max_jobs`` jobs; retorna quantos foram processados."""
     client = client or get_supabase_admin()
+    _encerrar_jobs_orfaos(client)
     # Jobs enfileirados representam autorizacao/solicitacao explicita.
     # O agendador automatico roda quando a automacao global estiver ativa
     # ou quando explicitamente solicitado (loop).

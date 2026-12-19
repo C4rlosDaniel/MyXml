@@ -234,3 +234,52 @@ def test_estado_do_throttle_sobrevive_a_nova_instancia_do_worker(client, monkeyp
     novo_estado = sefaz_throttle.estado("co-1", "nfe_recebida", client)
     assert novo_estado["ultimo_cstat"] == "137"
     assert novo_estado["liberado_as"]
+
+
+def test_encerrar_jobs_orfaos_libera_jobs_travados(client):
+    from datetime import datetime, timedelta, timezone
+
+    agora = datetime(2026, 12, 19, 1, 0, tzinfo=timezone.utc)
+    _job(
+        client,
+        id="job-antigo",
+        status="running",
+        started_at=(agora - timedelta(minutes=31)).isoformat(),
+    )
+    _job(
+        client,
+        id="job-recente",
+        status="running",
+        started_at=(agora - timedelta(minutes=5)).isoformat(),
+    )
+    _job(client, id="job-fila", status="queued")
+
+    encerrados = sync_worker._encerrar_jobs_orfaos(client, agora=agora)
+
+    assert encerrados == 1
+    por_id = {j["id"]: j for j in client.linhas["document_sync_jobs"]}
+    assert por_id["job-antigo"]["status"] == "failed"
+    assert por_id["job-antigo"]["finished_at"]
+    assert "interrompida" in por_id["job-antigo"]["error_message"].lower()
+    assert por_id["job-recente"]["status"] == "running"
+    assert por_id["job-fila"]["status"] == "queued"
+
+
+def test_executar_lote_encerra_job_orfao_e_processa_a_fila(client, monkeypatch):
+    monkeypatch.setattr(settings, "auto_sync_enabled", False)
+    _job(
+        client,
+        id="job-travado",
+        status="running",
+        started_at="2026-12-18T00:00:00+00:00",
+    )
+    _job(client, id="job-novo", status="queued", created_at="2026-12-19T00:00:00+00:00")
+    monkeypatch.setattr(
+        sync_worker, "_executar_job", lambda _job, _client: {"status": "completed"}
+    )
+
+    assert sync_worker.executar_lote(client=client) == 1
+
+    por_id = {j["id"]: j for j in client.linhas["document_sync_jobs"]}
+    assert por_id["job-travado"]["status"] == "failed"
+    assert por_id["job-novo"]["status"] == "completed"
