@@ -245,7 +245,7 @@ export function DocumentExplorer({ title, types, tabs, activeTab, onTabChange, c
   // emissão anterior à janela de 90 dias (ex.: primeiro retorno do NSU traz
   // notas com mais de 90 dias). Abrir sem corte para que as notas baixadas
   // apareçam na Consulta assim que forem indexadas.
-  const semCortePadrao = types[0] === 'nfse' || types[0] === 'nfe_recebida' || types[0] === 'nfe_emitida'
+  const semCortePadrao = types[0] === 'nfse' || types[0] === 'nfe_recebida' || types[0] === 'nfe_emitida' || types[0] === 'nfce'
   const defaultFrom = useMemo(() => (semCortePadrao ? '' : isoDaysAgo(90)), [semCortePadrao])
   const defaultTodayRange = useMemo(() => presetRange('hoje', defaultFrom), [defaultFrom])
   const defaultPeriodLabel = semCortePadrao ? 'Todo o período' : PRESET_LABEL.padrao

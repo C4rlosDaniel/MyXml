@@ -1,5 +1,6 @@
 ﻿from __future__ import annotations
 
+import heapq
 import io
 import os
 import re
@@ -25,6 +26,7 @@ MAX_DOCS = int(os.getenv("FECHAMENTO_MAX_DOCS", "2000"))
 MAX_DOCS_COM_PDF = int(os.getenv("FECHAMENTO_MAX_DOCS_COM_PDF", "200"))
 MAX_LINHAS_RELATORIO = int(os.getenv("FECHAMENTO_MAX_LINHAS_RELATORIO", "20000"))
 MAX_LINHAS_PDF = int(os.getenv("FECHAMENTO_MAX_LINHAS_PDF", "5000"))
+TAMANHO_PARTE = max(int(os.getenv("FECHAMENTO_TAMANHO_PARTE", "500")), 1)
 PAGE_SIZE = 300
 
 TIPOS_CATEGORIAS: dict[str, set[str]] = {
@@ -158,9 +160,28 @@ def validar_payload(payload: dict) -> dict:
         tipos.append({"tipo": tipo, "categoria": categoria})
     if not tipos:
         raise HTTPException(status_code=422, detail="Selecione ao menos um tipo de documento.")
+    parte = None
+    parte_in = payload.get("parte")
+    if parte_in is not None:
+        if not isinstance(parte_in, dict):
+            raise HTTPException(status_code=422, detail="Parte inválida.")
+        p_tipo = str(parte_in.get("tipo") or "").strip().lower()
+        p_categoria = str(parte_in.get("categoria") or "").strip().lower()
+        try:
+            p_numero = int(parte_in.get("numero") or 0)
+        except (TypeError, ValueError):
+            p_numero = 0
+        if p_tipo not in TIPOS_CATEGORIAS or p_categoria not in TIPOS_CATEGORIAS[p_tipo]:
+            raise HTTPException(status_code=422, detail="Tipo ou categoria de documento inválido.")
+        if p_numero < 1:
+            raise HTTPException(status_code=422, detail="Número da parte inválido.")
+        if not any(t["tipo"] == p_tipo and t["categoria"] == p_categoria for t in tipos):
+            raise HTTPException(status_code=422, detail="A parte solicitada não pertence aos tipos selecionados.")
+        parte = {"tipo": p_tipo, "categoria": p_categoria, "numero": p_numero}
     return {
         "ano": ano, "mes": mes, "inicio": inicio, "fim": fim, "corte": corte,
         "fora_retencao": fora_retencao, "empresas": empresas, "tipos": tipos,
+        "parte": parte,
         "incluir_pdf": bool(payload.get("incluir_pdf")),
         "incluir_relatorio_pdf": bool(payload.get("incluir_relatorio_pdf", True)),
     }
@@ -298,6 +319,156 @@ def iter_documentos(client, company_id: str, company_cnpj: str, inicio: datetime
         if len(rows) < PAGE_SIZE:
             break
         offset += PAGE_SIZE
+
+
+def iter_documentos_empresas(
+    client,
+    empresas: list[dict],
+    inicio: datetime,
+    fim: datetime,
+    tipo: str,
+    categoria: str,
+) -> Iterator[tuple[str, str, dict, dict]]:
+    """Itera documentos do grupo (tipo/categoria) entre empresas em ordem de emissão."""
+    streams = []
+    for empresa in empresas:
+        company_id = str(empresa.get("id"))
+        cnpj = str(empresa.get("cnpj") or "")
+
+        def _gerar(empresa=empresa, company_id=company_id, cnpj=cnpj):
+            for row in iter_documentos(client, company_id, cnpj, inicio, fim, tipo, categoria):
+                yield (str(row.get("emitida_em") or ""), str(row.get("id") or ""), empresa, row)
+
+        streams.append(_gerar())
+    yield from heapq.merge(*streams, key=lambda item: (item[0], item[1]))
+
+
+def _dia_emissao(row: dict) -> int | None:
+    valor = row.get("emitida_em")
+    if not valor:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(valor).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=TZ)
+        return dt.astimezone(TZ).day
+    except (TypeError, ValueError):
+        return None
+
+
+def calcular_resumo_e_partes(
+    client,
+    empresas: list[dict],
+    inicio: datetime,
+    fim: datetime,
+    tipos: list[dict[str, str]],
+) -> dict:
+    """Calcula resumo por empresa e divide cada tipo/categoria em partes de TAMANHO_PARTE."""
+    stats: dict[tuple[str, str, str], dict[str, int]] = {}
+    for empresa in empresas:
+        cid = str(empresa.get("id"))
+        for item in tipos:
+            stats[(cid, item["tipo"], item["categoria"])] = {"total": 0, "com_arquivos": 0}
+
+    partes: list[dict] = []
+    for item in tipos:
+        tipo = item["tipo"]
+        categoria = item["categoria"]
+        parte_atual: dict | None = None
+        partes_do_grupo = 0
+        for _emissao, _id, empresa, row in iter_documentos_empresas(client, empresas, inicio, fim, tipo, categoria):
+            cid = str(empresa.get("id"))
+            st = stats[(cid, tipo, categoria)]
+            st["total"] += 1
+            if row.get("xml_disponivel") and row.get("storage_path"):
+                st["com_arquivos"] += 1
+            if parte_atual is None or parte_atual["total"] >= TAMANHO_PARTE:
+                partes_do_grupo += 1
+                parte_atual = {
+                    "tipo": tipo,
+                    "tipo_label": TIPO_LABEL[tipo],
+                    "categoria": categoria,
+                    "categoria_label": CAT_LABEL[categoria],
+                    "numero": partes_do_grupo,
+                    "rotulo": f"Parte {partes_do_grupo}",
+                    "total": 0,
+                    "dias": [],
+                }
+                partes.append(parte_atual)
+            parte_atual["total"] += 1
+            dia = _dia_emissao(row)
+            if dia is not None and dia not in parte_atual["dias"]:
+                parte_atual["dias"].append(dia)
+
+    for parte in partes:
+        parte["dias"].sort()
+
+    resumo_empresas: list[dict] = []
+    total_docs = 0
+    total_com_arquivos = 0
+    for empresa in empresas:
+        cid = str(empresa.get("id"))
+        grupos = []
+        emp_total = 0
+        emp_com = 0
+        for item in tipos:
+            st = stats[(cid, item["tipo"], item["categoria"])]
+            grupos.append({
+                "tipo": item["tipo"],
+                "tipo_label": TIPO_LABEL[item["tipo"]],
+                "categoria": item["categoria"],
+                "categoria_label": CAT_LABEL[item["categoria"]],
+                "total": st["total"],
+                "com_arquivos": st["com_arquivos"],
+                "somente_metadados": st["total"] - st["com_arquivos"],
+            })
+            emp_total += st["total"]
+            emp_com += st["com_arquivos"]
+        resumo_empresas.append({
+            "company_id": cid,
+            "empresa": str(empresa.get("nome_exibicao") or empresa.get("razao_social") or ""),
+            "cnpj": str(empresa.get("cnpj") or ""),
+            "grupos": grupos,
+            "total": emp_total,
+            "com_arquivos": emp_com,
+            "somente_metadados": emp_total - emp_com,
+        })
+        total_docs += emp_total
+        total_com_arquivos += emp_com
+
+    return {
+        "empresas": resumo_empresas,
+        "partes": partes,
+        "total": total_docs,
+        "total_com_arquivos": total_com_arquivos,
+        "total_somente_metadados": total_docs - total_com_arquivos,
+    }
+
+
+def selecionar_partes_grupo(
+    client,
+    empresas: list[dict],
+    inicio: datetime,
+    fim: datetime,
+    tipo: str,
+    categoria: str,
+    numero: int,
+    tamanho: int | None = None,
+) -> list[tuple[dict, dict]]:
+    """Retorna os documentos de uma parte (1-based) do grupo tipo/categoria."""
+    tam = TAMANHO_PARTE if tamanho is None else max(int(tamanho), 1)
+    inicio_idx = (max(int(numero), 1) - 1) * tam
+    fim_idx = inicio_idx + tam
+    selecionados: list[tuple[dict, dict]] = []
+    for idx, (_emissao, _id, empresa, row) in enumerate(
+        iter_documentos_empresas(client, empresas, inicio, fim, tipo, categoria)
+    ):
+        if idx < inicio_idx:
+            continue
+        if idx >= fim_idx:
+            break
+        selecionados.append((empresa, row))
+    return selecionados
 
 
 def contar_resumo(client, company: dict, inicio: datetime, fim: datetime, tipos: list[dict[str, str]]) -> dict:
@@ -489,9 +660,13 @@ def montar_relatorio_xlsx(grupos: list[dict]) -> bytes:
     return bio.getvalue()
 
 
-def montar_nome_zip(ano: int, mes: int, empresas: list[dict]) -> str:
+def montar_nome_zip(ano: int, mes: int, empresas: list[dict], parte: dict | None = None) -> str:
     sufixo = "multiplas-empresas"
     if len(empresas) == 1:
         e = empresas[0]
         sufixo = safe_name(e.get("nome_exibicao") or e.get("razao_social") or e.get("cnpj") or "empresa")
+    if parte:
+        rotulo_tipo = TIPO_LABEL.get(str(parte.get("tipo") or ""), str(parte.get("tipo") or ""))
+        rotulo_cat = CAT_LABEL.get(str(parte.get("categoria") or ""), str(parte.get("categoria") or ""))
+        sufixo = f"{sufixo}_{rotulo_tipo}_{rotulo_cat}_parte{int(parte.get('numero') or 1)}"
     return f"fechamento_{ano:04d}-{mes:02d}_{sufixo}.zip"

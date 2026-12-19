@@ -305,6 +305,156 @@ def test_relatorio_pdf_endpoint_funciona_fora_da_retencao(monkeypatch):
         app.dependency_overrides.clear()
 
 
+def test_resumo_divide_partes_por_tipo_e_ordem(monkeypatch):
+    tables = _base_tables()
+    agora = datetime.now(TZ)
+    ano, mes = agora.year, agora.month
+    rows = []
+    # 900 NF-e emitidas + 1500 NFC-e emitidas, sem arquivos (evita limite de MAX_DOCS)
+    def add(tipo, doc_type, total):
+        for i in range(total):
+            dia = (i % 28) + 1
+            rows.append({
+                "id": f"{tipo}-{i}", "company_id": "c1", "document_type": doc_type,
+                "document_key": f"CH-{tipo}-{i}", "numero": str(i + 1), "serie": "1",
+                "emitida_em": f"{ano:04d}-{mes:02d}-{dia:02d}T12:00:00-03:00",
+                "valor": 10.0, "situacao": "autorizada",
+                "emitente_cnpj": "11111111000111", "emitente_nome": "Empresa 1",
+                "destinatario_cnpj": "22222222000122", "destinatario_nome": "Cliente",
+                "storage_path": None, "xml_disponivel": False,
+                "documento_nivel": "resumo", "origem": tipo, "aba": None,
+            })
+    add("nfe", "nfe_emitida", 900)
+    add("nfce", "nfce", 1500)
+    tables["document_index"] = rows
+    fake = _FakeClient(tables)
+    monkeypatch.setattr(router, "get_supabase_admin", lambda: fake)
+    monkeypatch.setattr(svc, "guard_mock", lambda: None)
+    monkeypatch.setattr(router, "allowed_company_ids", lambda user, client: ["c1"])
+    app.dependency_overrides[router.get_current_user] = lambda: {"id": "u1", "role": "user"}
+    try:
+        client = TestClient(app)
+        resp = client.post("/fechamento/resumo", json={
+            "ano": ano, "mes": mes, "empresas": ["c1"],
+            "tipos": [
+                {"tipo": "nfe", "categoria": "emitidas"},
+                {"tipo": "nfce", "categoria": "emitidas"},
+            ],
+            "incluir_pdf": False,
+        })
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["total"] == 2400
+        assert body["tamanho_parte"] == 500
+        nfe_partes = [p for p in body["partes"] if p["tipo"] == "nfe"]
+        nfce_partes = [p for p in body["partes"] if p["tipo"] == "nfce"]
+        assert [p["total"] for p in nfe_partes] == [500, 400]
+        assert [p["total"] for p in nfce_partes] == [500, 500, 500]
+        assert [p["numero"] for p in nfce_partes] == [1, 2, 3]
+        # Dias devem estar em ordem crescente e começar pelo primeiro dia do mês
+        for p in nfce_partes:
+            assert p["dias"] == sorted(p["dias"])
+        assert nfce_partes[0]["dias"][0] == 1
+        assert nfce_partes[-1]["dias"][-1] == 28
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_download_parte_retorna_somente_documentos_da_parte(monkeypatch):
+    tables = _base_tables()
+    ano, mes = _preparar_mes_atual(tables)
+    agora = datetime.now(TZ)
+    base = [r for r in tables["document_index"]]
+    rows = []
+    files = {}
+    for idx in range(3):
+        row = dict(base[0])
+        row["id"] = f"p{idx}"
+        row["document_key"] = f"PARTE{idx}"
+        row["numero"] = str(idx + 1)
+        row["emitida_em"] = f"{agora.year:04d}-{agora.month:02d}-{10 + idx:02d}T12:00:00-03:00"
+        row["storage_path"] = f"xml/parte{idx}.xml"
+        files[row["storage_path"]] = b"<nfe/>"
+        rows.append(row)
+    tables["document_index"] = rows
+    fake = _FakeClient(tables, files)
+    monkeypatch.setattr(router, "get_supabase_admin", lambda: fake)
+    monkeypatch.setattr(svc, "guard_mock", lambda: None)
+    monkeypatch.setattr(svc, "settings", type("S", (), {"storage_bucket": "docs"})())
+    monkeypatch.setattr(svc, "TAMANHO_PARTE", 2)
+    monkeypatch.setattr(router, "allowed_company_ids", lambda user, client: ["c1"])
+    app.dependency_overrides[router.get_current_user] = lambda: {"id": "u1", "role": "user"}
+    try:
+        client = TestClient(app)
+        resp = client.post("/fechamento/download", json={
+            "ano": ano, "mes": mes, "empresas": ["c1"],
+            "tipos": [{"tipo": "nfe", "categoria": "emitidas"}],
+            "incluir_pdf": False,
+            "parte": {"tipo": "nfe", "categoria": "emitidas", "numero": 2},
+        })
+        assert resp.status_code == 200
+        assert "parte2" in resp.headers["content-disposition"]
+        z = zipfile.ZipFile(io.BytesIO(resp.content))
+        names = z.namelist()
+        xmls = [n for n in names if "/xml/" in n]
+        assert len(xmls) == 1
+        assert any("PARTE2" in n for n in xmls)
+        assert not any("PARTE0" in n or "PARTE1" in n for n in xmls)
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_relatorio_excel_endpoint(monkeypatch):
+    tables = _base_tables()
+    ano, mes = _preparar_mes_atual(tables)
+    fake = _FakeClient(tables, {"xml/chave1.xml": b"<nfe/>"})
+    monkeypatch.setattr(router, "get_supabase_admin", lambda: fake)
+    monkeypatch.setattr(svc, "guard_mock", lambda: None)
+    monkeypatch.setattr(router, "allowed_company_ids", lambda user, client: ["c1"])
+    app.dependency_overrides[router.get_current_user] = lambda: {"id": "u1", "role": "user"}
+    try:
+        client = TestClient(app)
+        resp = client.post("/fechamento/relatorio-excel", json={
+            "ano": ano, "mes": mes, "empresas": ["c1"],
+            "tipos": [{"tipo": "nfe", "categoria": "emitidas"}],
+            "incluir_pdf": False,
+        })
+        assert resp.status_code == 200
+        assert "spreadsheetml" in resp.headers["content-type"]
+        assert resp.headers["content-disposition"].endswith('.xlsx"')
+        from openpyxl import load_workbook
+        wb = load_workbook(io.BytesIO(resp.content))
+        assert "NFe" in wb.sheetnames
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_relatorios_zip_com_excel_e_pdf(monkeypatch):
+    tables = _base_tables()
+    ano, mes = _preparar_mes_atual(tables)
+    fake = _FakeClient(tables, {"xml/chave1.xml": b"<nfe/>"})
+    monkeypatch.setattr(router, "get_supabase_admin", lambda: fake)
+    monkeypatch.setattr(svc, "guard_mock", lambda: None)
+    monkeypatch.setattr(router, "allowed_company_ids", lambda user, client: ["c1"])
+    app.dependency_overrides[router.get_current_user] = lambda: {"id": "u1", "role": "user"}
+    try:
+        client = TestClient(app)
+        resp = client.post("/fechamento/relatorios", json={
+            "ano": ano, "mes": mes, "empresas": ["c1"],
+            "tipos": [{"tipo": "nfe", "categoria": "emitidas"}],
+            "incluir_pdf": False,
+        })
+        assert resp.status_code == 200
+        assert resp.headers["content-type"].startswith("application/zip")
+        z = zipfile.ZipFile(io.BytesIO(resp.content))
+        names = z.namelist()
+        assert names[0].endswith(".xlsx")
+        assert names[1].endswith(".pdf")
+        assert z.read(names[1]).startswith(b"%PDF")
+    finally:
+        app.dependency_overrides.clear()
+
+
 def test_relatorio_pdf_endpoint_limite_erros_500_amigavel(monkeypatch):
     tables = _base_tables()
     fake = _FakeClient(tables)

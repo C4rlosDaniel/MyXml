@@ -1,8 +1,15 @@
-import { CalendarRange, ChevronLeft, ChevronRight, Download, FileText } from 'lucide-react'
+import { CalendarRange, ChevronLeft, ChevronRight, Download, FileSpreadsheet, FileText, Package } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Button, Card, Input, useToast } from '@/design-system'
 import { useCompany } from '@/features/empresas/CompanyProvider'
-import { fechamentoService, type FechamentoEmpresa, type FechamentoResumo, type FechamentoTipo } from '@/services/fechamento.service'
+import {
+  fechamentoService,
+  type FechamentoEmpresa,
+  type FechamentoParte,
+  type FechamentoPayload,
+  type FechamentoResumo,
+  type FechamentoTipo,
+} from '@/services/fechamento.service'
 
 const MESES = ['JAN', 'FEV', 'MAR', 'ABR', 'MAI', 'JUN', 'JUL', 'AGO', 'SET', 'OUT', 'NOV', 'DEZ']
 
@@ -42,6 +49,30 @@ const GRUPOS: Array<{ tipo: GrupoTipo; titulo: string }> = [
 
 function chaveTipo(t: FechamentoTipo) { return `${t.tipo}:${t.categoria}` }
 
+function chaveParte(p: FechamentoParte) { return `${p.tipo}:${p.categoria}:${p.numero}` }
+
+function resumirDias(dias: number[], mes: number): string {
+  if (!dias.length) return 'Sem data'
+  const ordenados = [...new Set(dias)].sort((a, b) => a - b)
+  const fmt = (d: number) => `${String(d).padStart(2, '0')}/${String(mes).padStart(2, '0')}`
+  const trechos: string[] = []
+  let inicio = ordenados[0]
+  let anterior = ordenados[0]
+  for (let i = 1; i <= ordenados.length; i += 1) {
+    const atual = ordenados[i]
+    if (i === ordenados.length || atual !== anterior + 1) {
+      trechos.push(inicio === anterior ? fmt(inicio) : `${fmt(inicio)} a ${fmt(anterior)}`)
+      if (i < ordenados.length) {
+        inicio = atual
+        anterior = atual
+      }
+    } else {
+      anterior = atual
+    }
+  }
+  return trechos.join(', ')
+}
+
 export function FechamentoMesPage() {
   const toast = useToast()
   const { selectedCompanyId } = useCompany()
@@ -62,6 +93,9 @@ export function FechamentoMesPage() {
   const [confirmando, setConfirmando] = useState(false)
   const [baixando, setBaixando] = useState(false)
   const [baixandoRelatorioPdf, setBaixandoRelatorioPdf] = useState(false)
+  const [baixandoExcel, setBaixandoExcel] = useState(false)
+  const [baixandoAmbos, setBaixandoAmbos] = useState(false)
+  const [parteBaixando, setParteBaixando] = useState<string | null>(null)
   const [erro, setErro] = useState<string | null>(null)
 
   useEffect(() => {
@@ -127,7 +161,35 @@ export function FechamentoMesPage() {
 
   const periodoSelecionado = mes !== null
   const podeBaixar = periodoSelecionado && empresasSelecionadas.length > 0 && tiposPayload.length > 0 && !baixando
-  const podeBaixarRelatorioPdf = podeBaixar && !baixandoRelatorioPdf
+  const gerandoRelatorio = baixandoRelatorioPdf || baixandoExcel || baixandoAmbos
+  const ocupado = baixando || gerandoRelatorio || parteBaixando !== null
+  const podeBaixarRelatorio = podeBaixar && !gerandoRelatorio && parteBaixando === null
+  const partesAgrupadas = useMemo(() => {
+    const grupos: Array<{
+      key: string
+      tipoLabel: string
+      categoriaLabel: string
+      total: number
+      partes: FechamentoParte[]
+    }> = []
+    for (const parte of resumo?.partes ?? []) {
+      const key = `${parte.tipo}:${parte.categoria}`
+      let grupo = grupos.find((g) => g.key === key)
+      if (!grupo) {
+        grupo = {
+          key,
+          tipoLabel: parte.tipo_label,
+          categoriaLabel: parte.categoria_label,
+          total: 0,
+          partes: [],
+        }
+        grupos.push(grupo)
+      }
+      grupo.total += parte.total
+      grupo.partes.push(parte)
+    }
+    return grupos
+  }, [resumo])
 
   function toggleEmpresa(id: string, apta: boolean) {
     if (!apta) return
@@ -156,6 +218,19 @@ export function FechamentoMesPage() {
 
   function grupoTemSelecionado(tipo: GrupoTipo) {
     return OPCOES[tipo].some((op) => tiposSelecionados[chaveTipo(op)])
+  }
+
+  function montarPayload(extra?: Partial<FechamentoPayload>): FechamentoPayload | null {
+    if (!mes) return null
+    return {
+      ano,
+      mes,
+      empresas: empresasSelecionadas,
+      tipos: tiposPayload,
+      incluir_pdf: incluirPdfPayload,
+      incluir_relatorio_pdf: incluirRelatorioPdf,
+      ...extra,
+    }
   }
 
   async function handleBaixar() {
@@ -197,19 +272,68 @@ export function FechamentoMesPage() {
 
   async function handleBaixarRelatorioPdf() {
     setErro(null)
-    if (!podeBaixarRelatorioPdf || !mes) return
+    const payload = montarPayload()
+    if (!podeBaixarRelatorio || !payload) return
     setBaixandoRelatorioPdf(true)
     try {
       const nome = `relatorio_fechamento_${ano}-${String(mes).padStart(2, '0')}.pdf`
-      await fechamentoService.relatorioPdf(
-        { ano, mes, empresas: empresasSelecionadas, tipos: tiposPayload, incluir_pdf: incluirPdfPayload, incluir_relatorio_pdf: incluirRelatorioPdf },
-        nome,
-      )
+      await fechamentoService.relatorioPdf(payload, nome)
       toast.success('Relatório PDF do fechamento gerado. O download foi iniciado.')
     } catch (e: any) {
       setErro(e?.message || 'Não foi possível gerar o relatório PDF do fechamento. Tente novamente.')
     } finally {
       setBaixandoRelatorioPdf(false)
+    }
+  }
+
+  async function handleBaixarRelatorioExcel() {
+    setErro(null)
+    const payload = montarPayload()
+    if (!podeBaixarRelatorio || !payload) return
+    setBaixandoExcel(true)
+    try {
+      const nome = `relatorio_fechamento_${ano}-${String(mes).padStart(2, '0')}.xlsx`
+      await fechamentoService.relatorioExcel(payload, nome)
+      toast.success('Relatório Excel do fechamento gerado. O download foi iniciado.')
+    } catch (e: any) {
+      setErro(e?.message || 'Não foi possível gerar o relatório Excel do fechamento. Tente novamente.')
+    } finally {
+      setBaixandoExcel(false)
+    }
+  }
+
+  async function handleBaixarAmbosRelatorios() {
+    setErro(null)
+    const payload = montarPayload()
+    if (!podeBaixarRelatorio || !payload) return
+    setBaixandoAmbos(true)
+    try {
+      const nome = `relatorios_fechamento_${ano}-${String(mes).padStart(2, '0')}.zip`
+      await fechamentoService.relatoriosZip(payload, nome)
+      toast.success('Relatórios PDF e Excel gerados. O download foi iniciado.')
+    } catch (e: any) {
+      setErro(e?.message || 'Não foi possível gerar os relatórios do fechamento. Tente novamente.')
+    } finally {
+      setBaixandoAmbos(false)
+    }
+  }
+
+  async function handleBaixarParte(parte: FechamentoParte) {
+    setErro(null)
+    const payload = montarPayload({
+      parte: { tipo: parte.tipo, categoria: parte.categoria, numero: parte.numero },
+    })
+    if (!podeBaixar || !payload || ocupado) return
+    const chave = chaveParte(parte)
+    setParteBaixando(chave)
+    try {
+      const nome = `fechamento_${ano}-${String(mes).padStart(2, '0')}_${parte.tipo_label}_${parte.categoria_label}_parte${parte.numero}.zip`
+      await fechamentoService.download(payload, nome)
+      toast.success(`${parte.rotulo} (${parte.total} nota(s)) gerada. O download foi iniciado.`)
+    } catch (e: any) {
+      setErro(e?.message || `Não foi possível gerar a ${parte.rotulo}. Tente novamente.`)
+    } finally {
+      setParteBaixando(null)
     }
   }
 
@@ -430,27 +554,98 @@ export function FechamentoMesPage() {
               </div>
             )}
 
+            {resumo && resumo.partes.length > 0 && (
+              <div className="mt-4 rounded-md border border-line bg-surface px-3 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm font-medium text-txt-primary">Partes para download</p>
+                  <span className="text-xs text-txt-muted">
+                    Até {resumo.tamanho_parte} notas por parte, na ordem de emissão (mais antigas primeiro).
+                  </span>
+                </div>
+                <div className="mt-3 space-y-4">
+                  {partesAgrupadas.map((grupo) => (
+                    <div key={grupo.key}>
+                      <p className="text-sm font-semibold text-txt-primary">
+                        {grupo.tipoLabel} {grupo.categoriaLabel} — {grupo.total} nota(s)
+                      </p>
+                      <ul className="mt-2 space-y-2">
+                        {grupo.partes.map((parte) => {
+                          const chave = chaveParte(parte)
+                          const baixandoEsta = parteBaixando === chave
+                          const diasTexto = resumirDias(parte.dias, mes ?? 1)
+                          return (
+                            <li key={chave} className="flex flex-col gap-2 rounded-sm border border-line bg-bg-subtle px-3 py-2 sm:flex-row sm:items-center sm:justify-between">
+                              <div className="text-sm text-txt-secondary">
+                                <span className="font-medium text-txt-primary">{parte.rotulo}</span>
+                                <span> — {parte.total} nota(s)</span>
+                                <span className="block text-xs text-txt-muted">Dias: {diasTexto}</span>
+                              </div>
+                              <Button
+                                variant="secondary"
+                                onClick={() => handleBaixarParte(parte)}
+                                disabled={!podeBaixar || (ocupado && !baixandoEsta)}
+                                loading={baixandoEsta}
+                                aria-label={`Baixar ${parte.rotulo} de ${grupo.tipoLabel} ${grupo.categoriaLabel}`}
+                              >
+                                {!baixandoEsta && <Download className="h-4 w-4" />}
+                                Baixar {parte.rotulo}
+                              </Button>
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+                {incluirPdfPayload && (
+                  <p className="mt-3 text-xs text-txt-muted">Com DANFEs em PDF habilitado, cada parte pode incluir até 200 documentos com arquivo.</p>
+                )}
+              </div>
+            )}
+
             {erro && <div className="mt-3 rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-sm text-danger-fg">{erro}</div>}
 
             {baixando && <p className="mt-3 text-xs text-txt-muted">A primeira geração pode demorar um pouco (inicialização do serviço). Aguarde...</p>}
             {baixandoRelatorioPdf && <p className="mt-3 text-xs text-txt-muted">Gerando o relatório PDF do fechamento. Aguarde...</p>}
+            {baixandoExcel && <p className="mt-3 text-xs text-txt-muted">Gerando o relatório Excel do fechamento. Aguarde...</p>}
+            {baixandoAmbos && <p className="mt-3 text-xs text-txt-muted">Gerando os relatórios Excel e PDF do fechamento. Aguarde...</p>}
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            {confirmando && !baixando && (
+            {confirmando && !ocupado && (
               <Button variant="secondary" onClick={() => { setConfirmando(false); setResumo(null) }}>Cancelar</Button>
             )}
             <Button
               variant="secondary"
+              onClick={handleBaixarRelatorioExcel}
+              disabled={!podeBaixarRelatorio}
+              loading={baixandoExcel}
+              aria-label="Baixar relatório Excel do fechamento"
+            >
+              {!baixandoExcel && <FileSpreadsheet className="h-4 w-4" />}
+              Relatório Excel
+            </Button>
+            <Button
+              variant="secondary"
               onClick={handleBaixarRelatorioPdf}
-              disabled={!podeBaixarRelatorioPdf}
+              disabled={!podeBaixarRelatorio}
               loading={baixandoRelatorioPdf}
               aria-label="Baixar relatório PDF do fechamento"
             >
               {!baixandoRelatorioPdf && <FileText className="h-4 w-4" />}
               Relatório PDF
             </Button>
-            <Button onClick={handleBaixar} disabled={!podeBaixar || baixandoRelatorioPdf} loading={baixando} aria-label={confirmando ? 'Confirmar e baixar fechamento' : 'Calcular fechamento'}>
+            <Button
+              variant="secondary"
+              onClick={handleBaixarAmbosRelatorios}
+              disabled={!podeBaixarRelatorio}
+              loading={baixandoAmbos}
+              aria-label="Baixar relatórios PDF e Excel do fechamento"
+            >
+              {!baixandoAmbos && <Package className="h-4 w-4" />}
+              Baixar ambos relatórios
+            </Button>
+            <Button onClick={handleBaixar} disabled={!podeBaixar || gerandoRelatorio || parteBaixando !== null} loading={baixando} aria-label={confirmando ? 'Confirmar e baixar fechamento' : 'Calcular fechamento'}>
               {!baixando && <Download className="h-4 w-4" />}
               {confirmando ? 'Confirmar e baixar' : 'Baixar'}
             </Button>

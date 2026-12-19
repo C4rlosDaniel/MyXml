@@ -442,7 +442,7 @@ describe('Período padrão na Consulta', () => {
     await waitFor(() => expect(listQueryMock).toHaveBeenCalled())
     expect(screen.getByLabelText('Período de emissão')).toHaveValue('hoje')
     expect(
-      screen.getByRole('option', { name: tipo === 'nfce' ? 'Últimos 90 dias' : 'Todo o período' }),
+      screen.getByRole('option', { name: 'Todo o período' }),
     ).toBeInTheDocument()
     const filtros = listQueryMock.mock.calls[0][0]
     expect(filtros.issueFrom).toBe(todayIso())

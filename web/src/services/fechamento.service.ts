@@ -32,6 +32,17 @@ export interface FechamentoEmpresaResumo {
   somente_metadados: number
 }
 
+export interface FechamentoParte {
+  tipo: 'nfe' | 'nfse' | 'nfce'
+  tipo_label: string
+  categoria: 'recebidas' | 'emitidas' | 'transportadas'
+  categoria_label: string
+  numero: number
+  rotulo: string
+  total: number
+  dias: number[]
+}
+
 export interface FechamentoResumo {
   ano: number
   mes: number
@@ -39,10 +50,18 @@ export interface FechamentoResumo {
   incluir_pdf: boolean
   incluir_relatorio_pdf: boolean
   empresas: FechamentoEmpresaResumo[]
+  partes: FechamentoParte[]
+  tamanho_parte: number
   total: number
   total_com_arquivos: number
   total_somente_metadados: number
   aviso_retencao: string | null
+}
+
+export interface FechamentoParteRef {
+  tipo: 'nfe' | 'nfse' | 'nfce'
+  categoria: 'recebidas' | 'emitidas' | 'transportadas'
+  numero: number
 }
 
 export interface FechamentoPayload {
@@ -52,6 +71,7 @@ export interface FechamentoPayload {
   tipos: FechamentoTipo[]
   incluir_pdf: boolean
   incluir_relatorio_pdf?: boolean
+  parte?: FechamentoParteRef
 }
 
 import { apiDownload, apiRequest } from './api.client'
@@ -78,6 +98,20 @@ export const fechamentoService = {
 
   async relatorioPdf(payload: FechamentoPayload, filename: string): Promise<void> {
     await apiDownload('/fechamento/relatorio-pdf', filename, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+  },
+
+  async relatorioExcel(payload: FechamentoPayload, filename: string): Promise<void> {
+    await apiDownload('/fechamento/relatorio-excel', filename, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+  },
+
+  async relatoriosZip(payload: FechamentoPayload, filename: string): Promise<void> {
+    await apiDownload('/fechamento/relatorios', filename, {
       method: 'POST',
       body: JSON.stringify(payload),
     })
